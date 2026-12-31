@@ -3,6 +3,8 @@ import {
   ApprovalModule,
   ApprovalStepRecord,
   ApprovalWorkflowConfig,
+  ApprovalWorkflowOverride,
+  Division,
   UserRole,
 } from '../types';
 
@@ -12,6 +14,7 @@ export const APPROVAL_MODULE_ORDER: ApprovalModule[] = [
   'tukar_shift',
   'koreksi_absensi',
   'reimburse',
+  'purchase_request',
   'po',
 ];
 
@@ -43,6 +46,11 @@ export const APPROVAL_MODULE_META: Record<
     label: 'Reimbursement & Kasbon',
     shortLabel: 'Reimbursement',
     description: 'Saat tahap akhir disetujui, klaim siap diproses ke status Dibayar.',
+  },
+  purchase_request: {
+    label: 'Pengajuan Pembelian Perangkat (PR)',
+    shortLabel: 'Pembelian (PR)',
+    description: 'Pengajuan perangkat/material oleh leader tiap divisi. Setelah disetujui final, dapat dikonversi ke Purchase Order (PO).',
   },
   po: {
     label: 'Purchase Order (PO)',
@@ -98,6 +106,15 @@ export const DEFAULT_APPROVAL_WORKFLOWS: ApprovalWorkflowConfig[] = [
     ],
   },
   {
+    module: 'purchase_request',
+    label: 'Pengajuan Pembelian Perangkat (PR)',
+    enabled: true,
+    levels: [
+      { level: 1, label: 'Leader Divisi', role: 'Supervisor' },
+      { level: 2, label: 'Manajemen / Finance', role: 'Admin' },
+    ],
+  },
+  {
     module: 'po',
     label: 'Purchase Order (PO)',
     enabled: false,
@@ -112,6 +129,7 @@ function sanitizeLevels(levels: unknown, fallback: ApprovalLevelRule[]): Approva
   if (!Array.isArray(levels) || levels.length === 0) {
     return fallback.map((l) => ({ ...l }));
   }
+  const seenEmployeeIds = new Set<string>();
   const cleaned = levels
     .filter((item) => item && typeof item === 'object')
     .slice(0, 3)
@@ -125,20 +143,73 @@ function sanitizeLevels(levels: unknown, fallback: ApprovalLevelRule[]): Approva
           : role === 'Supervisor'
             ? 'Leader Divisi'
             : 'Admin / Manajemen';
+      const rawEmployeeId =
+        typeof obj.approverEmployeeId === 'string' && obj.approverEmployeeId.trim()
+          ? obj.approverEmployeeId.trim()
+          : undefined;
+      const approverEmployeeId =
+        rawEmployeeId && !seenEmployeeIds.has(rawEmployeeId) ? rawEmployeeId : undefined;
+      if (approverEmployeeId) {
+        seenEmployeeIds.add(approverEmployeeId);
+      }
+      const approverEmployeeName =
+        approverEmployeeId && typeof obj.approverEmployeeName === 'string' && obj.approverEmployeeName.trim()
+          ? obj.approverEmployeeName.trim().slice(0, 60)
+          : undefined;
       return {
         level: idx + 1,
         label,
         role,
+        ...(approverEmployeeId ? { approverEmployeeId } : {}),
+        ...(approverEmployeeName ? { approverEmployeeName } : {}),
       };
     });
   return cleaned.length > 0 ? cleaned : fallback.map((l) => ({ ...l }));
 }
 
-export function cloneDefaultApprovalWorkflows(): ApprovalWorkflowConfig[] {
-  return DEFAULT_APPROVAL_WORKFLOWS.map((wf) => ({
+function sanitizeDivisionOverrides(
+  raw: unknown,
+  fallbackLevels: ApprovalLevelRule[],
+  fallbackEnabled: boolean,
+): Record<string, ApprovalWorkflowOverride> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, ApprovalWorkflowOverride> = {};
+  let count = 0;
+  for (const [divId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!divId || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const obj = val as Partial<ApprovalWorkflowOverride>;
+    out[divId] = {
+      enabled: typeof obj.enabled === 'boolean' ? obj.enabled : fallbackEnabled,
+      levels: sanitizeLevels(obj.levels, fallbackLevels),
+    };
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
+export function cloneWorkflowConfig(wf: ApprovalWorkflowConfig): ApprovalWorkflowConfig {
+  const clonedOverrides = wf.divisionOverrides
+    ? Object.fromEntries(
+        Object.entries(wf.divisionOverrides).map(([divId, ov]) => [
+          divId,
+          {
+            enabled: ov.enabled,
+            levels: ov.levels.map((l) => ({ ...l })),
+          },
+        ]),
+      )
+    : undefined;
+  return {
     ...wf,
     levels: wf.levels.map((l) => ({ ...l })),
-  }));
+    ...(clonedOverrides && Object.keys(clonedOverrides).length > 0
+      ? { divisionOverrides: clonedOverrides }
+      : {}),
+  };
+}
+
+export function cloneDefaultApprovalWorkflows(): ApprovalWorkflowConfig[] {
+  return DEFAULT_APPROVAL_WORKFLOWS.map((wf) => cloneWorkflowConfig(wf));
 }
 
 export function resolveApprovalWorkflows(raw: unknown): ApprovalWorkflowConfig[] {
@@ -157,11 +228,18 @@ export function resolveApprovalWorkflows(raw: unknown): ApprovalWorkflowConfig[]
   return defaults.map((def) => {
     const found = byModule.get(def.module);
     if (!found) return def;
+    const baseEnabled = typeof found.enabled === 'boolean' ? found.enabled : def.enabled;
+    const baseLevels = sanitizeLevels(found.levels, def.levels);
+    const divisionOverrides =
+      def.module === 'po'
+        ? undefined
+        : sanitizeDivisionOverrides(found.divisionOverrides, baseLevels, baseEnabled);
     return {
       module: def.module,
       label: APPROVAL_MODULE_META[def.module].label,
-      enabled: typeof found.enabled === 'boolean' ? found.enabled : def.enabled,
-      levels: sanitizeLevels(found.levels, def.levels),
+      enabled: baseEnabled,
+      levels: baseLevels,
+      ...(divisionOverrides ? { divisionOverrides } : {}),
     };
   });
 }
@@ -174,6 +252,78 @@ export function getWorkflowForModule(
   return list.find((w) => w.module === module) ?? cloneDefaultApprovalWorkflows()[0];
 }
 
+export type WorkflowSourceType = 'global' | 'direct' | 'inherited';
+
+export interface EffectiveWorkflowResult {
+  workflow: ApprovalWorkflowConfig;
+  sourceType: WorkflowSourceType;
+  sourceDivisionId: string | null;
+  sourceDivisionName: string | null;
+}
+
+/**
+ * Resolves the effective workflow rule for a given module & division.
+ * Priority: exact division override -> nearest ancestor division override -> global default.
+ * PO workflow is company-wide and always returns global default.
+ */
+export function resolveEffectiveWorkflow(
+  baseWorkflow: ApprovalWorkflowConfig,
+  divisionId: string | undefined | null,
+  divisions?: Division[],
+): EffectiveWorkflowResult {
+  const overrides = baseWorkflow.divisionOverrides;
+  if (!divisionId || !overrides || baseWorkflow.module === 'po') {
+    return {
+      workflow: baseWorkflow,
+      sourceType: 'global',
+      sourceDivisionId: null,
+      sourceDivisionName: null,
+    };
+  }
+
+  const divMap = divisions ? new Map(divisions.map((d) => [d.id, d])) : null;
+  const visited = new Set<string>();
+  let currentId: string | null = divisionId;
+  let isFirst = true;
+
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const ov = overrides[currentId];
+    if (ov) {
+      return {
+        workflow: {
+          module: baseWorkflow.module,
+          label: baseWorkflow.label,
+          enabled: ov.enabled,
+          levels: ov.levels.map((l) => ({ ...l })),
+        },
+        sourceType: isFirst ? 'direct' : 'inherited',
+        sourceDivisionId: currentId,
+        sourceDivisionName: divMap?.get(currentId)?.name ?? null,
+      };
+    }
+    isFirst = false;
+    currentId = divMap?.get(currentId)?.parentId ?? null;
+  }
+
+  return {
+    workflow: baseWorkflow,
+    sourceType: 'global',
+    sourceDivisionId: null,
+    sourceDivisionName: null,
+  };
+}
+
+export function getEffectiveWorkflowForModule(
+  workflows: ApprovalWorkflowConfig[] | undefined,
+  module: ApprovalModule,
+  divisionId: string | undefined | null,
+  divisions?: Division[],
+): ApprovalWorkflowConfig {
+  const base = getWorkflowForModule(workflows, module);
+  return resolveEffectiveWorkflow(base, divisionId, divisions).workflow;
+}
+
 export function createInitialApprovalSteps(
   workflow: ApprovalWorkflowConfig,
 ): ApprovalStepRecord[] {
@@ -182,6 +332,8 @@ export function createInitialApprovalSteps(
     level: idx + 1,
     label: lvl.label,
     requiredRole: lvl.role,
+    ...(lvl.approverEmployeeId ? { requiredEmployeeId: lvl.approverEmployeeId } : {}),
+    ...(lvl.approverEmployeeName ? { requiredEmployeeName: lvl.approverEmployeeName } : {}),
     status: 'Menunggu',
   }));
 }
@@ -200,6 +352,8 @@ export function ensureRequestApprovalSteps(
       level: idx + 1,
       label: lvl.label,
       requiredRole: lvl.role,
+      ...(lvl.approverEmployeeId ? { requiredEmployeeId: lvl.approverEmployeeId } : {}),
+      ...(lvl.approverEmployeeName ? { requiredEmployeeName: lvl.approverEmployeeName } : {}),
       status: 'Disetujui',
     }));
   }
@@ -208,6 +362,8 @@ export function ensureRequestApprovalSteps(
       level: idx + 1,
       label: lvl.label,
       requiredRole: lvl.role,
+      ...(lvl.approverEmployeeId ? { requiredEmployeeId: lvl.approverEmployeeId } : {}),
+      ...(lvl.approverEmployeeName ? { requiredEmployeeName: lvl.approverEmployeeName } : {}),
       status: idx === 0 ? 'Ditolak' : 'Menunggu',
     }));
   }
@@ -223,9 +379,23 @@ export function getActiveApprovalStep(
 export function canActorApproveStep(
   step: ApprovalStepRecord | null,
   actorRole: UserRole,
+  actorEmployeeId?: string,
 ): { allowed: boolean; isOverride: boolean; reason?: string } {
   if (!step) {
     return { allowed: false, isOverride: false, reason: 'Tidak ada tahap yang menunggu.' };
+  }
+  if (step.requiredEmployeeId) {
+    if (actorEmployeeId && actorEmployeeId === step.requiredEmployeeId) {
+      return { allowed: true, isOverride: false };
+    }
+    if (actorRole === 'Admin') {
+      return { allowed: true, isOverride: true };
+    }
+    return {
+      allowed: false,
+      isOverride: false,
+      reason: `Tahap ${step.level} (${step.label}) harus disetujui oleh ${step.requiredEmployeeName || 'karyawan yang ditunjuk'}.`,
+    };
   }
   if (actorRole === 'Karyawan') {
     return { allowed: false, isOverride: false, reason: 'Peran Karyawan tidak dapat menyetujui.' };
@@ -261,6 +431,7 @@ export function advanceApprovalSteps(params: {
   workflow: ApprovalWorkflowConfig;
   actorRole: UserRole;
   actorName: string;
+  actorEmployeeId?: string;
   decision: 'Disetujui' | 'Ditolak';
   note?: string;
   timestamp?: string;
@@ -270,6 +441,7 @@ export function advanceApprovalSteps(params: {
     workflow,
     actorRole,
     actorName,
+    actorEmployeeId,
     decision,
     note,
     timestamp = new Date().toISOString(),
@@ -309,7 +481,7 @@ export function advanceApprovalSteps(params: {
   }
 
   const activeStep = steps[activeIdx];
-  const check = canActorApproveStep(activeStep, actorRole);
+  const check = canActorApproveStep(activeStep, actorRole, actorEmployeeId);
   if (!check.allowed) {
     return {
       allowed: false,
@@ -325,6 +497,9 @@ export function advanceApprovalSteps(params: {
   }
 
   const cleanNote = note?.trim();
+  const bypassTarget = activeStep.requiredEmployeeName
+    ? `${activeStep.requiredEmployeeName}`
+    : `${activeStep.requiredRole}`;
   steps[activeIdx] = {
     ...activeStep,
     status: decision,
@@ -334,7 +509,7 @@ export function advanceApprovalSteps(params: {
     note:
       cleanNote ||
       (check.isOverride && decision === 'Disetujui'
-        ? `Disetujui langsung oleh ${actorRole} (bypass tahap ${activeStep.requiredRole})`
+        ? `Disetujui langsung oleh ${actorRole} (bypass tahap ${bypassTarget})`
         : undefined),
   };
 

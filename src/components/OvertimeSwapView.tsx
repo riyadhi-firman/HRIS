@@ -22,11 +22,13 @@ import {
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
 import { getShiftDisplayName } from '../utils/attendance';
 import { ApprovalStepsBadge } from './ApprovalStepsBadge';
+import { resolveEffectiveWorkflow } from '../utils/approval';
 
 interface OvertimeSwapViewProps {
   role: UserRole;
   activeEmployeeId: string;
   divisions: Division[];
+  allDivisions?: Division[];
   employees: Employee[];
   schedules: ScheduleMap;
   workHourSettings?: WorkHourSettings;
@@ -67,6 +69,7 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
   role,
   activeEmployeeId,
   divisions,
+  allDivisions,
   employees,
   schedules,
   workHourSettings,
@@ -395,7 +398,15 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                             <div className="flex justify-center">
                               <ApprovalStepsBadge
                                 steps={req.approvalSteps}
-                                workflow={overtimeWorkflow}
+                                workflow={
+                                  overtimeWorkflow
+                                    ? resolveEffectiveWorkflow(
+                                        overtimeWorkflow,
+                                        emp?.divisionId,
+                                        allDivisions ?? divisions,
+                                      ).workflow
+                                    : undefined
+                                }
                                 status={req.status}
                                 rejectionReason={req.rejectionReason}
                               />
@@ -613,7 +624,15 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                             <div className="flex justify-center">
                               <ApprovalStepsBadge
                                 steps={sw.approvalSteps}
-                                workflow={shiftSwapWorkflow}
+                                workflow={
+                                  shiftSwapWorkflow
+                                    ? resolveEffectiveWorkflow(
+                                        shiftSwapWorkflow,
+                                        reqEmp?.divisionId,
+                                        allDivisions ?? divisions,
+                                      ).workflow
+                                    : undefined
+                                }
                                 status={sw.status}
                                 rejectionReason={sw.rejectionReason}
                               />

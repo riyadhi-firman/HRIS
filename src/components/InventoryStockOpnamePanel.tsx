@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ClipboardCheck, FileSpreadsheet, History, Printer, RotateCcw, Search } from 'lucide-react';
+import { Check, ClipboardCheck, FileSpreadsheet, Hash, History, Printer, RotateCcw, Search } from 'lucide-react';
 import { StockOpnameEntry, StockOpnameRecord, ToolMaterialItem, Warehouse } from '../types';
 import { formatDisplayDateID } from '../utils/date';
 import { exportStockOpnameToExcel } from '../utils/masterExcel';
@@ -39,6 +39,8 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedSnItemId, setExpandedSnItemId] = useState<string | null>(null);
+  const [snChecks, setSnChecks] = useState<Record<string, Record<string, boolean>>>({});
 
   const scopedItems = useMemo(() => {
     if (warehouseFilter === 'all') return items;
@@ -51,6 +53,18 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
       const physicalStock =
         raw !== undefined && raw !== '' ? Math.max(0, Number(raw) || 0) : it.stock;
       const diff = Math.round((physicalStock - it.stock) * 100) / 100;
+      const unitList = it.serialUnits ?? [];
+      let verifiedSerials: string[] | undefined;
+      let missingSerials: string[] | undefined;
+      const itemSnMap = snChecks[it.id];
+      if (unitList.length > 0 && itemSnMap) {
+        verifiedSerials = unitList
+          .filter((u) => itemSnMap[u.serialNumber])
+          .map((u) => u.serialNumber);
+        missingSerials = unitList
+          .filter((u) => !itemSnMap[u.serialNumber])
+          .map((u) => u.serialNumber);
+      }
       return {
         itemId: it.id,
         itemCode: it.code,
@@ -61,9 +75,11 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
         diff,
         unitPrice: Number(it.unitPrice) || 0,
         note: notes[it.id] ?? '',
+        verifiedSerials,
+        missingSerials,
       };
     });
-  }, [scopedItems, counts, notes]);
+  }, [scopedItems, counts, notes, snChecks]);
 
   const visibleEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -75,7 +91,8 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
         entry.itemName.toLowerCase().includes(q) ||
         entry.itemCode.toLowerCase().includes(q) ||
         (meta?.barcode ?? '').toLowerCase().includes(q) ||
-        (meta?.serialNumber ?? '').toLowerCase().includes(q)
+        (meta?.serialNumber ?? '').toLowerCase().includes(q) ||
+        (meta?.serialUnits ?? []).some((u) => u.serialNumber.toLowerCase().includes(q))
       );
     });
   }, [previewEntries, onlyDiff, search, scopedItems]);
@@ -92,6 +109,8 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
   const handleResetCounts = () => {
     setCounts({});
     setNotes({});
+    setSnChecks({});
+    setExpandedSnItemId(null);
     setOnlyDiff(false);
   };
 
@@ -113,6 +132,8 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
     });
     setCounts({});
     setNotes({});
+    setSnChecks({});
+    setExpandedSnItemId(null);
     setOpnameNote('');
     setOnlyDiff(false);
   };
@@ -233,60 +254,149 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
                   </td>
                 </tr>
               ) : (
-                visibleEntries.map((entry) => (
-                  <tr
-                    key={entry.itemId}
-                    className={entry.diff !== 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}
-                  >
-                    <td className="border border-slate-200 px-3 py-2 font-mono text-[11px] text-slate-600">
-                      {entry.itemCode || '-'}
-                    </td>
-                    <td className="border border-slate-200 px-3 py-2 font-semibold text-slate-900">
-                      {entry.itemName} <span className="font-normal text-slate-400">({entry.unit})</span>
-                    </td>
-                    <td className="border border-slate-200 px-3 py-2 text-center font-mono">
-                      {entry.systemStock}
-                    </td>
-                    <td className="border border-slate-200 px-2 py-1.5 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        disabled={!canEdit}
-                        value={counts[entry.itemId] ?? String(entry.systemStock)}
-                        onChange={(e) =>
-                          setCounts((prev) => ({ ...prev, [entry.itemId]: e.target.value }))
-                        }
-                        className="h-8 w-24 rounded-md border border-slate-300 bg-white px-2 text-center font-mono font-bold text-slate-900 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
-                      />
-                    </td>
-                    <td
-                      className={`border border-slate-200 px-3 py-2 text-center font-mono font-bold ${
-                        entry.diff < 0
-                          ? 'text-red-700'
-                          : entry.diff > 0
-                            ? 'text-emerald-700'
-                            : 'text-slate-400'
-                      }`}
-                    >
-                      {entry.diff > 0 ? `+${entry.diff}` : entry.diff}
-                    </td>
-                    <td className="border border-slate-200 px-3 py-2 text-right font-mono text-[11px]">
-                      {entry.diff !== 0 ? formatRupiah(entry.diff * entry.unitPrice) : '-'}
-                    </td>
-                    <td className="border border-slate-200 px-2 py-1.5">
-                      <input
-                        type="text"
-                        disabled={!canEdit}
-                        value={notes[entry.itemId] ?? ''}
-                        onChange={(e) =>
-                          setNotes((prev) => ({ ...prev, [entry.itemId]: e.target.value }))
-                        }
-                        placeholder="Alasan selisih (opsional)"
-                        className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[11px] focus:border-[#163A6C] focus:outline-none"
-                      />
-                    </td>
-                  </tr>
-                ))
+                visibleEntries.map((entry) => {
+                  const meta = scopedItems.find((i) => i.id === entry.itemId);
+                  const serialUnits = meta?.serialUnits ?? [];
+                  const isSnOpen = expandedSnItemId === entry.itemId;
+                  const checkedMap = snChecks[entry.itemId] ?? {};
+                  const checkedCount = serialUnits.filter((u) => checkedMap[u.serialNumber]).length;
+                  const hasCheckedState = !!snChecks[entry.itemId];
+
+                  return (
+                    <React.Fragment key={entry.itemId}>
+                      <tr className={entry.diff !== 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
+                        <td className="border border-slate-200 px-3 py-2 font-mono text-[11px] text-slate-600">
+                          {entry.itemCode || '-'}
+                        </td>
+                        <td className="border border-slate-200 px-3 py-2 font-semibold text-slate-900">
+                          <div>
+                            {entry.itemName} <span className="font-normal text-slate-400">({entry.unit})</span>
+                          </div>
+                          {serialUnits.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!snChecks[entry.itemId]) {
+                                  const init: Record<string, boolean> = {};
+                                  for (const u of serialUnits) {
+                                    init[u.serialNumber] = u.status === 'Tersedia';
+                                  }
+                                  setSnChecks((prev) => ({ ...prev, [entry.itemId]: init }));
+                                }
+                                setExpandedSnItemId(isSnOpen ? null : entry.itemId);
+                              }}
+                              className="mt-1 inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#163A6C] hover:bg-blue-100 cursor-pointer"
+                            >
+                              <Hash className="h-2.5 w-2.5" />
+                              {hasCheckedState
+                                ? `Verifikasi SN: ${checkedCount}/${serialUnits.length}`
+                                : `Cek ${serialUnits.length} SN (1/1)`}
+                            </button>
+                          )}
+                        </td>
+                        <td className="border border-slate-200 px-3 py-2 text-center font-mono">
+                          {entry.systemStock}
+                        </td>
+                        <td className="border border-slate-200 px-2 py-1.5 text-center">
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={!canEdit}
+                            value={counts[entry.itemId] ?? String(entry.systemStock)}
+                            onChange={(e) =>
+                              setCounts((prev) => ({ ...prev, [entry.itemId]: e.target.value }))
+                            }
+                            className="h-8 w-24 rounded-md border border-slate-300 bg-white px-2 text-center font-mono font-bold text-slate-900 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
+                          />
+                        </td>
+                        <td
+                          className={`border border-slate-200 px-3 py-2 text-center font-mono font-bold ${
+                            entry.diff < 0
+                              ? 'text-red-700'
+                              : entry.diff > 0
+                                ? 'text-emerald-700'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {entry.diff > 0 ? `+${entry.diff}` : entry.diff}
+                        </td>
+                        <td className="border border-slate-200 px-3 py-2 text-right font-mono text-[11px]">
+                          {entry.diff !== 0 ? formatRupiah(entry.diff * entry.unitPrice) : '-'}
+                        </td>
+                        <td className="border border-slate-200 px-2 py-1.5">
+                          <input
+                            type="text"
+                            disabled={!canEdit}
+                            value={notes[entry.itemId] ?? ''}
+                            onChange={(e) =>
+                              setNotes((prev) => ({ ...prev, [entry.itemId]: e.target.value }))
+                            }
+                            placeholder="Alasan selisih (opsional)"
+                            className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[11px] focus:border-[#163A6C] focus:outline-none"
+                          />
+                        </td>
+                      </tr>
+                      {isSnOpen && serialUnits.length > 0 && (
+                        <tr className="bg-blue-50/30">
+                          <td colSpan={7} className="border border-slate-200 px-4 py-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-[11px]">
+                              <span className="font-bold text-[#163A6C]">
+                                Checklist Fisik Serial Number — {entry.itemName} ({checkedCount}/{serialUnits.length} hadir)
+                              </span>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCounts((prev) => ({
+                                      ...prev,
+                                      [entry.itemId]: String(checkedCount),
+                                    }))
+                                  }
+                                  className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                >
+                                  Set Stok Fisik = {checkedCount}
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {serialUnits.map((u) => {
+                                const isChecked = !!checkedMap[u.serialNumber];
+                                return (
+                                  <label
+                                    key={u.id}
+                                    className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10px] font-semibold cursor-pointer ${
+                                      isChecked
+                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                        : 'border-rose-200 bg-rose-50/70 text-rose-700'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={!canEdit}
+                                      checked={isChecked}
+                                      onChange={(e) =>
+                                        setSnChecks((prev) => ({
+                                          ...prev,
+                                          [entry.itemId]: {
+                                            ...(prev[entry.itemId] ?? {}),
+                                            [u.serialNumber]: e.target.checked,
+                                          },
+                                        }))
+                                      }
+                                      className="h-3 w-3 accent-emerald-600"
+                                    />
+                                    <span>{u.serialNumber}</span>
+                                    <span className="font-sans text-[9px] opacity-75">({u.status})</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -381,7 +491,23 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
                               <td className="px-2 py-1 text-right font-mono">
                                 {e.diff !== 0 ? formatRupiah(e.diff * e.unitPrice) : '-'}
                               </td>
-                              <td className="px-2 py-1 text-slate-600">{e.note || '-'}</td>
+                              <td className="px-2 py-1 text-slate-600">
+                                <div>{e.note || '-'}</div>
+                                {(e.verifiedSerials?.length || e.missingSerials?.length) ? (
+                                  <div className="mt-0.5 flex flex-wrap gap-1.5 font-mono text-[9px]">
+                                    {e.verifiedSerials && e.verifiedSerials.length > 0 && (
+                                      <span className="text-emerald-700" title={e.verifiedSerials.join(', ')}>
+                                        SN Hadir: {e.verifiedSerials.length}
+                                      </span>
+                                    )}
+                                    {e.missingSerials && e.missingSerials.length > 0 && (
+                                      <span className="font-bold text-rose-700" title={e.missingSerials.join(', ')}>
+                                        SN Tidak Ada: {e.missingSerials.join(', ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : null}
+                              </td>
                             </tr>
                           ))}
                         </tbody>

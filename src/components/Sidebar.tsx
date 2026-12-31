@@ -21,6 +21,7 @@ import {
   Receipt,
   Repeat,
   ShieldCheck,
+  ShoppingCart,
   UserCheck,
   UserCircle2,
   Users,
@@ -142,6 +143,15 @@ export const NAV_GROUPS: NavGroupConfig[] = [
           'Ajukan dan setujui klaim BBM, tol, makan lembur, material darurat, dan kasbon dengan foto struk',
         icon: Receipt,
         roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'pengajuan_pembelian',
+        label: 'Pembelian Perangkat',
+        title: 'Pengajuan Pembelian Perangkat (PR)',
+        subtitle:
+          'Pengajuan kebutuhan perangkat/material oleh leader tiap divisi dengan approval berjenjang & konversi ke PO',
+        icon: ShoppingCart,
+        roles: ['Admin', 'Supervisor'],
       },
       {
         id: 'payroll',
@@ -294,6 +304,7 @@ interface SidebarProps {
   openTicketCount?: number;
   expiringContractCount?: number;
   pendingReimburseCount?: number;
+  pendingPurchaseRequestCount?: number;
   pendingApprovalCount?: number;
   activeOnboardingCount?: number;
   role: UserRole;
@@ -323,6 +334,7 @@ interface SidebarContentProps {
   openTicketCount?: number;
   expiringContractCount?: number;
   pendingReimburseCount?: number;
+  pendingPurchaseRequestCount?: number;
   pendingApprovalCount?: number;
   activeOnboardingCount?: number;
   role: UserRole;
@@ -353,6 +365,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   openTicketCount = 0,
   expiringContractCount = 0,
   pendingReimburseCount = 0,
+  pendingPurchaseRequestCount = 0,
   pendingApprovalCount = 0,
   activeOnboardingCount = 0,
   role,
@@ -378,6 +391,9 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     }
     if (id === 'reimburse' && pendingReimburseCount > 0) {
       return { count: pendingReimburseCount, tone: 'amber' };
+    }
+    if (id === 'pengajuan_pembelian' && (pendingPurchaseRequestCount ?? 0) > 0) {
+      return { count: pendingPurchaseRequestCount ?? 0, tone: 'amber' };
     }
     if (id === 'onboarding' && activeOnboardingCount > 0) {
       return { count: activeOnboardingCount, tone: 'amber' };
@@ -645,6 +661,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   openTicketCount = 0,
   expiringContractCount = 0,
   pendingReimburseCount = 0,
+  pendingPurchaseRequestCount = 0,
   pendingApprovalCount = 0,
   activeOnboardingCount = 0,
   role,
@@ -713,6 +730,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           openTicketCount={openTicketCount}
           expiringContractCount={expiringContractCount}
           pendingReimburseCount={pendingReimburseCount}
+          pendingPurchaseRequestCount={pendingPurchaseRequestCount}
           pendingApprovalCount={pendingApprovalCount}
           activeOnboardingCount={activeOnboardingCount}
           role={role}
@@ -754,6 +772,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               openTicketCount={openTicketCount}
               expiringContractCount={expiringContractCount}
               pendingReimburseCount={pendingReimburseCount}
+              pendingPurchaseRequestCount={pendingPurchaseRequestCount}
               pendingApprovalCount={pendingApprovalCount}
               activeOnboardingCount={activeOnboardingCount}
               role={role}

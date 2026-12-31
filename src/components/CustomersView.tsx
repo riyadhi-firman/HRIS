@@ -3,6 +3,7 @@ import {
   Building2,
   Download,
   FileSpreadsheet,
+  Hash,
   History,
   Pencil,
   Plus,
@@ -12,7 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CustomerItem, Division, Employee, WorkTask } from '../types';
+import { CustomerItem, Division, Employee, PmBastRecord, WorkTask } from '../types';
 import { downloadCSV, formatDisplayDateID } from '../utils/date';
 import {
   downloadCustomersTemplate,
@@ -23,6 +24,7 @@ import {
 interface CustomersViewProps {
   customersCatalog: CustomerItem[];
   workTasks: WorkTask[];
+  pmRecords?: PmBastRecord[];
   divisions: Division[];
   employees: Employee[];
   onAddCustomer: (item: Omit<CustomerItem, 'id'>) => void;
@@ -56,6 +58,7 @@ interface UnifiedCustomer {
   addresses: string[];
   services: string[];
   tasks: WorkTask[];
+  installedSerials: Array<{ serialNumber: string; source: string; date: string; itemName?: string }>;
   latestDate: string;
   latestTitle: string;
   completedCount: number;
@@ -80,6 +83,7 @@ function splitVerticalValues(raw: string): string[] {
 export const CustomersView: React.FC<CustomersViewProps> = ({
   customersCatalog,
   workTasks,
+  pmRecords = [],
   divisions,
   employees,
   onAddCustomer,
@@ -216,6 +220,38 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       const addresses = Array.from(addrSet);
       const services = Array.from(svcSet);
 
+      const serialMap = new Map<
+        string,
+        { serialNumber: string; source: string; date: string; itemName?: string }
+      >();
+      for (const t of groupTasks) {
+        for (const u of t.usedSerialNumbers ?? []) {
+          const k = u.serialNumber.trim().toUpperCase();
+          if (k && !serialMap.has(k)) {
+            serialMap.set(k, {
+              serialNumber: u.serialNumber,
+              source: `SPK: ${t.title}`,
+              date: t.date,
+              itemName: u.itemName,
+            });
+          }
+        }
+      }
+      for (const rec of pmRecords) {
+        if (rec.customerName.trim().toLowerCase() !== key) continue;
+        for (const sn of rec.deviceSerials ?? []) {
+          const k = sn.trim().toUpperCase();
+          if (k && !serialMap.has(k)) {
+            serialMap.set(k, {
+              serialNumber: sn,
+              source: rec.docNumber,
+              date: rec.date,
+              itemName: rec.assetType,
+            });
+          }
+        }
+      }
+
       result.push({
         key,
         catalogItem,
@@ -226,6 +262,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         addresses,
         services,
         tasks: groupTasks,
+        installedSerials: Array.from(serialMap.values()),
         latestDate: latest?.date ?? '',
         latestTitle: latest?.title ?? '',
         completedCount: groupTasks.filter((t) => t.status === 'Selesai').length,
@@ -239,7 +276,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     }
 
     return result.sort((a, b) => a.name.localeCompare(b.name));
-  }, [customersCatalog, workTasks]);
+  }, [customersCatalog, workTasks, pmRecords]);
 
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -249,7 +286,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         c.name.toLowerCase().includes(q) ||
         c.pics.some((p) => p.toLowerCase().includes(q)) ||
         c.addresses.some((a) => a.toLowerCase().includes(q)) ||
-        c.services.some((s) => s.toLowerCase().includes(q)),
+        c.services.some((s) => s.toLowerCase().includes(q)) ||
+        c.installedSerials.some((sn) => sn.serialNumber.toLowerCase().includes(q)),
     );
   }, [customers, searchQuery]);
 
@@ -877,7 +915,31 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {selectedHistoryCustomer.installedSerials.length > 0 && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+                  <p className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-[#163A6C]">
+                    <Hash className="h-3.5 w-3.5" />
+                    Perangkat &amp; Serial Number Terpasang ({selectedHistoryCustomer.installedSerials.length})
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedHistoryCustomer.installedSerials.map((sn) => (
+                      <span
+                        key={sn.serialNumber}
+                        title={`${sn.itemName ? sn.itemName + ' · ' : ''}${sn.source} (${formatDisplayDateID(sn.date)})`}
+                        className="inline-flex items-center gap-1 rounded border border-blue-200 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#163A6C]"
+                      >
+                        {sn.serialNumber}
+                        {sn.itemName && (
+                          <span className="font-sans text-[9px] font-normal text-slate-500">
+                            · {sn.itemName}
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[620px] border-collapse border border-black text-left text-xs text-black">
                   <thead>
@@ -907,6 +969,18 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                               </p>
                             )}
                             <p className="font-semibold text-slate-900">{t.title}</p>
+                            {t.usedSerialNumbers && t.usedSerialNumbers.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {t.usedSerialNumbers.map((u) => (
+                                  <span
+                                    key={`${u.itemId}-${u.serialNumber}`}
+                                    className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0 font-mono text-[9px] font-bold text-[#163A6C]"
+                                  >
+                                    SN: {u.serialNumber}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             {t.notes && (
                               <p className="mt-0.5 text-[11px] italic text-slate-500">
                                 {t.notes}

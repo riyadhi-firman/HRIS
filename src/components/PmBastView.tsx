@@ -5,6 +5,7 @@ import {
   ClipboardList,
   FileSpreadsheet,
   FileText,
+  Hash,
   Pencil,
   Plus,
   Printer,
@@ -22,6 +23,7 @@ import {
   PmChecklistEntry,
   PmChecklistTemplate,
   PmCounterpartySignerType,
+  ToolMaterialItem,
   WorkTask,
 } from '../types';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
@@ -34,6 +36,7 @@ interface PmBastViewProps {
   employees: Employee[];
   customersCatalog: CustomerItem[];
   workTasks: WorkTask[];
+  catalog?: ToolMaterialItem[];
   templates: PmChecklistTemplate[];
   records: PmBastRecord[];
   onAddTemplate: (tpl: Omit<PmChecklistTemplate, 'id'>) => void;
@@ -62,6 +65,7 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
   employees,
   customersCatalog,
   workTasks,
+  catalog = [],
   templates,
   records,
   onAddTemplate,
@@ -90,6 +94,7 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
   const [recDate, setRecDate] = useState(todayISO);
   const [recTemplateId, setRecTemplateId] = useState('');
   const [recAssetType, setRecAssetType] = useState('POP / Node');
+  const [recDeviceSerials, setRecDeviceSerials] = useState('');
   const [recTaskId, setRecTaskId] = useState('');
   const [recCustomerName, setRecCustomerName] = useState('');
   const [recCustomerPic, setRecCustomerPic] = useState('');
@@ -171,6 +176,7 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
           r.docNumber,
           r.templateName,
           r.assetType,
+          ...(r.deviceSerials ?? []),
           r.customerName,
           r.customerPic,
           r.location,
@@ -211,6 +217,7 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
   const openCreateRecord = () => {
     setEditingRec(null);
     setRecDate(todayISO);
+    setRecDeviceSerials('');
     setRecTaskId('');
     setRecCustomerName('');
     setRecCustomerPic('');
@@ -247,6 +254,7 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
     setRecDate(rec.date);
     setRecTemplateId(rec.templateId || '');
     setRecAssetType(rec.assetType);
+    setRecDeviceSerials((rec.deviceSerials ?? []).join(', '));
     setRecTaskId(rec.taskId || '');
     setRecCustomerName(rec.customerName);
     setRecCustomerPic(rec.customerPic);
@@ -304,11 +312,21 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
         ? employeeMap.get(recCustSignerEmpId)
         : undefined;
 
+    const parsedSerials = Array.from(
+      new Set(
+        recDeviceSerials
+          .split(/[\r\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+
     const payload = {
       date: recDate,
       templateId: recTemplateId || undefined,
       templateName: tplName,
       assetType: recAssetType.trim() || 'Umum',
+      deviceSerials: parsedSerials.length > 0 ? parsedSerials : undefined,
       taskId: recTaskId || undefined,
       customerName: recCustomerName.trim(),
       customerPic: recCustomerPic.trim(),
@@ -581,6 +599,15 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
                             <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                               {rec.assetType}
                             </span>
+                            {rec.deviceSerials && rec.deviceSerials.length > 0 && (
+                              <p
+                                className="mt-0.5 font-mono text-[10px] font-semibold text-[#163A6C] truncate max-w-[200px]"
+                                title={rec.deviceSerials.join(', ')}
+                              >
+                                SN: {rec.deviceSerials.slice(0, 2).join(', ')}
+                                {rec.deviceSerials.length > 2 ? ` +${rec.deviceSerials.length - 2}` : ''}
+                              </p>
+                            )}
                           </td>
                           <td className="border-r border-slate-100 px-3 py-2.5">
                             <p className="font-medium text-slate-800">
@@ -823,6 +850,32 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
                     className="h-9 w-full rounded-lg border border-slate-300 px-3 focus:border-[#163A6C] focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 inline-flex items-center gap-1 font-bold text-slate-700">
+                  <Hash className="h-3.5 w-3.5 text-[#163A6C]" />
+                  Serial Number Perangkat (1/1, pisahkan koma — opsional)
+                </label>
+                <input
+                  type="text"
+                  list="pm-catalog-sn-list"
+                  value={recDeviceSerials}
+                  onChange={(e) => setRecDeviceSerials(e.target.value)}
+                  placeholder="Contoh: HWTC1234ABCD, MIK-202612-0001"
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs focus:border-[#163A6C] focus:outline-none"
+                />
+                {catalog.length > 0 && (
+                  <datalist id="pm-catalog-sn-list">
+                    {catalog.flatMap((it) =>
+                      (it.serialUnits ?? []).map((u) => (
+                        <option key={u.id} value={u.serialNumber}>
+                          {it.name} ({u.status})
+                        </option>
+                      )),
+                    )}
+                  </datalist>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1262,6 +1315,11 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
                     Aset: {previewRec.assetType} · Divisi:{' '}
                     {divisionMap.get(previewRec.divisionId)?.name || '—'}
                   </p>
+                  {previewRec.deviceSerials && previewRec.deviceSerials.length > 0 && (
+                    <p className="font-mono text-[11px] font-semibold text-[#163A6C]">
+                      SN Perangkat: {previewRec.deviceSerials.join(', ')}
+                    </p>
+                  )}
                   <p className="text-slate-600">
                     Teknisi:{' '}
                     {previewRec.technicianIds

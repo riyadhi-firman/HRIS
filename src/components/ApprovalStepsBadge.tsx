@@ -50,7 +50,7 @@ export const ApprovalStepsBadge: React.FC<ApprovalStepsBadgeProps> = ({
                   title={
                     step.actorName
                       ? `L${step.level} ${step.label}: ${step.status} oleh ${step.actorName}${step.note ? ` — ${step.note}` : ''}`
-                      : `L${step.level} ${step.label} (${step.requiredRole}): ${step.status}`
+                      : `L${step.level} ${step.label} (${step.requiredEmployeeName ? `${step.requiredEmployeeName} · ` : ''}${step.requiredRole}): ${step.status}`
                   }
                   className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                     isApproved
@@ -69,7 +69,7 @@ export const ApprovalStepsBadge: React.FC<ApprovalStepsBadgeProps> = ({
                   ) : isCurrent ? (
                     <Clock className="h-2.5 w-2.5" />
                   ) : null}
-                  L{step.level} {step.label}
+                  L{step.level} {step.requiredEmployeeName ? step.requiredEmployeeName : step.label}
                 </span>
                 {idx < resolved.length - 1 && (
                   <span className="text-[10px] text-slate-300">→</span>
@@ -120,7 +120,9 @@ export const ApprovalStepsBadge: React.FC<ApprovalStepsBadgeProps> = ({
                   Tahap {step.level}: {step.label}
                 </span>
                 <span className="text-[10px] font-medium text-slate-500">
-                  {step.requiredRole}
+                  {step.requiredEmployeeName
+                    ? `${step.requiredEmployeeName} · ${step.requiredRole}`
+                    : step.requiredRole}
                 </span>
               </div>
               {step.actorName ? (
@@ -136,7 +138,12 @@ export const ApprovalStepsBadge: React.FC<ApprovalStepsBadgeProps> = ({
                     : ''}
                 </p>
               ) : (
-                <p className="text-[11px] text-slate-400">Menunggu persetujuan {step.requiredRole}</p>
+                <p className="text-[11px] text-slate-400">
+                  Menunggu persetujuan{' '}
+                  {step.requiredEmployeeName
+                    ? `${step.requiredEmployeeName} (${step.requiredRole})`
+                    : step.requiredRole}
+                </p>
               )}
               {step.note && (
                 <p className="mt-0.5 text-[11px] italic text-slate-500">"{step.note}"</p>

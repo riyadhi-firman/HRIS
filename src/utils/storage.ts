@@ -208,6 +208,7 @@ export function loadAppState(): AppState {
           : cloneDefaultWarehouses(),
       suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
       purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
+      purchaseRequests: Array.isArray(parsed.purchaseRequests) ? parsed.purchaseRequests : [],
       stockOpnames: Array.isArray(parsed.stockOpnames) ? parsed.stockOpnames : [],
       inventoryItemTypes: resolveInventoryTypes(
         Array.isArray(parsed.inventoryItemTypes) ? parsed.inventoryItemTypes : undefined,
@@ -318,6 +319,7 @@ export function parseBackupFile(text: string): AppState | null {
           : cloneDefaultWarehouses(),
       suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
       purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
+      purchaseRequests: Array.isArray(parsed.purchaseRequests) ? parsed.purchaseRequests : [],
       stockOpnames: Array.isArray(parsed.stockOpnames) ? parsed.stockOpnames : [],
       inventoryItemTypes: resolveInventoryTypes(
         Array.isArray(parsed.inventoryItemTypes) ? parsed.inventoryItemTypes : undefined,

@@ -5,6 +5,7 @@ import {
   Check,
   Download,
   FileSpreadsheet,
+  Hash,
   History,
   PackagePlus,
   Pencil,
@@ -53,6 +54,7 @@ import {
 import { ToolLoansPanel } from './ToolLoansPanel';
 import { ToolAssetsPanel } from './ToolAssetsPanel';
 import { InventoryLabelModal } from './InventoryLabelModal';
+import { ItemSerialNumbersModal } from './ItemSerialNumbersModal';
 import { InventoryWarehousesSuppliersPanel } from './InventoryWarehousesSuppliersPanel';
 import { InventoryPurchaseOrdersPanel } from './InventoryPurchaseOrdersPanel';
 import { InventoryStockOpnamePanel } from './InventoryStockOpnamePanel';
@@ -100,7 +102,11 @@ interface ToolsMaterialsViewProps {
   onAddPurchaseOrder?: (
     po: Omit<PurchaseOrder, 'id' | 'poNumber' | 'createdAt' | 'status'>,
   ) => void;
-  onUpdatePurchaseOrderStatus?: (poId: string, status: PurchaseOrderStatus) => void;
+  onUpdatePurchaseOrderStatus?: (
+    poId: string,
+    status: PurchaseOrderStatus,
+    receivedSerials?: Record<number, string[]>,
+  ) => void;
   onDeletePurchaseOrder?: (poId: string) => void;
   onSubmitStockOpname?: (
     payload: Omit<StockOpnameRecord, 'id' | 'opnameNumber' | 'createdAt'>,
@@ -182,6 +188,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   const [filterWarehouse, setFilterWarehouse] = useState('all');
   const [filterStockStatus, setFilterStockStatus] = useState<'all' | 'ok' | 'low' | 'out'>('all');
   const [labelItem, setLabelItem] = useState<ToolMaterialItem | null>(null);
+  const [serialItemId, setSerialItemId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [poPrefillKey, setPoPrefillKey] = useState(0);
 
@@ -343,6 +350,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           item.unit.toLowerCase().includes(q) ||
           item.note.toLowerCase().includes(q) ||
           (item.serialNumber ?? '').toLowerCase().includes(q) ||
+          (item.serialUnits ?? []).some((u) => u.serialNumber.toLowerCase().includes(q)) ||
           (item.barcode ?? '').toLowerCase().includes(q) ||
           whName.toLowerCase().includes(q)
         );
@@ -708,6 +716,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
         <ToolAssetsPanel
           items={items}
           onUpdateItem={onUpdateItem}
+          onOpenSerials={(id) => setSerialItemId(id)}
           canEdit={canEdit}
           canExport={canExport}
         />
@@ -961,9 +970,28 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                               {warehouseMap.get(item.warehouseId)?.name}
                             </span>
                           )}
-                          {item.serialNumber && (
-                            <span className="font-mono">SN: {item.serialNumber}</span>
-                          )}
+                          {item.serialUnits && item.serialUnits.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setSerialItemId(item.id)}
+                              title="Kelola daftar Serial Number per unit (1/1)"
+                              className="inline-flex items-center gap-0.5 rounded border border-blue-200 bg-blue-50 px-1.5 py-0 font-mono text-[10px] font-bold text-[#163A6C] hover:bg-blue-100 cursor-pointer"
+                            >
+                              <Hash className="h-2.5 w-2.5" />
+                              {item.serialUnits.length} SN
+                              {' · '}
+                              {item.serialUnits.filter((u) => u.status === 'Tersedia').length} siap
+                            </button>
+                          ) : item.serialNumber ? (
+                            <button
+                              type="button"
+                              onClick={() => setSerialItemId(item.id)}
+                              title="Kelola Serial Number per unit (1/1)"
+                              className="font-mono hover:text-[#163A6C] hover:underline cursor-pointer"
+                            >
+                              SN: {item.serialNumber}
+                            </button>
+                          ) : null}
                           {item.barcode && (
                             <span className="font-mono">BC: {item.barcode}</span>
                           )}
@@ -1052,6 +1080,14 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                                 <ArrowLeftRight className="h-3.5 w-3.5" />
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => setSerialItemId(item.id)}
+                              title={`Kelola Serial Number (1/1) ${item.name}`}
+                              className="rounded p-1 text-slate-600 hover:bg-blue-50 hover:text-[#163A6C] cursor-pointer"
+                            >
+                              <Hash className="h-3.5 w-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => setLabelItem(item)}
@@ -2183,6 +2219,20 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           onClose={() => setLabelItem(null)}
         />
       )}
+      {serialItemId && (() => {
+        const activeSerialItem = items.find((it) => it.id === serialItemId);
+        if (!activeSerialItem) return null;
+        return (
+          <ItemSerialNumbersModal
+            item={activeSerialItem}
+            allItems={items}
+            warehouses={warehouses}
+            canEdit={canEdit}
+            onUpdateItem={onUpdateItem}
+            onClose={() => setSerialItemId(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

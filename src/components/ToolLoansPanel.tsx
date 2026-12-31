@@ -50,6 +50,7 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
   const [filterStatus, setFilterStatus] = useState<'all' | 'Dipinjam' | 'Dikembalikan'>('Dipinjam');
   const [modalOpen, setModalOpen] = useState(false);
   const [itemId, setItemId] = useState('');
+  const [selectedSerials, setSelectedSerials] = useState<string[]>([]);
   const [qty, setQty] = useState('1');
   const [borrowerId, setBorrowerId] = useState('');
   const [taskId, setTaskId] = useState('');
@@ -62,8 +63,18 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
   const [returnDate, setReturnDate] = useState(todayISO);
   const [returnNote, setReturnNote] = useState('');
 
+  const selectedBorrowItem = useMemo(
+    () => toolItems.find((t) => t.id === itemId),
+    [toolItems, itemId],
+  );
+  const availableSerialUnits = useMemo(
+    () => (selectedBorrowItem?.serialUnits ?? []).filter((u) => u.status === 'Tersedia'),
+    [selectedBorrowItem],
+  );
+
   const openBorrow = () => {
     setItemId(toolItems.find((t) => t.stock > 0)?.id ?? toolItems[0]?.id ?? '');
+    setSelectedSerials([]);
     setQty('1');
     setBorrowerId(activeEmployees[0]?.id ?? '');
     setTaskId('');
@@ -97,6 +108,13 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
       return;
     }
 
+    if (selectedSerials.length > 0 && selectedSerials.length !== numQty) {
+      setError(
+        `Jumlah unit (${numQty}) harus sama dengan jumlah SN yang dipilih (${selectedSerials.length}).`,
+      );
+      return;
+    }
+
     const task = workTasks.find((t) => t.id === taskId);
     onBorrowTool({
       itemId: item.id,
@@ -104,6 +122,7 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
       itemCode: item.code,
       unit: item.unit,
       qty: numQty,
+      serialNumbers: selectedSerials.length > 0 ? selectedSerials : undefined,
       borrowerEmployeeId: emp.id,
       borrowerName: emp.name,
       taskId: task?.id,
@@ -239,6 +258,15 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
                         {loan.itemCode && (
                           <p className="font-mono text-[10px] text-slate-500">{loan.itemCode}</p>
                         )}
+                        {loan.serialNumbers && loan.serialNumbers.length > 0 && (
+                          <p
+                            className="mt-0.5 font-mono text-[10px] font-semibold text-[#163A6C]"
+                            title={loan.serialNumbers.join(', ')}
+                          >
+                            SN: {loan.serialNumbers.slice(0, 2).join(', ')}
+                            {loan.serialNumbers.length > 2 ? ` +${loan.serialNumbers.length - 2}` : ''}
+                          </p>
+                        )}
                       </td>
                       <td className="border border-slate-200 px-2 py-2.5 text-center font-mono font-bold tabular-nums">
                         {loan.qty} {loan.unit}
@@ -332,7 +360,10 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
                 </span>
                 <select
                   value={itemId}
-                  onChange={(e) => setItemId(e.target.value)}
+                  onChange={(e) => {
+                    setItemId(e.target.value);
+                    setSelectedSerials([]);
+                  }}
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none cursor-pointer"
                   required
                 >
@@ -344,6 +375,47 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
                   ))}
                 </select>
               </label>
+
+              {availableSerialUnits.length > 0 && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-[#163A6C]">
+                      Pilih Serial Number Unit (1/1)
+                    </span>
+                    <span className="font-mono text-slate-600">
+                      {selectedSerials.length} dipilih
+                    </span>
+                  </div>
+                  <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+                    {availableSerialUnits.map((u) => {
+                      const active = selectedSerials.includes(u.serialNumber);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => {
+                            const next = active
+                              ? selectedSerials.filter((s) => s !== u.serialNumber)
+                              : [...selectedSerials, u.serialNumber];
+                            setSelectedSerials(next);
+                            if (next.length > 0) setQty(String(next.length));
+                          }}
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold cursor-pointer ${
+                            active
+                              ? 'border-[#163A6C] bg-[#163A6C] text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:border-[#163A6C]'
+                          }`}
+                        >
+                          {u.serialNumber}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    Status SN terpilih otomatis berubah menjadi <strong>Dipinjam</strong> dan kembali <strong>Tersedia</strong> saat dikembalikan.
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
@@ -464,6 +536,11 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
                   {returningLoan.itemName} ({returningLoan.qty} {returningLoan.unit}) —{' '}
                   {returningLoan.borrowerName}
                 </p>
+                {returningLoan.serialNumbers && returningLoan.serialNumbers.length > 0 && (
+                  <p className="mt-0.5 font-mono text-[10px] font-semibold text-[#163A6C]">
+                    SN: {returningLoan.serialNumbers.join(', ')}
+                  </p>
+                )}
               </div>
               <button
                 type="button"

@@ -3,9 +3,11 @@ import { Plus, Check, X, Trash2, Search } from 'lucide-react';
 import { ApprovalWorkflowConfig, Division, Employee, LeaveRequest, LeaveStatus, LeaveType } from '../types';
 import { countDaysInclusive, formatDisplayDateID } from '../utils/date';
 import { ApprovalStepsBadge } from './ApprovalStepsBadge';
+import { resolveEffectiveWorkflow } from '../utils/approval';
 
 interface LeaveViewProps {
   divisions: Division[];
+  allDivisions?: Division[];
   employees: Employee[];
   leaveRequests: LeaveRequest[];
   onAddLeave: (req: Omit<LeaveRequest, 'id' | 'createdAt' | 'status'>) => void;
@@ -21,6 +23,7 @@ type LeaveTab = 'all' | LeaveStatus | 'saldo';
 
 export const LeaveView: React.FC<LeaveViewProps> = ({
   divisions,
+  allDivisions,
   employees,
   leaveRequests,
   onAddLeave,
@@ -337,7 +340,15 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
                           {req.status}
                           <ApprovalStepsBadge
                             steps={req.approvalSteps}
-                            workflow={approvalWorkflow}
+                            workflow={
+                              approvalWorkflow
+                                ? resolveEffectiveWorkflow(
+                                    approvalWorkflow,
+                                    emp?.divisionId,
+                                    allDivisions ?? divisions,
+                                  ).workflow
+                                : undefined
+                            }
                             status={req.status}
                             rejectionReason={req.rejectionReason}
                           />

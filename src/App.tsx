@@ -39,7 +39,9 @@ import {
   PmChecklistTemplate,
   PurchaseOrder,
   PurchaseOrderStatus,
+  PurchaseRequest,
   RequestApprovalStatus,
+  SerializedUnit,
   ShiftCode,
   ShiftRosterPreset,
   ShiftSwapRequest,
@@ -84,6 +86,7 @@ import {
   isLowStock,
   isOutOfStock,
 } from './utils/toolUsage';
+import { syncTaskSerialUnits } from './utils/serial';
 import {
   DEFAULT_INVENTORY_TYPES,
   resolveInventoryTypes,
@@ -95,6 +98,7 @@ import {
   createInitialApprovalSteps,
   ensureRequestApprovalSteps,
   getActiveApprovalStep,
+  getEffectiveWorkflowForModule,
   getWorkflowForModule,
   resolveApprovalWorkflows,
 } from './utils/approval';
@@ -132,6 +136,7 @@ import { KpiContractView } from './components/KpiContractView';
 import { TicketsSlaView } from './components/TicketsSlaView';
 import { PmBastView } from './components/PmBastView';
 import { ReimbursementView } from './components/ReimbursementView';
+import { PurchaseRequestsView } from './components/PurchaseRequestsView';
 import { OnboardingView } from './components/OnboardingView';
 import { DocumentsView } from './components/DocumentsView';
 import { ApprovalCenterView } from './components/ApprovalCenterView';
@@ -331,10 +336,34 @@ export default function App() {
     [state.expenseClaims, scopedEmployeeIds],
   );
 
+  const scopedPurchaseRequests = useMemo(
+    () =>
+      scopedEmployeeIds
+        ? (state.purchaseRequests ?? []).filter((pr) =>
+            scopedEmployeeIds.has(pr.requesterEmployeeId),
+          )
+        : (state.purchaseRequests ?? []),
+    [state.purchaseRequests, scopedEmployeeIds],
+  );
+
   const activeApprovalWorkflows = useMemo(
     () => resolveApprovalWorkflows(state.approvalWorkflows),
     [state.approvalWorkflows],
   );
+
+  const activeActorEmployeeId = currentUser?.employeeId || accessProfile.employeeId || undefined;
+
+  const getEmployeeWorkflow = (module: ApprovalModule, employeeId?: string) => {
+    const empDivId = employeeId
+      ? state.employees.find((e) => e.id === employeeId)?.divisionId
+      : undefined;
+    return getEffectiveWorkflowForModule(
+      activeApprovalWorkflows,
+      module,
+      empDivId,
+      state.divisions,
+    );
+  };
 
   // Redirect if current page is not allowed for active role
   useEffect(() => {
@@ -840,6 +869,11 @@ export default function App() {
     [scopedExpenseClaims],
   );
 
+  const pendingPurchaseRequestCount = useMemo(
+    () => scopedPurchaseRequests.filter((p) => p.status === 'Menunggu').length,
+    [scopedPurchaseRequests],
+  );
+
   const pendingApprovalCount = useMemo(() => {
     const canApproveRole =
       hasPermission(state.rolePermissions, accessProfile.role, 'approval', 'approve') ||
@@ -849,28 +883,35 @@ export default function App() {
       module: ApprovalModule,
       steps: LeaveRequest['approvalSteps'],
       status: 'Menunggu' | 'Draft',
+      employeeId?: string,
     ): boolean => {
-      const wf = getWorkflowForModule(activeApprovalWorkflows, module);
+      const wf =
+        module === 'po'
+          ? getWorkflowForModule(activeApprovalWorkflows, 'po')
+          : getEmployeeWorkflow(module, employeeId);
       if (!wf.enabled || wf.levels.length === 0) return true;
       const resolved = ensureRequestApprovalSteps(steps, wf, status);
       const active = getActiveApprovalStep(resolved);
-      return canActorApproveStep(active, accessProfile.role).allowed;
+      return canActorApproveStep(active, accessProfile.role, activeActorEmployeeId).allowed;
     };
     let count = 0;
     for (const r of scopedLeaveRequests) {
-      if (r.status === 'Menunggu' && isActionable('cuti', r.approvalSteps, 'Menunggu')) count++;
+      if (r.status === 'Menunggu' && isActionable('cuti', r.approvalSteps, 'Menunggu', r.employeeId)) count++;
     }
     for (const r of scopedOvertimeRequests) {
-      if (r.status === 'Menunggu' && isActionable('lembur', r.approvalSteps, 'Menunggu')) count++;
+      if (r.status === 'Menunggu' && isActionable('lembur', r.approvalSteps, 'Menunggu', r.employeeId)) count++;
     }
     for (const r of scopedShiftSwapRequests) {
-      if (r.status === 'Menunggu' && isActionable('tukar_shift', r.approvalSteps, 'Menunggu')) count++;
+      if (r.status === 'Menunggu' && isActionable('tukar_shift', r.approvalSteps, 'Menunggu', r.requesterId)) count++;
     }
     for (const r of scopedAttendanceCorrections) {
-      if (r.status === 'Menunggu' && isActionable('koreksi_absensi', r.approvalSteps, 'Menunggu')) count++;
+      if (r.status === 'Menunggu' && isActionable('koreksi_absensi', r.approvalSteps, 'Menunggu', r.employeeId)) count++;
     }
     for (const r of scopedExpenseClaims) {
-      if (r.status === 'Menunggu' && isActionable('reimburse', r.approvalSteps, 'Menunggu')) count++;
+      if (r.status === 'Menunggu' && isActionable('reimburse', r.approvalSteps, 'Menunggu', r.employeeId)) count++;
+    }
+    for (const pr of scopedPurchaseRequests) {
+      if (pr.status === 'Menunggu' && isActionable('purchase_request', pr.approvalSteps, 'Menunggu', pr.requesterEmployeeId)) count++;
     }
     const wfPo = getWorkflowForModule(activeApprovalWorkflows, 'po');
     if (wfPo.enabled) {
@@ -882,12 +923,16 @@ export default function App() {
   }, [
     state.rolePermissions,
     accessProfile.role,
+    activeActorEmployeeId,
     activeApprovalWorkflows,
+    state.employees,
+    state.divisions,
     scopedLeaveRequests,
     scopedOvertimeRequests,
     scopedShiftSwapRequests,
     scopedAttendanceCorrections,
     scopedExpenseClaims,
+    scopedPurchaseRequests,
     state.purchaseOrders,
   ]);
 
@@ -1593,7 +1638,7 @@ export default function App() {
 
   // Leave handlers (auto-sync approved leave to Schedule matrix!)
   const handleAddLeave = (req: Omit<LeaveRequest, 'id' | 'createdAt' | 'status'>) => {
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'cuti');
+    const wf = getEmployeeWorkflow('cuti', req.employeeId);
     const steps = createInitialApprovalSteps(wf);
     const newReq: LeaveRequest = {
       ...req,
@@ -1623,13 +1668,14 @@ export default function App() {
     if (status === 'Menunggu') return;
     const current = state.leaveRequests.find((r) => r.id === leaveId);
     if (!current) return;
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'cuti');
+    const wf = getEmployeeWorkflow('cuti', current.employeeId);
     const actorName = currentUser?.displayName || accessProfile.role;
     const res = advanceApprovalSteps({
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
       actorName,
+      actorEmployeeId: activeActorEmployeeId,
       decision: status,
       note,
     });
@@ -1720,7 +1766,7 @@ export default function App() {
 
   // Overtime & Shift Swap handlers
   const handleAddOvertime = (req: Omit<OvertimeRequest, 'id' | 'status' | 'createdAt'>) => {
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'lembur');
+    const wf = getEmployeeWorkflow('lembur', req.employeeId);
     const steps = createInitialApprovalSteps(wf);
     const newReq: OvertimeRequest = {
       ...req,
@@ -1754,13 +1800,14 @@ export default function App() {
     if (status === 'Menunggu') return;
     const current = state.overtimeRequests.find((r) => r.id === id);
     if (!current) return;
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'lembur');
+    const wf = getEmployeeWorkflow('lembur', current.employeeId);
     const actorName = currentUser?.displayName || accessProfile.role;
     const res = advanceApprovalSteps({
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
       actorName,
+      actorEmployeeId: activeActorEmployeeId,
       decision: status,
       note,
     });
@@ -1828,7 +1875,7 @@ export default function App() {
   };
 
   const handleAddShiftSwap = (req: Omit<ShiftSwapRequest, 'id' | 'status' | 'createdAt'>) => {
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'tukar_shift');
+    const wf = getEmployeeWorkflow('tukar_shift', req.requesterId);
     const steps = createInitialApprovalSteps(wf);
     const newReq: ShiftSwapRequest = {
       ...req,
@@ -1863,13 +1910,14 @@ export default function App() {
     if (status === 'Menunggu') return;
     const current = state.shiftSwapRequests.find((r) => r.id === id);
     if (!current) return;
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'tukar_shift');
+    const wf = getEmployeeWorkflow('tukar_shift', current.requesterId);
     const actorName = currentUser?.displayName || accessProfile.role;
     const res = advanceApprovalSteps({
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
       actorName,
+      actorEmployeeId: activeActorEmployeeId,
       decision: status,
       note,
     });
@@ -2247,7 +2295,7 @@ export default function App() {
   const handleAddAttendanceCorrection = (
     req: Omit<AttendanceCorrectionRequest, 'id' | 'createdAt' | 'status'>,
   ) => {
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'koreksi_absensi');
+    const wf = getEmployeeWorkflow('koreksi_absensi', req.employeeId);
     const steps = createInitialApprovalSteps(wf);
     const newReq: AttendanceCorrectionRequest = {
       ...req,
@@ -2285,13 +2333,14 @@ export default function App() {
     }
     const current = state.attendanceCorrections.find((c) => c.id === id);
     if (!current) return;
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'koreksi_absensi');
+    const wf = getEmployeeWorkflow('koreksi_absensi', current.employeeId);
     const actorName = currentUser?.displayName || accessProfile.role;
     const res = advanceApprovalSteps({
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
       actorName,
+      actorEmployeeId: activeActorEmployeeId,
       decision: status,
       note,
     });
@@ -2652,7 +2701,7 @@ export default function App() {
   const handleAddExpenseClaim = (claim: Omit<ExpenseClaim, 'id' | 'status' | 'createdAt'>) => {
     const id = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const createdAt = new Date().toISOString();
-    const wf = getWorkflowForModule(activeApprovalWorkflows, 'reimburse');
+    const wf = getEmployeeWorkflow('reimburse', claim.employeeId);
     const steps = createInitialApprovalSteps(wf);
     setState((prev) => {
       const emp = prev.employees.find((e) => e.id === claim.employeeId);
@@ -2689,13 +2738,14 @@ export default function App() {
     if (status === 'Disetujui' || status === 'Ditolak') {
       const current = state.expenseClaims.find((c) => c.id === id);
       if (!current) return;
-      const wf = getWorkflowForModule(activeApprovalWorkflows, 'reimburse');
+      const wf = getEmployeeWorkflow('reimburse', current.employeeId);
       const actorName = currentUser?.displayName || accessProfile.role;
       const res = advanceApprovalSteps({
         existingSteps: current.approvalSteps,
         workflow: wf,
         actorRole: accessProfile.role,
         actorName,
+        actorEmployeeId: activeActorEmployeeId,
         decision: status,
         note: reviewerNote,
         timestamp: now,
@@ -2879,11 +2929,17 @@ export default function App() {
         task.status,
         prev.toolsMaterialsCatalog,
       );
-      const { catalog: nextCatalog, movements } = applyStockDeltaWithMovements(
+      const { catalog: stockedCatalog, movements } = applyStockDeltaWithMovements(
         prev.toolsMaterialsCatalog,
         undefined,
         nextDeducted,
         { date: task.date, taskId: id, taskTitle: task.title },
+      );
+      const nextCatalog = syncTaskSerialUnits(
+        stockedCatalog,
+        undefined,
+        task.usedSerialNumbers,
+        task.customerName?.trim() || task.title,
       );
       const newTask: WorkTask = {
         ...task,
@@ -2957,11 +3013,17 @@ export default function App() {
         task.status,
         prev.toolsMaterialsCatalog,
       );
-      const { catalog: nextCatalog, movements } = applyStockDeltaWithMovements(
+      const { catalog: stockedCatalog, movements } = applyStockDeltaWithMovements(
         prev.toolsMaterialsCatalog,
         prevDeducted,
         nextDeducted,
         { date: task.date, taskId: task.id, taskTitle: task.title },
+      );
+      const nextCatalog = syncTaskSerialUnits(
+        stockedCatalog,
+        existing?.usedSerialNumbers,
+        task.usedSerialNumbers,
+        task.customerName?.trim() || task.title,
       );
       const updated: WorkTask = {
         ...task,
@@ -3043,7 +3105,12 @@ export default function App() {
             sourceIn: 'Pengembalian (Hapus)',
           },
         );
-        nextCatalog = res.catalog;
+        nextCatalog = syncTaskSerialUnits(
+          res.catalog,
+          target.usedSerialNumbers,
+          undefined,
+          '',
+        );
         movements = res.movements;
       }
       return {
@@ -3266,6 +3333,27 @@ export default function App() {
       stockMovements: [...initMovements, ...prev.stockMovements],
     }));
     showToast(`${item.type} "${item.name}" ditambahkan ke master data.`);
+    return newItem;
+  };
+
+  const handleAddInventoryFromPr = (
+    item: Omit<ToolMaterialItem, 'id'>,
+  ): ToolMaterialItem | null => {
+    if (!canDo('tool', 'create') && !canDo('pengajuan_pembelian', 'create')) {
+      showToast('Akses ditolak: Anda tidak memiliki izin menambah item ke Inventory.');
+      return null;
+    }
+    const created = handleAddToolMaterial(item);
+    setState((prev) => ({
+      ...prev,
+      auditLogs: appendAudit(
+        prev,
+        'Stok & Alat',
+        'Tambah Item Inventory dari PR',
+        `${created.code} · ${created.name} (${created.type})`,
+      ),
+    }));
+    return created;
   };
 
   const handleUpdateToolMaterial = (item: ToolMaterialItem) => {
@@ -3413,6 +3501,11 @@ export default function App() {
       const target = prev.toolsMaterialsCatalog.find((t) => t.id === loan.itemId);
       if (!target) return prev;
       const nextStock = Math.max(0, Math.round((target.stock - loan.qty) * 100) / 100);
+      const loanSnSet = new Set((loan.serialNumbers ?? []).map((s) => s.trim().toUpperCase()));
+      const loanSnNote =
+        loan.serialNumbers && loan.serialNumbers.length > 0
+          ? ` · SN: ${loan.serialNumbers.join(', ')}`
+          : '';
       const mov: StockMovement = {
         id: `mov-${Date.now()}-loan`,
         itemId: target.id,
@@ -3425,21 +3518,34 @@ export default function App() {
         qtyChange: -Math.min(loan.qty, target.stock),
         stockAfter: nextStock,
         source: 'Peminjaman Alat',
-        note: `Dipinjam ${loan.borrowerName}${loan.taskTitle ? ` — ${loan.taskTitle}` : ''}`,
+        note: `Dipinjam ${loan.borrowerName}${loan.taskTitle ? ` — ${loan.taskTitle}` : ''}${loanSnNote}`,
         taskId: loan.taskId,
       };
       return {
         ...prev,
-        toolsMaterialsCatalog: prev.toolsMaterialsCatalog.map((t) =>
-          t.id === loan.itemId ? { ...t, stock: nextStock } : t,
-        ),
+        toolsMaterialsCatalog: prev.toolsMaterialsCatalog.map((t) => {
+          if (t.id !== loan.itemId) return t;
+          const nextUnits =
+            loanSnSet.size > 0 && t.serialUnits
+              ? t.serialUnits.map((u) =>
+                  loanSnSet.has(u.serialNumber.trim().toUpperCase())
+                    ? {
+                        ...u,
+                        status: 'Dipinjam' as const,
+                        location: `Dipinjam: ${loan.borrowerName}`,
+                      }
+                    : u,
+                )
+              : t.serialUnits;
+          return { ...t, stock: nextStock, serialUnits: nextUnits };
+        }),
         stockMovements: [mov, ...prev.stockMovements],
         toolLoans: [newLoan, ...prev.toolLoans],
         auditLogs: appendAudit(
           prev,
           'Stok & Alat',
           'Pinjam Alat',
-          `${loan.itemName} (${loan.qty}) oleh ${loan.borrowerName}`,
+          `${loan.itemName} (${loan.qty}) oleh ${loan.borrowerName}${loanSnNote}`,
         ),
       };
     });
@@ -3452,12 +3558,38 @@ export default function App() {
       const loan = prev.toolLoans.find((l) => l.id === loanId);
       if (!loan || loan.status === 'Dikembalikan') return prev;
       const target = prev.toolsMaterialsCatalog.find((t) => t.id === loan.itemId);
+      const loanSnSet = new Set((loan.serialNumbers ?? []).map((s) => s.trim().toUpperCase()));
+      const condLower = conditionNote.toLowerCase();
+      const returnedUnitStatus = condLower.includes('rusak')
+        ? ('Rusak' as const)
+        : condLower.includes('servis') || condLower.includes('service')
+          ? ('Servis' as const)
+          : ('Tersedia' as const);
+      const loanSnNote =
+        loan.serialNumbers && loan.serialNumbers.length > 0
+          ? ` · SN: ${loan.serialNumbers.join(', ')}`
+          : '';
       const nextCatalog = target
-        ? prev.toolsMaterialsCatalog.map((t) =>
-            t.id === loan.itemId
-              ? { ...t, stock: Math.round((t.stock + loan.qty) * 100) / 100 }
-              : t,
-          )
+        ? prev.toolsMaterialsCatalog.map((t) => {
+            if (t.id !== loan.itemId) return t;
+            const nextUnits =
+              loanSnSet.size > 0 && t.serialUnits
+                ? t.serialUnits.map((u) =>
+                    loanSnSet.has(u.serialNumber.trim().toUpperCase())
+                      ? {
+                          ...u,
+                          status: returnedUnitStatus,
+                          location: returnedUnitStatus === 'Tersedia' ? undefined : u.location,
+                        }
+                      : u,
+                  )
+                : t.serialUnits;
+            return {
+              ...t,
+              stock: Math.round((t.stock + loan.qty) * 100) / 100,
+              serialUnits: nextUnits,
+            };
+          })
         : prev.toolsMaterialsCatalog;
       const movs: StockMovement[] = target
         ? [
@@ -3473,7 +3605,7 @@ export default function App() {
               qtyChange: loan.qty,
               stockAfter: Math.round((target.stock + loan.qty) * 100) / 100,
               source: 'Pengembalian Alat',
-              note: `Dikembalikan ${loan.borrowerName}${conditionNote ? ` (${conditionNote})` : ''}`,
+              note: `Dikembalikan ${loan.borrowerName}${conditionNote ? ` (${conditionNote})` : ''}${loanSnNote}`,
               taskId: loan.taskId,
             },
           ]
@@ -3612,6 +3744,10 @@ export default function App() {
 
   const handleSaveApprovalWorkflows = (next: ApprovalWorkflowConfig[]) => {
     const normalized = resolveApprovalWorkflows(next);
+    const overrideCount = normalized.reduce(
+      (sum, w) => sum + Object.keys(w.divisionOverrides ?? {}).length,
+      0,
+    );
     setState((prev) => ({
       ...prev,
       approvalWorkflows: normalized,
@@ -3619,7 +3755,7 @@ export default function App() {
         prev,
         'Persetujuan',
         'Ubah Alur Approval Berjenjang',
-        `${normalized.filter((w) => w.enabled).length} modul aktif`,
+        `${normalized.filter((w) => w.enabled).length} modul aktif${overrideCount > 0 ? ` · ${overrideCount} aturan khusus divisi` : ''}`,
       ),
     }));
     showToast('Pengaturan alur approval berjenjang disimpan.');
@@ -3639,6 +3775,7 @@ export default function App() {
       workflow: wf,
       actorRole: accessProfile.role,
       actorName,
+      actorEmployeeId: activeActorEmployeeId,
       decision,
       note,
     });
@@ -3689,6 +3826,202 @@ export default function App() {
     }
   };
 
+  // Purchase Request (PR) handlers — per-division multi-level approval + convert to PO
+  const handleAddPurchaseRequest = (
+    pr: Omit<PurchaseRequest, 'id' | 'prNumber' | 'createdAt' | 'status'>,
+  ) => {
+    const nowISO = new Date().toISOString();
+    const wf = getEffectiveWorkflowForModule(
+      activeApprovalWorkflows,
+      'purchase_request',
+      pr.divisionId,
+      state.divisions,
+    );
+    const steps = createInitialApprovalSteps(wf);
+    setState((prev) => {
+      const seq = (prev.purchaseRequests?.length ?? 0) + 1;
+      const ym = nowISO.slice(0, 7).replace('-', '');
+      const newPr: PurchaseRequest = {
+        ...pr,
+        id: `pr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        prNumber: `PR-${ym}-${String(seq).padStart(3, '0')}`,
+        status: 'Menunggu',
+        createdAt: nowISO,
+        approvalSteps: steps.length > 0 ? steps : undefined,
+        currentApprovalLevel: steps.length > 0 ? 1 : undefined,
+      };
+      return {
+        ...prev,
+        purchaseRequests: [newPr, ...(prev.purchaseRequests ?? [])],
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Ajukan Pembelian Perangkat (PR)',
+          `${newPr.prNumber} · ${newPr.divisionName} · ${newPr.requesterName} (Rp ${newPr.totalEstimatedAmount.toLocaleString('id-ID')})`,
+        ),
+      };
+    });
+    showToast('Pengajuan pembelian perangkat (PR) berhasil dikirim.');
+  };
+
+  const handleUpdatePurchaseRequestStatus = (
+    prId: string,
+    decision: 'Disetujui' | 'Ditolak',
+    note?: string,
+  ) => {
+    const current = (state.purchaseRequests ?? []).find((p) => p.id === prId);
+    if (!current || current.status !== 'Menunggu') return;
+    const wf = getEffectiveWorkflowForModule(
+      activeApprovalWorkflows,
+      'purchase_request',
+      current.divisionId,
+      state.divisions,
+    );
+    const actorName = currentUser?.displayName || accessProfile.role;
+    const res = advanceApprovalSteps({
+      existingSteps: current.approvalSteps,
+      workflow: wf,
+      actorRole: accessProfile.role,
+      actorName,
+      actorEmployeeId: activeActorEmployeeId,
+      decision,
+      note,
+    });
+    if (!res.allowed) {
+      showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan PR ini.');
+      return;
+    }
+    const nowISO = new Date().toISOString();
+    setState((prev) => {
+      const list = prev.purchaseRequests ?? [];
+      const target = list.find((p) => p.id === prId);
+      if (!target) return prev;
+      const auditAction =
+        res.finalStatus === 'Menunggu'
+          ? `Setujui PR Tahap ${res.actedLevel}/${res.totalLevels}`
+          : `${res.finalStatus} PR${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`;
+      return {
+        ...prev,
+        purchaseRequests: list.map((p) =>
+          p.id === prId
+            ? {
+                ...p,
+                status: res.finalStatus,
+                approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : p.approvalSteps,
+                currentApprovalLevel: res.nextLevel || p.currentApprovalLevel,
+                rejectionReason: res.rejectionReason ?? p.rejectionReason,
+                reviewedAt: res.finalStatus !== 'Menunggu' ? nowISO : p.reviewedAt,
+              }
+            : p,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Persetujuan',
+          auditAction,
+          `${target.prNumber} · ${target.divisionName}${note ? ` · ${note}` : ''}`,
+        ),
+      };
+    });
+    if (res.finalStatus === 'Menunggu') {
+      showToast(`PR disetujui Tahap ${res.actedLevel}/${res.totalLevels} — menunggu tahap berikutnya.`);
+    } else if (res.finalStatus === 'Disetujui') {
+      showToast('PR disetujui final & siap dikonversi menjadi Purchase Order (PO).');
+    } else {
+      showToast(`PR ditolak pada tahap ${res.actedLevel}/${res.totalLevels}.`);
+    }
+  };
+
+  const handleDeletePurchaseRequest = (prId: string) => {
+    setState((prev) => {
+      const list = prev.purchaseRequests ?? [];
+      const target = list.find((p) => p.id === prId);
+      if (!target || target.status === 'Dikonversi PO') return prev;
+      return {
+        ...prev,
+        purchaseRequests: list.filter((p) => p.id !== prId),
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Hapus Pengajuan PR',
+          `${target.prNumber} · ${target.divisionName}`,
+        ),
+      };
+    });
+    showToast('Pengajuan pembelian (PR) dihapus.');
+  };
+
+  const handleConvertPurchaseRequestToPo = (
+    prId: string,
+    payload: {
+      supplierId: string;
+      supplierName: string;
+      warehouseId?: string;
+      expectedDate?: string;
+      note: string;
+    },
+  ) => {
+    const nowISO = new Date().toISOString();
+    const targetPr = (state.purchaseRequests ?? []).find((p) => p.id === prId);
+    if (!targetPr || targetPr.status !== 'Disetujui' || targetPr.convertedPoId) return;
+
+    const wfPo = getWorkflowForModule(activeApprovalWorkflows, 'po');
+    const poSteps = wfPo.enabled ? createInitialApprovalSteps(wfPo) : [];
+
+    setState((prev) => {
+      const poSeq = (prev.purchaseOrders?.length ?? 0) + 1;
+      const ym = nowISO.slice(0, 7).replace('-', '');
+      const poId = `po-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const poNumber = `PO-${ym}-${String(poSeq).padStart(3, '0')}`;
+      const newPo: PurchaseOrder = {
+        id: poId,
+        poNumber,
+        supplierId: payload.supplierId,
+        supplierName: payload.supplierName,
+        warehouseId: payload.warehouseId,
+        date: nowISO.slice(0, 10),
+        expectedDate: payload.expectedDate,
+        status: 'Draft',
+        items: targetPr.items.map((it) => ({
+          itemId: it.catalogItemId ?? '',
+          itemCode: it.catalogItemId
+            ? (prev.toolsMaterialsCatalog.find((c) => c.id === it.catalogItemId)?.code ?? 'PR-ITEM')
+            : 'PR-ITEM',
+          itemName: it.spec ? `${it.name} (${it.spec})` : it.name,
+          unit: it.unit,
+          qty: it.qty,
+          unitPrice: it.estimatedUnitPrice,
+          subtotal: it.subtotal,
+        })),
+        totalAmount: targetPr.totalEstimatedAmount,
+        note: payload.note,
+        createdAt: nowISO,
+        approvalSteps: poSteps.length > 0 ? poSteps : undefined,
+        currentApprovalLevel: poSteps.length > 0 ? 1 : undefined,
+      };
+      return {
+        ...prev,
+        purchaseOrders: [newPo, ...(prev.purchaseOrders ?? [])],
+        purchaseRequests: (prev.purchaseRequests ?? []).map((p) =>
+          p.id === prId
+            ? {
+                ...p,
+                status: 'Dikonversi PO',
+                convertedPoId: poId,
+                convertedPoNumber: poNumber,
+              }
+            : p,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Konversi PR ke PO',
+          `${targetPr.prNumber} → ${poNumber} (${payload.supplierName})`,
+        ),
+      };
+    });
+    showToast(`PR ${targetPr.prNumber} berhasil dikonversi menjadi PO.`);
+  };
+
   const handleUnifiedApprovalAction = (
     module: ApprovalModule,
     id: string,
@@ -3700,10 +4033,15 @@ export default function App() {
     else if (module === 'tukar_shift') handleUpdateShiftSwapStatus(id, decision, note);
     else if (module === 'koreksi_absensi') handleUpdateAttendanceCorrectionStatus(id, decision, note);
     else if (module === 'reimburse') handleUpdateExpenseClaimStatus(id, decision, note);
+    else if (module === 'purchase_request') handleUpdatePurchaseRequestStatus(id, decision, note);
     else if (module === 'po') handleApprovePurchaseOrderStep(id, decision, note);
   };
 
-  const handleUpdatePurchaseOrderStatus = (poId: string, status: PurchaseOrderStatus) => {
+  const handleUpdatePurchaseOrderStatus = (
+    poId: string,
+    status: PurchaseOrderStatus,
+    receivedSerials?: Record<number, string[]>,
+  ) => {
     const wfPo = getWorkflowForModule(activeApprovalWorkflows, 'po');
     const existingPo = (state.purchaseOrders ?? []).find((p) => p.id === poId);
     if (
@@ -3723,40 +4061,168 @@ export default function App() {
       if (target.status === 'Diterima') return prev;
 
       let nextCatalog = prev.toolsMaterialsCatalog;
+      let nextPoItems = target.items;
       const newMovs: StockMovement[] = [];
+      let restockedCount = 0;
+      let createdCount = 0;
 
       if (status === 'Diterima') {
         const running = [...prev.toolsMaterialsCatalog];
-        for (const line of target.items) {
-          const idx = running.findIndex((it) => it.id === line.itemId);
-          if (idx === -1) continue;
-          const item = running[idx];
+        const defaultType = resolveInventoryTypes(prev.inventoryItemTypes)[0] ?? 'Material';
+        const usedCodes = new Set(running.map((it) => it.code.trim().toUpperCase()));
+        const usedSns = new Set<string>();
+        for (const it of running) {
+          if (it.serialUnits) {
+            for (const u of it.serialUnits) usedSns.add(u.serialNumber.trim().toUpperCase());
+          } else if (it.serialNumber?.trim()) {
+            usedSns.add(it.serialNumber.trim().toUpperCase());
+          }
+        }
+
+        const buildUniqueCode = (rawName: string): string => {
+          const letters = rawName
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, '')
+            .slice(0, 4);
+          const prefix = letters.length >= 2 ? letters : 'INV';
+          let seq = 1;
+          while (seq < 10000) {
+            const candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+            if (!usedCodes.has(candidate)) {
+              usedCodes.add(candidate);
+              return candidate;
+            }
+            seq += 1;
+          }
+          const fallback = `INV-${Date.now().toString().slice(-5)}`;
+          usedCodes.add(fallback);
+          return fallback;
+        };
+
+        nextPoItems = target.items.map((line, lineIdx) => {
           const qty = Math.max(0, Number(line.qty) || 0);
-          if (qty <= 0) continue;
-          const nextStock = Math.round((item.stock + qty) * 100) / 100;
-          running[idx] = {
-            ...item,
-            stock: nextStock,
-            unitPrice: line.unitPrice > 0 ? line.unitPrice : item.unitPrice,
-            warehouseId: target.warehouseId || item.warehouseId,
+          if (qty <= 0) return line;
+
+          const rawSns = receivedSerials?.[lineIdx] ?? [];
+          const lineSerials: string[] = [];
+          for (const raw of rawSns) {
+            const sn = raw.trim();
+            if (!sn) continue;
+            const key = sn.toUpperCase();
+            if (usedSns.has(key)) continue;
+            usedSns.add(key);
+            lineSerials.push(sn);
+          }
+          const newSerialUnits: SerializedUnit[] = lineSerials.map((sn, snIdx) => ({
+            id: `sn-${Date.now()}-${lineIdx}-${snIdx}-${Math.random().toString(36).slice(2, 6)}`,
+            serialNumber: sn,
+            status: 'Tersedia',
+            warehouseId: target.warehouseId || undefined,
+            sourcePoNumber: target.poNumber,
+            receivedAt: nowISO,
+          }));
+          const snNoteSuffix =
+            lineSerials.length > 0
+              ? ` · SN (${lineSerials.length}): ${lineSerials.slice(0, 5).join(', ')}${lineSerials.length > 5 ? '...' : ''}`
+              : '';
+
+          const trimmedName = (line.itemName ?? '').trim();
+          let idx = line.itemId
+            ? running.findIndex((it) => it.id === line.itemId)
+            : -1;
+          if (idx === -1 && line.itemCode && line.itemCode !== 'PR-ITEM') {
+            const codeUpper = line.itemCode.trim().toUpperCase();
+            idx = running.findIndex((it) => it.code.trim().toUpperCase() === codeUpper);
+          }
+          if (idx === -1 && trimmedName) {
+            const nameLower = trimmedName.toLowerCase();
+            idx = running.findIndex((it) => it.name.trim().toLowerCase() === nameLower);
+          }
+
+          if (idx !== -1) {
+            const item = running[idx];
+            const nextStock = Math.round((item.stock + qty) * 100) / 100;
+            const existingUnits = item.serialUnits ?? [];
+            const mergedUnits =
+              newSerialUnits.length > 0 ? [...existingUnits, ...newSerialUnits] : existingUnits;
+            running[idx] = {
+              ...item,
+              stock: nextStock,
+              unitPrice: line.unitPrice > 0 ? line.unitPrice : item.unitPrice,
+              warehouseId: target.warehouseId || item.warehouseId,
+              serialUnits: mergedUnits.length > 0 ? mergedUnits : item.serialUnits,
+              serialNumber: item.serialNumber || lineSerials[0],
+            };
+            newMovs.push({
+              id: `mov-${Date.now()}-${lineIdx}-${Math.random().toString(36).slice(2, 6)}`,
+              itemId: item.id,
+              itemName: item.name,
+              itemCode: item.code,
+              unit: item.unit,
+              date: nowISO.slice(0, 10),
+              timestamp: nowISO,
+              type: 'in',
+              qtyChange: qty,
+              stockAfter: nextStock,
+              source: `PO ${target.poNumber}`,
+              note: `Barang masuk dari ${target.supplierName}${snNoteSuffix}`,
+            });
+            restockedCount += 1;
+            return {
+              ...line,
+              itemId: item.id,
+              itemCode: item.code,
+              serialNumbers: lineSerials.length > 0 ? lineSerials : line.serialNumbers,
+            };
+          }
+
+          // Item belum terdaftar di Inventory -> buat otomatis saat barang diterima
+          const newCode = buildUniqueCode(trimmedName || line.itemCode || 'INV');
+          const newItemId = `tool-${Date.now()}-${lineIdx}-${Math.random().toString(36).slice(2, 6)}`;
+          const newItem: ToolMaterialItem = {
+            id: newItemId,
+            code: newCode,
+            name: trimmedName || `Item PO ${lineIdx + 1}`,
+            type: defaultType,
+            unit: (line.unit ?? '').trim() || 'unit',
+            stock: Math.round(qty * 100) / 100,
+            minStock: 0,
+            unitPrice: line.unitPrice > 0 ? line.unitPrice : undefined,
+            warehouseId: target.warehouseId || undefined,
+            serialNumber: lineSerials[0],
+            serialUnits: newSerialUnits.length > 0 ? newSerialUnits : undefined,
+            note: `Otomatis masuk dari PO ${target.poNumber} (${target.supplierName})`,
           };
+          running.push(newItem);
           newMovs.push({
-            id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            itemId: item.id,
-            itemName: item.name,
-            itemCode: item.code,
-            unit: item.unit,
+            id: `mov-${Date.now()}-${lineIdx}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: newItem.id,
+            itemName: newItem.name,
+            itemCode: newItem.code,
+            unit: newItem.unit,
             date: nowISO.slice(0, 10),
             timestamp: nowISO,
             type: 'in',
-            qtyChange: qty,
-            stockAfter: nextStock,
+            qtyChange: newItem.stock,
+            stockAfter: newItem.stock,
             source: `PO ${target.poNumber}`,
-            note: `Barang masuk dari ${target.supplierName}`,
+            note: `Item baru otomatis masuk inventory dari ${target.supplierName}${snNoteSuffix}`,
           });
-        }
+          createdCount += 1;
+          return {
+            ...line,
+            itemId: newItem.id,
+            itemCode: newItem.code,
+            serialNumbers: lineSerials.length > 0 ? lineSerials : line.serialNumbers,
+          };
+        });
         nextCatalog = running;
       }
+
+      const auditDetail =
+        status === 'Diterima'
+          ? `${target.poNumber} → Diterima (${restockedCount} restok, ${createdCount} item baru masuk inventory)`
+          : `${target.poNumber} → ${status}`;
 
       return {
         ...prev,
@@ -3766,6 +4232,7 @@ export default function App() {
           p.id === poId
             ? {
                 ...p,
+                items: status === 'Diterima' ? nextPoItems : p.items,
                 status,
                 receivedAt: status === 'Diterima' ? nowISO : p.receivedAt,
               }
@@ -3775,15 +4242,41 @@ export default function App() {
           prev,
           'Stok & Alat',
           status === 'Diterima' ? 'Terima Barang PO' : 'Ubah Status PO',
-          `${target.poNumber} → ${status}`,
+          auditDetail,
         ),
       };
     });
-    showToast(
-      status === 'Diterima'
-        ? 'Barang PO diterima & stok otomatis bertambah.'
-        : `Status PO diubah menjadi ${status}.`,
-    );
+    if (status === 'Diterima' && existingPo) {
+      let existingMatches = 0;
+      let newItems = 0;
+      for (const line of existingPo.items) {
+        const qty = Math.max(0, Number(line.qty) || 0);
+        if (qty <= 0) continue;
+        const nameLower = (line.itemName ?? '').trim().toLowerCase();
+        const codeUpper = (line.itemCode ?? '').trim().toUpperCase();
+        const found = state.toolsMaterialsCatalog.some(
+          (it) =>
+            (line.itemId && it.id === line.itemId) ||
+            (codeUpper && codeUpper !== 'PR-ITEM' && it.code.trim().toUpperCase() === codeUpper) ||
+            (nameLower && it.name.trim().toLowerCase() === nameLower),
+        );
+        if (found) existingMatches += 1;
+        else newItems += 1;
+      }
+      if (newItems > 0 && existingMatches > 0) {
+        showToast(
+          `Barang PO diterima: ${existingMatches} stok bertambah & ${newItems} item baru ditambahkan ke Inventory.`,
+        );
+      } else if (newItems > 0) {
+        showToast(
+          `Barang PO diterima: ${newItems} item baru otomatis ditambahkan ke Inventory & Kartu Stok.`,
+        );
+      } else {
+        showToast('Barang PO diterima & stok otomatis bertambah di Inventory.');
+      }
+    } else {
+      showToast(`Status PO diubah menjadi ${status}.`);
+    }
   };
 
   const handleDeletePurchaseOrder = (poId: string) => {
@@ -4174,6 +4667,7 @@ export default function App() {
           openTicketCount={openTicketCount}
           expiringContractCount={expiringContractCount}
           pendingReimburseCount={pendingReimburseCount}
+          pendingPurchaseRequestCount={pendingPurchaseRequestCount}
           pendingApprovalCount={pendingApprovalCount}
           activeOnboardingCount={activeOnboardingCount}
           role={accessProfile.role}
@@ -4308,6 +4802,7 @@ export default function App() {
             {activePage === 'approval' && (
               <ApprovalCenterView
                 role={accessProfile.role}
+                activeEmployeeId={activeActorEmployeeId}
                 canApprove={canDo('approval', 'approve')}
                 canEditConfig={canDo('approval', 'edit')}
                 employees={state.employees}
@@ -4318,6 +4813,7 @@ export default function App() {
                 attendanceCorrections={scopedAttendanceCorrections}
                 expenseClaims={scopedExpenseClaims}
                 purchaseOrders={state.purchaseOrders ?? []}
+                purchaseRequests={scopedPurchaseRequests}
                 workflows={activeApprovalWorkflows}
                 onSaveWorkflows={guardAction(
                   'approval',
@@ -4520,6 +5016,7 @@ export default function App() {
               <CustomersView
                 customersCatalog={state.customersCatalog}
                 workTasks={state.workTasks}
+                pmRecords={state.pmRecords}
                 divisions={state.divisions}
                 employees={state.employees}
                 onAddCustomer={guardAction(
@@ -4714,6 +5211,7 @@ export default function App() {
                 employees={state.employees}
                 customersCatalog={state.customersCatalog}
                 workTasks={state.workTasks}
+                catalog={state.toolsMaterialsCatalog}
                 templates={state.pmTemplates}
                 records={state.pmRecords}
                 onAddTemplate={guardAction(
@@ -4794,6 +5292,54 @@ export default function App() {
                 canDelete={canDo('reimburse', 'delete')}
                 canExport={canDo('reimburse', 'export')}
                 approvalWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'reimburse')}
+                divisions={state.divisions}
+              />
+            )}
+
+            {activePage === 'pengajuan_pembelian' && (
+              <PurchaseRequestsView
+                role={accessProfile.role}
+                activeEmployeeId={activeActorEmployeeId}
+                divisions={scopedDivisions}
+                allDivisions={state.divisions}
+                employees={state.employees}
+                catalog={state.toolsMaterialsCatalog}
+                inventoryTypes={resolvedInventoryTypes}
+                suppliers={state.suppliers ?? []}
+                warehouses={state.warehouses ?? []}
+                purchaseRequests={scopedPurchaseRequests}
+                purchaseOrders={state.purchaseOrders ?? []}
+                approvalWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'purchase_request')}
+                canCreate={canDo('pengajuan_pembelian', 'create')}
+                canApprove={canDo('pengajuan_pembelian', 'approve')}
+                canDelete={canDo('pengajuan_pembelian', 'delete')}
+                canConvertToPo={canDo('tool', 'create') || canDo('tool', 'edit')}
+                canAddInventory={canDo('tool', 'create') || canDo('pengajuan_pembelian', 'create')}
+                onAddInventoryItem={handleAddInventoryFromPr}
+                onAddPurchaseRequest={guardAction(
+                  'pengajuan_pembelian',
+                  'create',
+                  handleAddPurchaseRequest,
+                  'membuat pengajuan pembelian perangkat',
+                )}
+                onUpdateStatus={guardAction(
+                  'pengajuan_pembelian',
+                  'approve',
+                  handleUpdatePurchaseRequestStatus,
+                  'memproses persetujuan pengajuan pembelian',
+                )}
+                onDeletePurchaseRequest={guardAction(
+                  'pengajuan_pembelian',
+                  'delete',
+                  handleDeletePurchaseRequest,
+                  'menghapus pengajuan pembelian perangkat',
+                )}
+                onConvertToPo={guardAction(
+                  'tool',
+                  'create',
+                  handleConvertPurchaseRequestToPo,
+                  'mengonversi PR menjadi PO',
+                )}
               />
             )}
 
@@ -4952,6 +5498,7 @@ export default function App() {
                 )}
                 overtimeWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'lembur')}
                 shiftSwapWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'tukar_shift')}
+                allDivisions={state.divisions}
               />
             )}
 
@@ -5107,6 +5654,7 @@ export default function App() {
                 canApprove={canDo('cuti', 'approve')}
                 canDelete={canDo('cuti', 'delete')}
                 approvalWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'cuti')}
+                allDivisions={state.divisions}
               />
             )}
 

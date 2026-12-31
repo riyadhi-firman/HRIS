@@ -601,6 +601,7 @@ export function createInitialState(): AppState {
     warehouses: cloneDefaultWarehouses(),
     suppliers: [],
     purchaseOrders: [],
+    purchaseRequests: [],
     stockOpnames: [],
     inventoryItemTypes: cloneDefaultInventoryTypes(),
     customersCatalog: [],

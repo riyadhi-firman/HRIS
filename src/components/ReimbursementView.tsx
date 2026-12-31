@@ -16,6 +16,7 @@ import {
 import {
   ApprovalWorkflowConfig,
   CustomerItem,
+  Division,
   Employee,
   ExpenseClaim,
   ExpenseClaimStatus,
@@ -27,6 +28,7 @@ import { formatDateISO, formatDisplayDateID } from '../utils/date';
 import { formatRupiah } from '../utils/payroll';
 import { compressSelfieFile, isSafeImageDataUrl } from '../utils/attendance';
 import { ApprovalStepsBadge } from './ApprovalStepsBadge';
+import { resolveEffectiveWorkflow } from '../utils/approval';
 
 interface ReimbursementViewProps {
   role: UserRole;
@@ -43,6 +45,7 @@ interface ReimbursementViewProps {
   canDelete?: boolean;
   canExport?: boolean;
   approvalWorkflow?: ApprovalWorkflowConfig;
+  divisions?: Division[];
 }
 
 const CLAIM_TYPES: ExpenseClaimType[] = [
@@ -77,6 +80,7 @@ export const ReimbursementView: React.FC<ReimbursementViewProps> = ({
   canDelete = false,
   canExport = true,
   approvalWorkflow,
+  divisions,
 }) => {
   const todayISO = useMemo(() => {
     const now = new Date();
@@ -411,7 +415,15 @@ export const ReimbursementView: React.FC<ReimbursementViewProps> = ({
                         <div className="flex justify-center">
                           <ApprovalStepsBadge
                             steps={claim.approvalSteps}
-                            workflow={approvalWorkflow}
+                            workflow={
+                              approvalWorkflow
+                                ? resolveEffectiveWorkflow(
+                                    approvalWorkflow,
+                                    emp?.divisionId,
+                                    divisions,
+                                  ).workflow
+                                : undefined
+                            }
                             status={claim.status}
                             rejectionReason={claim.rejectionReason}
                           />

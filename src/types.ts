@@ -18,6 +18,7 @@ export type NavPage =
   | 'kpi'
   | 'pm'
   | 'reimburse'
+  | 'pengajuan_pembelian'
   | 'onboarding'
   | 'dokumen'
   | 'audit'
@@ -305,6 +306,12 @@ export interface WorkTask {
   status: WorkTaskStatus;
   notes: string;
   stockDeducted?: Record<string, number>;
+  usedSerialNumbers?: Array<{
+    itemId: string;
+    itemCode: string;
+    itemName: string;
+    serialNumber: string;
+  }>;
   checklist?: TaskChecklistItem[];
   progressLogs?: TaskProgressLog[];
   evidencePhotos?: TaskEvidencePhoto[];
@@ -318,6 +325,19 @@ export interface WorkTask {
 export type ToolMaterialType = string;
 export type ToolCondition = 'Baik' | 'Perlu Servis' | 'Rusak';
 
+export type SerializedUnitStatus = 'Tersedia' | 'Terpakai' | 'Dipinjam' | 'Servis' | 'Rusak';
+
+export interface SerializedUnit {
+  id: string;
+  serialNumber: string;
+  status: SerializedUnitStatus;
+  warehouseId?: string;
+  location?: string;
+  sourcePoNumber?: string;
+  receivedAt?: string;
+  note?: string;
+}
+
 export interface ToolMaterialItem {
   id: string;
   code: string;
@@ -328,6 +348,7 @@ export interface ToolMaterialItem {
   minStock?: number;
   note: string;
   serialNumber?: string;
+  serialUnits?: SerializedUnit[];
   barcode?: string;
   unitPrice?: number;
   warehouseId?: string;
@@ -366,6 +387,7 @@ export interface PurchaseOrderItem {
   unit: string;
   qty: number;
   unitPrice: number;
+  serialNumbers?: string[];
 }
 
 export interface PurchaseOrder {
@@ -387,6 +409,46 @@ export interface PurchaseOrder {
   rejectionReason?: string;
 }
 
+export type PurchaseRequestStatus = 'Menunggu' | 'Disetujui' | 'Ditolak' | 'Dikonversi PO';
+
+export type PurchaseRequestUrgency = 'Normal' | 'Mendesak' | 'Darurat';
+
+export interface PurchaseRequestItem {
+  id: string;
+  catalogItemId?: string;
+  name: string;
+  spec: string;
+  qty: number;
+  unit: string;
+  estimatedUnitPrice: number;
+  subtotal: number;
+}
+
+export interface PurchaseRequest {
+  id: string;
+  prNumber: string;
+  date: string; // YYYY-MM-DD
+  neededDate?: string; // YYYY-MM-DD
+  requesterEmployeeId: string;
+  requesterName: string;
+  divisionId: string;
+  divisionName: string;
+  urgency: PurchaseRequestUrgency;
+  purpose: string;
+  items: PurchaseRequestItem[];
+  totalEstimatedAmount: number;
+  preferredSupplierId?: string;
+  preferredSupplierName?: string;
+  status: PurchaseRequestStatus;
+  createdAt: string;
+  reviewedAt?: string;
+  convertedPoId?: string;
+  convertedPoNumber?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
+}
+
 export interface StockOpnameEntry {
   itemId: string;
   itemCode: string;
@@ -397,6 +459,8 @@ export interface StockOpnameEntry {
   diff: number;
   unitPrice: number;
   note: string;
+  verifiedSerials?: string[];
+  missingSerials?: string[];
 }
 
 export interface StockOpnameRecord {
@@ -445,6 +509,7 @@ export interface ToolLoan {
   itemCode: string;
   unit: string;
   qty: number;
+  serialNumbers?: string[];
   borrowerEmployeeId: string;
   borrowerName: string;
   taskId?: string;
@@ -506,12 +571,20 @@ export type ApprovalModule =
   | 'tukar_shift'
   | 'koreksi_absensi'
   | 'reimburse'
+  | 'purchase_request'
   | 'po';
 
 export interface ApprovalLevelRule {
   level: number;
   label: string;
   role: UserRole;
+  approverEmployeeId?: string;
+  approverEmployeeName?: string;
+}
+
+export interface ApprovalWorkflowOverride {
+  enabled: boolean;
+  levels: ApprovalLevelRule[];
 }
 
 export interface ApprovalWorkflowConfig {
@@ -519,12 +592,15 @@ export interface ApprovalWorkflowConfig {
   label: string;
   enabled: boolean;
   levels: ApprovalLevelRule[];
+  divisionOverrides?: Record<string, ApprovalWorkflowOverride>;
 }
 
 export interface ApprovalStepRecord {
   level: number;
   label: string;
   requiredRole: UserRole;
+  requiredEmployeeId?: string;
+  requiredEmployeeName?: string;
   status: 'Menunggu' | 'Disetujui' | 'Ditolak';
   actorName?: string;
   actorRole?: UserRole;
@@ -657,6 +733,7 @@ export interface PmBastRecord {
   templateId?: string;
   templateName: string;
   assetType: string;
+  deviceSerials?: string[];
   taskId?: string;
   customerName: string;
   customerPic: string;
@@ -773,6 +850,7 @@ export interface AppState {
   warehouses?: Warehouse[];
   suppliers?: Supplier[];
   purchaseOrders?: PurchaseOrder[];
+  purchaseRequests?: PurchaseRequest[];
   stockOpnames?: StockOpnameRecord[];
   inventoryItemTypes?: string[];
   customersCatalog: CustomerItem[];

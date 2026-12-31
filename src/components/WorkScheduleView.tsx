@@ -303,6 +303,9 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   const [formDivisionId, setFormDivisionId] = useState('');
   const [formAssigneeIds, setFormAssigneeIds] = useState<string[]>([]);
   const [formToolsMaterials, setFormToolsMaterials] = useState('');
+  const [formUsedSerials, setFormUsedSerials] = useState<
+    Array<{ itemId: string; itemCode: string; itemName: string; serialNumber: string }>
+  >([]);
   const [formPriority, setFormPriority] = useState<WorkTaskPriority>('Sedang');
   const [formStatus, setFormStatus] = useState<WorkTaskStatus>('Belum Mulai');
   const [formNotes, setFormNotes] = useState('');
@@ -1093,6 +1096,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     setFormDivisionId(filterDivisionId !== 'all' ? filterDivisionId : '');
     setFormAssigneeIds([]);
     setFormToolsMaterials('');
+    setFormUsedSerials([]);
     setFormPriority('Sedang');
     setFormStatus('Belum Mulai');
     setFormNotes('');
@@ -1121,6 +1125,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     setFormDivisionId(task.divisionId);
     setFormAssigneeIds([...task.assigneeIds]);
     setFormToolsMaterials(task.toolsMaterials);
+    setFormUsedSerials([]);
     setFormPriority(task.priority);
     setFormStatus('Belum Mulai');
     setFormNotes(task.notes);
@@ -1149,6 +1154,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     setFormDivisionId(task.divisionId);
     setFormAssigneeIds(task.assigneeIds);
     setFormToolsMaterials(task.toolsMaterials);
+    setFormUsedSerials(task.usedSerialNumbers ? [...task.usedSerialNumbers] : []);
     setFormPriority(task.priority);
     setFormStatus(task.status);
     setFormNotes(task.notes);
@@ -1192,6 +1198,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
       divisionId: formDivisionId,
       assigneeIds: formAssigneeIds,
       toolsMaterials: formToolsMaterials.trim(),
+      usedSerialNumbers: formUsedSerials.length > 0 ? formUsedSerials : undefined,
       priority: formPriority,
       status: formStatus,
       notes: formNotes.trim(),
@@ -1843,6 +1850,19 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                           </td>
                           <td className="border border-black px-2.5 py-2 break-words whitespace-normal leading-snug text-slate-800">
                             {renderToolsMaterials(task.toolsMaterials)}
+                            {task.usedSerialNumbers && task.usedSerialNumbers.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {task.usedSerialNumbers.map((u) => (
+                                  <span
+                                    key={`${u.itemId}-${u.serialNumber}`}
+                                    title={`${u.itemName} (${u.itemCode})`}
+                                    className="inline-block rounded border border-blue-200 bg-blue-50 px-1.5 py-0 font-mono text-[9px] font-bold text-[#163A6C]"
+                                  >
+                                    SN: {u.serialNumber}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </td>
                           <td className="border border-black px-2.5 py-2 break-words whitespace-normal leading-snug text-slate-700">
                             {task.notes || <span className="text-slate-400">-</span>}
@@ -4253,6 +4273,102 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                           Simpan &ldquo;{missing}&rdquo;
                         </button>
                       ))}
+                    </div>
+                  );
+                })()}
+
+                {/* Serial Number (1/1) Picker for used devices */}
+                {(() => {
+                  const serializedItems = toolsCatalog.filter(
+                    (it) => it.serialUnits && it.serialUnits.length > 0,
+                  );
+                  if (serializedItems.length === 0 && formUsedSerials.length === 0) return null;
+                  const matchingItems = serializedItems.filter((it) =>
+                    hasCatalogToolItem(formToolsMaterials, it.name),
+                  );
+                  const displayItems =
+                    matchingItems.length > 0 ? matchingItems : serializedItems;
+                  return (
+                    <div className="mt-2 rounded-lg border border-blue-200 bg-blue-50/40 p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-[#163A6C]">
+                          Serial Number Perangkat Terpakai (1/1)
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-600">
+                          {formUsedSerials.length} SN dipilih
+                        </span>
+                      </div>
+                      {displayItems.length > 0 && (
+                        <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+                          {displayItems.map((it) => {
+                            const selectable = (it.serialUnits ?? []).filter(
+                              (u) =>
+                                u.status === 'Tersedia' ||
+                                formUsedSerials.some(
+                                  (sel) =>
+                                    sel.itemId === it.id &&
+                                    sel.serialNumber === u.serialNumber,
+                                ),
+                            );
+                            if (selectable.length === 0) return null;
+                            return (
+                              <div key={it.id} className="space-y-1">
+                                <p className="text-[10px] font-semibold text-slate-700">
+                                  {it.name} <span className="font-mono text-slate-400">({it.code})</span>
+                                </p>
+                                <div className="flex flex-wrap gap-1">
+                                  {selectable.map((u) => {
+                                    const active = formUsedSerials.some(
+                                      (sel) =>
+                                        sel.itemId === it.id &&
+                                        sel.serialNumber === u.serialNumber,
+                                    );
+                                    return (
+                                      <button
+                                        key={u.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setFormUsedSerials((prev) =>
+                                            active
+                                              ? prev.filter(
+                                                  (s) =>
+                                                    !(
+                                                      s.itemId === it.id &&
+                                                      s.serialNumber === u.serialNumber
+                                                    ),
+                                                )
+                                              : [
+                                                  ...prev,
+                                                  {
+                                                    itemId: it.id,
+                                                    itemCode: it.code,
+                                                    itemName: it.name,
+                                                    serialNumber: u.serialNumber,
+                                                  },
+                                                ],
+                                          )
+                                        }
+                                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold cursor-pointer ${
+                                          active
+                                            ? 'border-[#163A6C] bg-[#163A6C] text-white'
+                                            : 'border-slate-300 bg-white text-slate-700 hover:border-[#163A6C]'
+                                        }`}
+                                      >
+                                        {u.serialNumber}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {formUsedSerials.length > 0 && (
+                        <p className="text-[10px] text-slate-500">
+                          Status SN terpilih otomatis menjadi <strong>Terpakai</strong> dengan lokasi nama pelanggan / judul pekerjaan.
+                        </p>
+                      )}
                     </div>
                   );
                 })()}

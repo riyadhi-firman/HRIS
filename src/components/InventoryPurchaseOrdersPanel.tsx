@@ -4,11 +4,13 @@ import {
   Ban,
   CheckCircle2,
   FileSpreadsheet,
+  Hash,
   PackageCheck,
   Plus,
   Printer,
   Search,
   ShoppingCart,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +27,11 @@ import { exportPurchaseOrdersToExcel } from '../utils/masterExcel';
 import { formatRupiah } from '../utils/payroll';
 import { exportPurchaseOrderPdf } from '../utils/pdfExport';
 import { getMinStockThreshold, isLowStock, isOutOfStock } from '../utils/toolUsage';
+import {
+  collectExistingSerialKeys,
+  deriveSerialPrefix,
+  generateUniqueSerials,
+} from '../utils/serial';
 
 interface InventoryPurchaseOrdersPanelProps {
   companyName?: string;
@@ -36,7 +43,11 @@ interface InventoryPurchaseOrdersPanelProps {
   onAddPurchaseOrder: (
     po: Omit<PurchaseOrder, 'id' | 'poNumber' | 'createdAt' | 'status'>,
   ) => void;
-  onUpdateStatus: (poId: string, status: PurchaseOrderStatus) => void;
+  onUpdateStatus: (
+    poId: string,
+    status: PurchaseOrderStatus,
+    receivedSerials?: Record<number, string[]>,
+  ) => void;
   onDeletePurchaseOrder: (poId: string) => void;
   canEdit?: boolean;
   canExport?: boolean;
@@ -79,6 +90,141 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<Array<{ itemId: string; qty: string; unitPrice: string }>>([]);
   const [error, setError] = useState('');
+
+  // Receive PO & Serial Number (1/1) modal state
+  const [receivingPo, setReceivingPo] = useState<PurchaseOrder | null>(null);
+  const [receiveSerials, setReceiveSerials] = useState<Record<number, string[]>>({});
+  const [receiveExpanded, setReceiveExpanded] = useState<Record<number, boolean>>({});
+  const [receiveBatchLine, setReceiveBatchLine] = useState<number | null>(null);
+  const [receiveBatchText, setReceiveBatchText] = useState('');
+  const [receiveError, setReceiveError] = useState('');
+
+  const existingCatalogSnMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const it of items) {
+      if (it.serialUnits) {
+        for (const u of it.serialUnits) {
+          map.set(u.serialNumber.trim().toUpperCase(), `${it.name} (${it.code})`);
+        }
+      } else if (it.serialNumber?.trim()) {
+        map.set(it.serialNumber.trim().toUpperCase(), `${it.name} (${it.code})`);
+      }
+    }
+    return map;
+  }, [items]);
+
+  const openReceiveModal = (po: PurchaseOrder) => {
+    const initialSerials: Record<number, string[]> = {};
+    const initialExpanded: Record<number, boolean> = {};
+    po.items.forEach((line, idx) => {
+      const slotCount = Math.min(Math.max(0, Math.floor(Number(line.qty) || 0)), 200);
+      initialSerials[idx] = Array.from({ length: slotCount }, () => '');
+      initialExpanded[idx] = false;
+    });
+    setReceivingPo(po);
+    setReceiveSerials(initialSerials);
+    setReceiveExpanded(initialExpanded);
+    setReceiveBatchLine(null);
+    setReceiveBatchText('');
+    setReceiveError('');
+  };
+
+  const applyBatchToReceiveLine = (lineIdx: number, slotCount: number) => {
+    const tokens = receiveBatchText
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) {
+      setReceiveBatchLine(null);
+      setReceiveBatchText('');
+      return;
+    }
+    setReceiveSerials((prev) => {
+      const current = prev[lineIdx] ? [...prev[lineIdx]] : Array.from({ length: slotCount }, () => '');
+      const limit = Math.min(tokens.length, slotCount);
+      for (let i = 0; i < limit; i += 1) {
+        current[i] = tokens[i];
+      }
+      return { ...prev, [lineIdx]: current };
+    });
+    setReceiveExpanded((prev) => ({ ...prev, [lineIdx]: true }));
+    setReceiveBatchLine(null);
+    setReceiveBatchText('');
+    setReceiveError('');
+  };
+
+  const handleGenerateReceiveLine = (
+    lineIdx: number,
+    slotCount: number,
+    lineItemCode: string,
+    lineItemName: string,
+  ) => {
+    const usedKeys = collectExistingSerialKeys(items);
+    Object.values(receiveSerials).forEach((arr) => {
+      for (const raw of arr) {
+        const k = raw.trim().toUpperCase();
+        if (k) usedKeys.add(k);
+      }
+    });
+    const current = receiveSerials[lineIdx]
+      ? [...receiveSerials[lineIdx]]
+      : Array.from({ length: slotCount }, () => '');
+    const emptyIndices: number[] = [];
+    for (let i = 0; i < slotCount; i += 1) {
+      if (!(current[i] ?? '').trim()) emptyIndices.push(i);
+    }
+    if (emptyIndices.length === 0) {
+      setReceiveExpanded((prev) => ({ ...prev, [lineIdx]: true }));
+      return;
+    }
+    const generated = generateUniqueSerials({
+      prefix: deriveSerialPrefix(lineItemCode, lineItemName),
+      count: emptyIndices.length,
+      existingKeys: usedKeys,
+    });
+    emptyIndices.forEach((slotIdx, gIdx) => {
+      if (generated[gIdx]) current[slotIdx] = generated[gIdx];
+    });
+    setReceiveSerials((prev) => ({ ...prev, [lineIdx]: current }));
+    setReceiveExpanded((prev) => ({ ...prev, [lineIdx]: true }));
+    setReceiveError('');
+  };
+
+  const handleConfirmReceive = () => {
+    if (!receivingPo) return;
+    setReceiveError('');
+    const seen = new Set<string>();
+    const cleanedMap: Record<number, string[]> = {};
+
+    for (let lineIdx = 0; lineIdx < receivingPo.items.length; lineIdx += 1) {
+      const arr = receiveSerials[lineIdx] ?? [];
+      const cleaned: string[] = [];
+      for (const raw of arr) {
+        const sn = raw.trim();
+        if (!sn) continue;
+        const key = sn.toUpperCase();
+        if (seen.has(key)) {
+          setReceiveError(`Serial number duplikat terdeteksi pada form penerimaan: "${sn}".`);
+          return;
+        }
+        const conflict = existingCatalogSnMap.get(key);
+        if (conflict) {
+          setReceiveError(`Serial number "${sn}" sudah terdaftar pada ${conflict}.`);
+          return;
+        }
+        seen.add(key);
+        cleaned.push(sn);
+      }
+      if (cleaned.length > 0) cleanedMap[lineIdx] = cleaned;
+    }
+
+    onUpdateStatus(
+      receivingPo.id,
+      'Diterima',
+      Object.keys(cleanedMap).length > 0 ? cleanedMap : undefined,
+    );
+    setReceivingPo(null);
+  };
 
   const warehouseMap = useMemo(() => {
     const m = new Map<string, Warehouse>();
@@ -333,12 +479,32 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                       </td>
                       <td className="border border-slate-200 px-3 py-2">
                         <ul className="space-y-0.5 text-[11px] text-slate-700">
-                          {po.items.map((line, i) => (
-                            <li key={`${line.itemId}-${i}`}>
-                              <strong>{line.itemName}</strong> — {line.qty} {line.unit}
-                              {line.unitPrice > 0 ? ` × ${formatRupiah(line.unitPrice)}` : ''}
-                            </li>
-                          ))}
+                          {po.items.map((line, i) => {
+                            const isUnlinked = !line.itemId || line.itemCode === 'PR-ITEM';
+                            return (
+                              <li key={`${line.itemId || line.itemName}-${i}`}>
+                                <strong>{line.itemName}</strong> — {line.qty} {line.unit}
+                                {line.unitPrice > 0 ? ` × ${formatRupiah(line.unitPrice)}` : ''}
+                                {isUnlinked && po.status !== 'Diterima' && po.status !== 'Dibatalkan' && (
+                                  <span className="ml-1.5 inline-block rounded border border-amber-200 bg-amber-50 px-1 py-0 text-[9px] font-semibold text-amber-800">
+                                    Auto-masuk Inventory saat Diterima
+                                  </span>
+                                )}
+                                {line.serialNumbers && line.serialNumbers.length > 0 && (
+                                  <p
+                                    className="mt-0.5 font-mono text-[10px] text-[#163A6C]"
+                                    title={line.serialNumbers.join(', ')}
+                                  >
+                                    SN ({line.serialNumbers.length}):{' '}
+                                    {line.serialNumbers.slice(0, 3).join(', ')}
+                                    {line.serialNumbers.length > 3
+                                      ? ` +${line.serialNumbers.length - 3} lagi`
+                                      : ''}
+                                  </p>
+                                )}
+                              </li>
+                            );
+                          })}
                         </ul>
                         {po.note && <p className="mt-1 text-[10px] italic text-slate-500">{po.note}</p>}
                       </td>
@@ -403,7 +569,7 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                             {canEdit && (po.status === 'Draft' || po.status === 'Dipesan') && (
                               <button
                                 type="button"
-                                onClick={() => onUpdateStatus(po.id, 'Diterima')}
+                                onClick={() => openReceiveModal(po)}
                                 className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
                               >
                                 <PackageCheck className="h-3 w-3" />
@@ -610,6 +776,213 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {receivingPo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          onClick={() => setReceivingPo(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Terima Barang &amp; Input Serial Number (1/1)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  <span className="font-mono font-semibold text-[#163A6C]">
+                    {receivingPo.poNumber}
+                  </span>{' '}
+                  · {receivingPo.supplierName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceivingPo(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-xs">
+              <div className="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-[11px] text-[#163A6C]">
+                Input serial number per unit (<strong>opsional</strong>) untuk perangkat seperti Router, ONT, SFP, atau Splicer. Item tanpa SN tetap otomatis bertambah stoknya di Inventory.
+              </div>
+
+              {receiveError && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{receiveError}</span>
+                </div>
+              )}
+
+              {receivingPo.items.map((line, lineIdx) => {
+                const slotCount = Math.min(Math.max(0, Math.floor(Number(line.qty) || 0)), 200);
+                const snArr = receiveSerials[lineIdx] ?? [];
+                const filledCount = snArr.filter((s) => s.trim().length > 0).length;
+                const expanded = !!receiveExpanded[lineIdx];
+                const isUnlinked = !line.itemId || line.itemCode === 'PR-ITEM';
+
+                return (
+                  <div
+                    key={`${line.itemId || line.itemName}-${lineIdx}`}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">{line.itemName}</p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                          <span>
+                            Qty diterima: <strong className="font-mono">{line.qty}</strong> {line.unit}
+                          </span>
+                          {isUnlinked && (
+                            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Item baru → otomatis dibuat di Inventory
+                            </span>
+                          )}
+                          {filledCount > 0 && (
+                            <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-700">
+                              {filledCount}/{slotCount} SN terisi
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {slotCount > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleGenerateReceiveLine(
+                                lineIdx,
+                                slotCount,
+                                line.itemCode,
+                                line.itemName,
+                              )
+                            }
+                            title="Isi otomatis semua slot SN yang kosong dengan kode unik"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            Generate SN
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReceiveBatchLine(receiveBatchLine === lineIdx ? null : lineIdx);
+                              setReceiveBatchText('');
+                            }}
+                            className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Tempel Massal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReceiveExpanded((prev) => ({
+                                ...prev,
+                                [lineIdx]: !prev[lineIdx],
+                              }))
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#163A6C]/30 bg-white px-2.5 text-[10px] font-bold text-[#163A6C] hover:bg-blue-50 cursor-pointer"
+                          >
+                            <Hash className="h-3 w-3" />
+                            {expanded ? 'Tutup SN 1/1' : `Input SN 1/1 (${slotCount})`}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {receiveBatchLine === lineIdx && (
+                      <div className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2">
+                        <textarea
+                          rows={3}
+                          value={receiveBatchText}
+                          onChange={(e) => setReceiveBatchText(e.target.value)}
+                          placeholder="Tempel 1 SN per baris atau pisahkan dengan koma..."
+                          className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs focus:border-[#163A6C] focus:outline-none"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReceiveBatchLine(null);
+                              setReceiveBatchText('');
+                            }}
+                            className="h-7 rounded border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-600 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyBatchToReceiveLine(lineIdx, slotCount)}
+                            className="h-7 rounded bg-[#163A6C] px-2.5 text-[11px] font-bold text-white cursor-pointer"
+                          >
+                            Isi Otomatis ke Slot 1/{slotCount}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {expanded && slotCount > 0 && (
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {Array.from({ length: slotCount }).map((_, unitIdx) => (
+                          <div key={unitIdx} className="flex items-center gap-1.5">
+                            <span className="w-11 shrink-0 text-right font-mono text-[10px] font-semibold text-slate-500">
+                              {unitIdx + 1}/{slotCount}
+                            </span>
+                            <input
+                              type="text"
+                              value={snArr[unitIdx] ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setReceiveSerials((prev) => {
+                                  const nextArr = prev[lineIdx]
+                                    ? [...prev[lineIdx]]
+                                    : Array.from({ length: slotCount }, () => '');
+                                  nextArr[unitIdx] = val;
+                                  return { ...prev, [lineIdx]: nextArr };
+                                });
+                              }}
+                              placeholder={`SN unit ${unitIdx + 1}`}
+                              className="h-8 flex-1 rounded-md border border-slate-300 bg-white px-2.5 font-mono text-[11px] text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {Number(line.qty) > 200 && (
+                      <p className="text-[10px] text-slate-500">
+                        Qty besar ({line.qty} {line.unit}): slot input SN dibatasi maksimal 200 unit per baris.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setReceivingPo(null)}
+                className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReceive}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                <PackageCheck className="h-4 w-4" />
+                Terima &amp; Masukkan ke Inventory
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

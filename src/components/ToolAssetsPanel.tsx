@@ -5,6 +5,7 @@ import {
   CalendarClock,
   CheckCircle2,
   FileSpreadsheet,
+  Hash,
   Pencil,
   Search,
   Wrench,
@@ -17,6 +18,7 @@ import { formatDateISO, formatDisplayDateID } from '../utils/date';
 interface ToolAssetsPanelProps {
   items: ToolMaterialItem[];
   onUpdateItem: (item: ToolMaterialItem) => void;
+  onOpenSerials?: (itemId: string) => void;
   canEdit?: boolean;
   canExport?: boolean;
 }
@@ -41,6 +43,7 @@ function daysUntil(dateISO?: string): number | null {
 export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
   items,
   onUpdateItem,
+  onOpenSerials,
   canEdit = true,
   canExport = true,
 }) => {
@@ -94,6 +97,7 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
           item.code,
           item.name,
           item.serialNumber,
+          ...(item.serialUnits ?? []).map((u) => u.serialNumber),
           item.location,
           item.note,
         ]
@@ -324,7 +328,40 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
                         </div>
                       </td>
                       <td className="border-r border-slate-100 px-3 py-2.5 font-mono text-slate-700">
-                        {item.serialNumber || <span className="text-slate-400 italic">Belum diisi</span>}
+                        {item.serialUnits && item.serialUnits.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenSerials?.(item.id)}
+                            disabled={!onOpenSerials}
+                            className="inline-flex flex-col items-start gap-0.5 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-left text-[10px] font-bold text-[#163A6C] hover:bg-blue-100 disabled:cursor-default cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <Hash className="h-3 w-3" />
+                              {item.serialUnits.length} SN unit (1/1)
+                            </span>
+                            <span className="font-sans text-[9px] font-medium text-slate-600">
+                              {item.serialUnits.filter((u) => u.status === 'Tersedia').length} siap ·{' '}
+                              {item.serialUnits.filter((u) => u.status === 'Dipinjam').length} pinjam ·{' '}
+                              {item.serialUnits.filter((u) => u.status === 'Servis' || u.status === 'Rusak').length} servis/rusak
+                            </span>
+                          </button>
+                        ) : (
+                          <div className="flex flex-col items-start gap-0.5">
+                            <span>
+                              {item.serialNumber || <span className="text-slate-400 italic">Belum diisi</span>}
+                            </span>
+                            {onOpenSerials && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenSerials(item.id)}
+                                className="inline-flex items-center gap-0.5 font-sans text-[10px] font-semibold text-[#163A6C] hover:underline cursor-pointer"
+                              >
+                                <Hash className="h-2.5 w-2.5" />
+                                Kelola SN 1/1
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="border-r border-slate-100 px-3 py-2.5 text-center">
                         <span
