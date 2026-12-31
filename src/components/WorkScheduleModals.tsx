@@ -17,6 +17,7 @@ import {
   Holiday,
   TaskChecklistItem,
   TaskProgressLog,
+  TaskRoutinePreset,
   WorkTask,
   WorkTaskPriority,
 } from '../types';
@@ -328,6 +329,7 @@ interface RecurringTaskModalProps {
   employees: Employee[];
   existingTasks: WorkTask[];
   holidays: Holiday[];
+  taskPresets: TaskRoutinePreset[];
   getEmployeeConflicts: (empId: string, dateISO: string) => string[];
   onClose: () => void;
   onGenerate: (tasks: Array<Omit<WorkTask, 'id' | 'createdAt'>>) => void;
@@ -342,11 +344,15 @@ function addMonthsSafe(iso: string, months: number): string {
   return formatDateISO(dt.getFullYear(), dt.getMonth(), Math.min(d, lastDay));
 }
 
-function addWeeksISO(iso: string, weeks: number): string {
+function addDaysISO(iso: string, days: number): string {
   const [y, m, d] = iso.split('-').map(Number);
   if (!y || !m || !d) return iso;
-  const dt = new Date(y, m - 1, d + weeks * 7);
+  const dt = new Date(y, m - 1, d + days);
   return formatDateISO(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
+function addWeeksISO(iso: string, weeks: number): string {
+  return addDaysISO(iso, weeks * 7);
 }
 
 export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
@@ -355,6 +361,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
   employees,
   existingTasks,
   holidays,
+  taskPresets,
   getEmployeeConflicts,
   onClose,
   onGenerate,
@@ -372,10 +379,70 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
   const [priority, setPriority] = useState<WorkTaskPriority>('Sedang');
   const [notes, setNotes] = useState('');
   const [startDate, setStartDate] = useState(todayISO);
-  const [frequency, setFrequency] = useState<'weekly' | 'monthly'>('monthly');
+  const [frequency, setFrequency] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
   const [interval, setIntervalVal] = useState(1);
   const [occurrences, setOccurrences] = useState(3);
   const [error, setError] = useState('');
+
+  const presetGroups = useMemo(
+    () =>
+      Array.from(
+        new Set(taskPresets.map((p) => p.divisionGroup.trim()).filter(Boolean)),
+      ),
+    [taskPresets],
+  );
+  const [presetGroup, setPresetGroup] = useState<string>(
+    () => presetGroups[0] ?? '',
+  );
+
+  const findDivisionForGroup = (group: string): string => {
+    const g = group.trim().toLowerCase();
+    if (!g) return '';
+    if (g === 'noc') {
+      return (
+        divisions.find((d) =>
+          /\bnoc\b|network\s*operation/i.test(`${d.code} ${d.name}`),
+        )?.id ?? ''
+      );
+    }
+    if (g === 'ms/eos' || g === 'ms' || g === 'eos') {
+      return (
+        divisions.find((d) =>
+          /\bms\b|\beos\b|managed\s*service|engineer\s*on[\s-]*site/i.test(`${d.code} ${d.name}`),
+        )?.id ?? ''
+      );
+    }
+    return (
+      divisions.find(
+        (d) => d.code.toLowerCase() === g || d.name.toLowerCase().includes(g),
+      )?.id ?? ''
+    );
+  };
+
+  const activePresetGroup = presetGroups.includes(presetGroup)
+    ? presetGroup
+    : (presetGroups[0] ?? '');
+  const activePresetDivId = useMemo(
+    () => findDivisionForGroup(activePresetGroup),
+    [activePresetGroup, divisions],
+  );
+
+  const handleApplyRoutinePreset = (presetId: string) => {
+    const preset = taskPresets.find((p) => p.id === presetId);
+    if (!preset) return;
+    setSourceTaskId('');
+    setTitle(preset.title);
+    setCategory(preset.category);
+    setFrequency(preset.frequency);
+    setIntervalVal(preset.interval);
+    setOccurrences(preset.occurrences);
+    setPriority(preset.priority);
+    setNotes(preset.notes);
+    const targetDiv = findDivisionForGroup(preset.divisionGroup);
+    if (targetDiv) {
+      setDivisionId(targetDiv);
+    }
+  };
 
   const holidayMap = useMemo(() => {
     const map = new Map<string, Holiday>();
@@ -406,7 +473,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
   };
 
   const previewDates = useMemo(() => {
-    const count = Math.max(1, Math.min(24, Number(occurrences) || 1));
+    const count = Math.max(1, Math.min(31, Number(occurrences) || 1));
     const step = Math.max(1, Math.min(12, Number(interval) || 1));
     const list: Array<{
       date: string;
@@ -416,9 +483,11 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
     }> = [];
     for (let i = 0; i < count; i += 1) {
       const date =
-        frequency === 'weekly'
-          ? addWeeksISO(startDate, i * step)
-          : addMonthsSafe(startDate, i * step);
+        frequency === 'daily'
+          ? addDaysISO(startDate, i * step)
+          : frequency === 'weekly'
+            ? addWeeksISO(startDate, i * step)
+            : addMonthsSafe(startDate, i * step);
       const [y, m, d] = date.split('-').map(Number);
       const dow = y && m && d ? new Date(y, m - 1, d).getDay() : -1;
       const conflictCount = assigneeIds.filter(
@@ -482,6 +551,56 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          {/* Preset Rutin dari Master Data */}
+          {taskPresets.length > 0 && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-bold text-[#163A6C]">Preset Jadwal Rutin</p>
+                  <div className="inline-flex flex-wrap rounded-md border border-[#163A6C]/20 bg-white p-0.5">
+                    {presetGroups.map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setPresetGroup(g)}
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                          activePresetGroup === g
+                            ? 'bg-[#163A6C] text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {g}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {activePresetDivId ? (
+                  <span className="text-[10px] font-semibold text-emerald-700">
+                    Otomatis memilih divisi {activePresetGroup}
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-slate-500">
+                    Pilih divisi target secara manual di bawah
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {taskPresets
+                  .filter((p) => p.divisionGroup.trim() === activePresetGroup)
+                  .map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleApplyRoutinePreset(preset.id)}
+                      className="rounded-md border border-[#163A6C]/25 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#163A6C] transition-colors hover:bg-[#163A6C] hover:text-white cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+
           {existingTasks.length > 0 && (
             <label className="block">
               <span className="mb-1 block font-semibold text-slate-700">
@@ -600,16 +719,19 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
                 <span className="mb-1 block font-semibold text-slate-700">Frekuensi</span>
                 <select
                   value={frequency}
-                  onChange={(e) => setFrequency(e.target.value as 'weekly' | 'monthly')}
+                  onChange={(e) =>
+                    setFrequency(e.target.value as 'daily' | 'weekly' | 'monthly')
+                  }
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs focus:border-[#163A6C] focus:outline-none"
                 >
+                  <option value="daily">Harian</option>
                   <option value="weekly">Mingguan</option>
                   <option value="monthly">Bulanan</option>
                 </select>
               </label>
               <label className="block">
                 <span className="mb-1 block font-semibold text-slate-700">
-                  Setiap ({frequency === 'weekly' ? 'minggu' : 'bulan'})
+                  Setiap ({frequency === 'daily' ? 'hari' : frequency === 'weekly' ? 'minggu' : 'bulan'})
                 </span>
                 <input
                   type="number"
@@ -625,7 +747,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
                 <input
                   type="number"
                   min={2}
-                  max={24}
+                  max={31}
                   value={occurrences}
                   onChange={(e) => setOccurrences(Number(e.target.value) || 2)}
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs focus:border-[#163A6C] focus:outline-none"

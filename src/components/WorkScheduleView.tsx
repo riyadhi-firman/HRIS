@@ -4,6 +4,7 @@ import {
   Building2,
   Calendar,
   CalendarDays,
+  Camera,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -32,6 +33,7 @@ import {
   Employee,
   Holiday,
   ScheduleMap,
+  TaskRoutinePreset,
   ToolMaterialItem,
   ToolMaterialType,
   WorkTask,
@@ -44,6 +46,7 @@ import {
   RecurringTaskModal,
   SpkSettingsModal,
 } from './WorkScheduleModals';
+import { TaskEvidenceModal } from './TaskEvidenceModal';
 import {
   downloadCSV,
   formatDateISO,
@@ -84,6 +87,7 @@ interface WorkScheduleViewProps {
   workTasks: WorkTask[];
   toolsCatalog: ToolMaterialItem[];
   customersCatalog: CustomerItem[];
+  taskPresets: TaskRoutinePreset[];
   onUpdateCompany: (company: CompanyProfile) => void;
   onAddToolMaterial: (item: Omit<ToolMaterialItem, 'id'>) => void;
   onAddCustomer: (item: Omit<CustomerItem, 'id'>) => void;
@@ -172,6 +176,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   workTasks,
   toolsCatalog,
   customersCatalog,
+  taskPresets,
   onUpdateCompany,
   onAddToolMaterial,
   onAddCustomer,
@@ -196,6 +201,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   const [filterDateFrom, setFilterDateFrom] = useState(''); // YYYY-MM-DD or ''
   const [filterDateTo, setFilterDateTo] = useState(''); // YYYY-MM-DD or ''
   const [spkTask, setSpkTask] = useState<WorkTask | null>(null);
+  const [evidenceTask, setEvidenceTask] = useState<WorkTask | null>(null);
   const [checklistTask, setChecklistTask] = useState<WorkTask | null>(null);
   const [recurringOpen, setRecurringOpen] = useState(false);
   const [spkSettingsOpen, setSpkSettingsOpen] = useState(false);
@@ -594,7 +600,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     divisionMap,
   ]);
 
-  // Automatic team conflict detector (checks shift roster L/C/S/I + same-day overlapping work tasks)
+  // Automatic team conflict detector (checks shift roster L/C/S/I, national holidays, + same-day overlapping work tasks)
   const getEmployeeConflicts = (
     empId: string,
     dateISO: string,
@@ -607,6 +613,11 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     const shiftCode = schedules[monthKey]?.[empId]?.[dayNum] ?? '';
     if (shiftCode && SHIFT_CONFLICT_LABEL[shiftCode]) {
       warnings.push(SHIFT_CONFLICT_LABEL[shiftCode]);
+    } else {
+      const holiday = holidays.find((h) => h.date === dateISO);
+      if (holiday && shiftCode !== 'M') {
+        warnings.push(`Libur Nasional (${holiday.name})`);
+      }
     }
     const overlapCount = workTasks.filter(
       (t) =>
@@ -4521,6 +4532,23 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => setEvidenceTask(spkTask)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Foto &amp; TTD
+                  {((spkTask.evidencePhotos?.length ?? 0) > 0 ||
+                    spkTask.techSignatureDataUrl ||
+                    spkTask.customerSignatureDataUrl) && (
+                    <span className="rounded bg-[#163A6C]/10 px-1 font-mono text-[10px] font-bold text-[#163A6C] tabular-nums">
+                      {(spkTask.evidencePhotos?.length ?? 0) +
+                        (spkTask.techSignatureDataUrl ? 1 : 0) +
+                        (spkTask.customerSignatureDataUrl ? 1 : 0)}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSpkSettingsOpen(true)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
@@ -4734,15 +4762,77 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                 </div>
                 <div>
                   <p className="font-semibold">{sig2Title}</p>
-                  <div className="mt-14 border-b border-black" />
+                  {spkTask.techSignatureDataUrl ? (
+                    <div className="mt-1 flex h-14 items-end justify-center border-b border-black pb-0.5">
+                      <img
+                        src={spkTask.techSignatureDataUrl}
+                        alt="Tanda tangan teknisi"
+                        className="max-h-12 max-w-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="mt-14 border-b border-black" />
+                  )}
                   <p className="mt-1 text-slate-600">( {sig2Name} )</p>
                 </div>
                 <div>
                   <p className="font-semibold">{sig3Title}</p>
-                  <div className="mt-14 border-b border-black" />
+                  {spkTask.customerSignatureDataUrl ? (
+                    <div className="mt-1 flex h-14 items-end justify-center border-b border-black pb-0.5">
+                      <img
+                        src={spkTask.customerSignatureDataUrl}
+                        alt="Tanda tangan PIC pelanggan"
+                        className="max-h-12 max-w-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="mt-14 border-b border-black" />
+                  )}
                   <p className="mt-1 text-slate-600">( {sig3Name} )</p>
                 </div>
               </div>
+
+              {spkTask.signedAt && (
+                <p className="text-right text-[10px] text-slate-500">
+                  Diperbarui tanda tangan/bukti:{' '}
+                  {new Date(spkTask.signedAt).toLocaleString('id-ID', {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })}
+                </p>
+              )}
+
+              {(spkTask.evidencePhotos?.length ?? 0) > 0 && (
+                <div className="border-t border-slate-300 pt-3">
+                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-black">
+                    Lampiran Foto Bukti Lapangan ({spkTask.evidencePhotos?.length ?? 0})
+                  </p>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    {(spkTask.evidencePhotos ?? []).map((photo) => (
+                      <figure
+                        key={photo.id}
+                        className="overflow-hidden rounded border border-slate-300 bg-slate-50 break-inside-avoid"
+                      >
+                        <img
+                          src={photo.dataUrl}
+                          alt={photo.caption || `Foto ${photo.label}`}
+                          className="h-28 w-full object-cover"
+                        />
+                        <figcaption className="border-t border-slate-200 px-2 py-1 text-[10px]">
+                          <span className="font-bold uppercase text-slate-800">
+                            {photo.label}
+                          </span>
+                          {photo.caption && (
+                            <span className="block truncate text-slate-600">
+                              {photo.caption}
+                            </span>
+                          )}
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {company.spkFooterNote && (
                 <p className="border-t border-slate-300 pt-2 text-center text-[10px] italic text-slate-600">
@@ -4763,6 +4853,19 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
       />
     )}
 
+    {evidenceTask && (
+      <TaskEvidenceModal
+        task={evidenceTask}
+        onClose={() => setEvidenceTask(null)}
+        onSave={(updated) => {
+          onUpdateWorkTask(updated);
+          if (spkTask?.id === updated.id) {
+            setSpkTask(updated);
+          }
+        }}
+      />
+    )}
+
     {recurringOpen && (
       <RecurringTaskModal
         todayISO={todayISO}
@@ -4770,6 +4873,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
         employees={employees}
         existingTasks={workTasks}
         holidays={holidays}
+        taskPresets={taskPresets}
         getEmployeeConflicts={(empId, dateISO) => getEmployeeConflicts(empId, dateISO)}
         onClose={() => setRecurringOpen(false)}
         onGenerate={onAddWorkTasksBatch}

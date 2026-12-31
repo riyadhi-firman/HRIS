@@ -10,6 +10,9 @@ interface LeaveViewProps {
   onAddLeave: (req: Omit<LeaveRequest, 'id' | 'createdAt' | 'status'>) => void;
   onUpdateLeaveStatus: (leaveId: string, status: LeaveStatus) => void;
   onDeleteLeave: (leaveId: string) => void;
+  canCreate?: boolean;
+  canApprove?: boolean;
+  canDelete?: boolean;
 }
 
 type LeaveTab = 'all' | LeaveStatus | 'saldo';
@@ -21,6 +24,9 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
   onAddLeave,
   onUpdateLeaveStatus,
   onDeleteLeave,
+  canCreate = true,
+  canApprove = true,
+  canDelete = true,
 }) => {
   const [activeTab, setActiveTab] = useState<LeaveTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -207,14 +213,16 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openModal}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white hover:bg-[#0F2A50] whitespace-nowrap cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Ajukan Cuti / Izin
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={openModal}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white hover:bg-[#0F2A50] whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Ajukan Cuti / Izin
+          </button>
+        )}
       </div>
 
       {/* Main Content Table */}
@@ -327,7 +335,7 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1">
-                            {req.status === 'Menunggu' && (
+                            {canApprove && req.status === 'Menunggu' && (
                               <>
                                 <button
                                   type="button"
@@ -349,14 +357,16 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
                                 </button>
                               </>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => onDeleteLeave(req.id)}
-                              aria-label="Hapus pengajuan"
-                              className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteLeave(req.id)}
+                                aria-label="Hapus pengajuan"
+                                className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

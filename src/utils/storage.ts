@@ -1,10 +1,16 @@
-import { AppState, Division, WorkTask } from '../types';
+import { AccessProfile, AppState, Division, WorkTask } from '../types';
 import {
+  ACCESS_PROFILE_KEY,
+  cloneDefaultShiftRosterPresets,
+  cloneDefaultTaskRoutinePresets,
   createInitialState,
   CURRENT_DATA_VERSION,
+  DEFAULT_GEOFENCE_SETTINGS,
+  DEFAULT_PAYROLL_SETTINGS,
   LEGACY_STORAGE_KEY,
   STORAGE_KEY,
 } from '../data/seed';
+import { mergeRolePermissions } from './rbac';
 
 function normalizeDivisions(divisions: Division[]): Division[] {
   return divisions.map((d) => ({
@@ -41,6 +47,12 @@ function normalizeWorkTasks(tasks: unknown): WorkTask[] {
           : undefined,
       checklist: Array.isArray(t.checklist) ? t.checklist : [],
       progressLogs: Array.isArray(t.progressLogs) ? t.progressLogs : [],
+      evidencePhotos: Array.isArray(t.evidencePhotos) ? t.evidencePhotos : [],
+      techSignatureDataUrl:
+        typeof t.techSignatureDataUrl === 'string' ? t.techSignatureDataUrl : undefined,
+      customerSignatureDataUrl:
+        typeof t.customerSignatureDataUrl === 'string' ? t.customerSignatureDataUrl : undefined,
+      signedAt: typeof t.signedAt === 'string' ? t.signedAt : undefined,
       createdAt: typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString(),
       updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : undefined,
     };
@@ -75,15 +87,50 @@ export function loadAppState(): AppState {
       schedules: parsed.schedules,
       holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
       leaveRequests: Array.isArray(parsed.leaveRequests) ? parsed.leaveRequests : [],
+      overtimeRequests: Array.isArray(parsed.overtimeRequests) ? parsed.overtimeRequests : [],
+      shiftSwapRequests: Array.isArray(parsed.shiftSwapRequests) ? parsed.shiftSwapRequests : [],
       attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
       workTasks: normalizeWorkTasks(parsed.workTasks),
       toolsMaterialsCatalog: Array.isArray(parsed.toolsMaterialsCatalog)
         ? parsed.toolsMaterialsCatalog
         : [],
       stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
+      toolLoans: Array.isArray(parsed.toolLoans) ? parsed.toolLoans : [],
       customersCatalog: Array.isArray(parsed.customersCatalog)
         ? parsed.customersCatalog
         : [],
+      shiftRosterPresets: Array.isArray(parsed.shiftRosterPresets)
+        ? parsed.shiftRosterPresets
+        : cloneDefaultShiftRosterPresets(),
+      taskRoutinePresets: Array.isArray(parsed.taskRoutinePresets)
+        ? parsed.taskRoutinePresets
+        : cloneDefaultTaskRoutinePresets(),
+      payrollSettings: {
+        ...DEFAULT_PAYROLL_SETTINGS,
+        ...(parsed.payrollSettings ?? {}),
+      },
+      salaryOverrides:
+        parsed.salaryOverrides && typeof parsed.salaryOverrides === 'object'
+          ? parsed.salaryOverrides
+          : {},
+      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+      rolePermissions: mergeRolePermissions(parsed.rolePermissions),
+      userAccounts: Array.isArray(parsed.userAccounts) ? parsed.userAccounts : [],
+      geofenceSettings: {
+        ...DEFAULT_GEOFENCE_SETTINGS,
+        ...(parsed.geofenceSettings && typeof parsed.geofenceSettings === 'object'
+          ? parsed.geofenceSettings
+          : {}),
+      },
+      attendanceCorrections: Array.isArray(parsed.attendanceCorrections)
+        ? parsed.attendanceCorrections
+        : [],
+      announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
+      employeeCertifications: Array.isArray(parsed.employeeCertifications)
+        ? parsed.employeeCertifications
+        : [],
+      kpiEvaluations: Array.isArray(parsed.kpiEvaluations) ? parsed.kpiEvaluations : [],
+      incidentTickets: Array.isArray(parsed.incidentTickets) ? parsed.incidentTickets : [],
     };
   } catch {
     return createInitialState();
@@ -134,17 +181,78 @@ export function parseBackupFile(text: string): AppState | null {
       schedules: parsed.schedules,
       holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
       leaveRequests: Array.isArray(parsed.leaveRequests) ? parsed.leaveRequests : [],
+      overtimeRequests: Array.isArray(parsed.overtimeRequests) ? parsed.overtimeRequests : [],
+      shiftSwapRequests: Array.isArray(parsed.shiftSwapRequests) ? parsed.shiftSwapRequests : [],
       attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
       workTasks: normalizeWorkTasks(parsed.workTasks),
       toolsMaterialsCatalog: Array.isArray(parsed.toolsMaterialsCatalog)
         ? parsed.toolsMaterialsCatalog
         : [],
       stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
+      toolLoans: Array.isArray(parsed.toolLoans) ? parsed.toolLoans : [],
       customersCatalog: Array.isArray(parsed.customersCatalog)
         ? parsed.customersCatalog
         : [],
+      shiftRosterPresets: Array.isArray(parsed.shiftRosterPresets)
+        ? parsed.shiftRosterPresets
+        : cloneDefaultShiftRosterPresets(),
+      taskRoutinePresets: Array.isArray(parsed.taskRoutinePresets)
+        ? parsed.taskRoutinePresets
+        : cloneDefaultTaskRoutinePresets(),
+      payrollSettings: {
+        ...DEFAULT_PAYROLL_SETTINGS,
+        ...(parsed.payrollSettings ?? {}),
+      },
+      salaryOverrides:
+        parsed.salaryOverrides && typeof parsed.salaryOverrides === 'object'
+          ? parsed.salaryOverrides
+          : {},
+      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+      rolePermissions: mergeRolePermissions(parsed.rolePermissions),
+      userAccounts: Array.isArray(parsed.userAccounts) ? parsed.userAccounts : [],
+      geofenceSettings: {
+        ...DEFAULT_GEOFENCE_SETTINGS,
+        ...(parsed.geofenceSettings && typeof parsed.geofenceSettings === 'object'
+          ? parsed.geofenceSettings
+          : {}),
+      },
+      attendanceCorrections: Array.isArray(parsed.attendanceCorrections)
+        ? parsed.attendanceCorrections
+        : [],
+      announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
+      employeeCertifications: Array.isArray(parsed.employeeCertifications)
+        ? parsed.employeeCertifications
+        : [],
+      kpiEvaluations: Array.isArray(parsed.kpiEvaluations) ? parsed.kpiEvaluations : [],
+      incidentTickets: Array.isArray(parsed.incidentTickets) ? parsed.incidentTickets : [],
     };
   } catch {
     return null;
+  }
+}
+
+export function loadAccessProfile(): AccessProfile {
+  try {
+    const raw = window.localStorage.getItem(ACCESS_PROFILE_KEY);
+    if (!raw) return { role: 'Admin', employeeId: '' };
+    const parsed = JSON.parse(raw) as Partial<AccessProfile>;
+    const role =
+      parsed.role === 'Admin' || parsed.role === 'Supervisor' || parsed.role === 'Karyawan'
+        ? parsed.role
+        : 'Admin';
+    return {
+      role,
+      employeeId: typeof parsed.employeeId === 'string' ? parsed.employeeId : '',
+    };
+  } catch {
+    return { role: 'Admin', employeeId: '' };
+  }
+}
+
+export function saveAccessProfile(profile: AccessProfile): void {
+  try {
+    window.localStorage.setItem(ACCESS_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore storage errors
   }
 }

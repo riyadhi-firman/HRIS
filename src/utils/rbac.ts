@@ -1,0 +1,204 @@
+import {
+  NavPage,
+  PagePermission,
+  PermissionAction,
+  RolePermissionMatrix,
+  UserRole,
+} from '../types';
+
+export const RBAC_ROLES: UserRole[] = ['Admin', 'Supervisor', 'Karyawan'];
+
+export interface RbacPageMeta {
+  id: NavPage;
+  label: string;
+  group: string;
+  actions: PermissionAction[];
+}
+
+export const RBAC_PAGES: RbacPageMeta[] = [
+  { id: 'ringkasan', label: 'Ringkasan', group: 'Utama', actions: ['view'] },
+  { id: 'portal', label: 'Portal Karyawan', group: 'Utama', actions: ['view', 'create', 'edit'] },
+  { id: 'jadwal', label: 'Jadwal Kerja', group: 'Operasional', actions: ['view', 'create', 'edit', 'export'] },
+  { id: 'pekerjaan', label: 'Jadwal Pekerjaan', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'export'] },
+  { id: 'tiket', label: 'Tiket & SLA', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'export'] },
+  { id: 'lembur', label: 'Lembur & Tukar Shift', group: 'Operasional', actions: ['view', 'create', 'approve', 'delete'] },
+  { id: 'laporan', label: 'Laporan', group: 'Operasional', actions: ['view', 'export'] },
+  { id: 'payroll', label: 'Rekap Payroll', group: 'Operasional', actions: ['view', 'edit', 'export'] },
+  { id: 'pelanggan', label: 'Data Pelanggan', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete', 'export'] },
+  { id: 'tool', label: 'Tool & Material', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete', 'export'] },
+  { id: 'preset', label: 'Preset Jadwal Rutin', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete'] },
+  { id: 'struktur', label: 'Struktur & Divisi', group: 'SDM & Organisasi', actions: ['view', 'create', 'edit', 'delete'] },
+  { id: 'karyawan', label: 'Data Karyawan', group: 'SDM & Organisasi', actions: ['view', 'create', 'edit', 'delete'] },
+  { id: 'kpi', label: 'KPI & Kontrak', group: 'SDM & Organisasi', actions: ['view', 'create', 'edit', 'delete', 'export'] },
+  { id: 'cuti', label: 'Manajemen Cuti', group: 'SDM & Organisasi', actions: ['view', 'create', 'approve', 'delete'] },
+  { id: 'absensi', label: 'Absensi', group: 'SDM & Organisasi', actions: ['view', 'edit', 'approve', 'delete', 'export'] },
+  { id: 'audit', label: 'Log Audit', group: 'SDM & Organisasi', actions: ['view', 'delete', 'export'] },
+  { id: 'rbac', label: 'Hak Akses (RBAC)', group: 'SDM & Organisasi', actions: ['view', 'edit'] },
+];
+
+export const ACTION_LABELS: Record<PermissionAction, string> = {
+  view: 'Lihat',
+  create: 'Tambah',
+  edit: 'Ubah',
+  delete: 'Hapus',
+  approve: 'Setujui',
+  export: 'Export',
+};
+
+function makePerm(partial: Partial<PagePermission>): PagePermission {
+  return {
+    view: Boolean(partial.view),
+    create: Boolean(partial.create),
+    edit: Boolean(partial.edit),
+    delete: Boolean(partial.delete),
+    approve: Boolean(partial.approve),
+    export: Boolean(partial.export),
+  };
+}
+
+const ALL_TRUE: PagePermission = {
+  view: true,
+  create: true,
+  edit: true,
+  delete: true,
+  approve: true,
+  export: true,
+};
+
+const ALL_FALSE: PagePermission = {
+  view: false,
+  create: false,
+  edit: false,
+  delete: false,
+  approve: false,
+  export: false,
+};
+
+export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMatrix = {
+  Admin: {
+    ringkasan: { ...ALL_TRUE },
+    portal: { ...ALL_TRUE },
+    jadwal: { ...ALL_TRUE },
+    pekerjaan: { ...ALL_TRUE },
+    tiket: { ...ALL_TRUE },
+    lembur: { ...ALL_TRUE },
+    laporan: { ...ALL_TRUE },
+    payroll: { ...ALL_TRUE },
+    pelanggan: { ...ALL_TRUE },
+    tool: { ...ALL_TRUE },
+    preset: { ...ALL_TRUE },
+    struktur: { ...ALL_TRUE },
+    karyawan: { ...ALL_TRUE },
+    kpi: { ...ALL_TRUE },
+    cuti: { ...ALL_TRUE },
+    absensi: { ...ALL_TRUE },
+    audit: { ...ALL_TRUE },
+    rbac: { ...ALL_TRUE },
+  },
+  Supervisor: {
+    ringkasan: makePerm({ view: true }),
+    portal: makePerm({ view: true, create: true, edit: true }),
+    jadwal: makePerm({ view: true, create: true, edit: true, export: true }),
+    pekerjaan: makePerm({ view: true, create: true, edit: true, delete: true, export: true }),
+    tiket: makePerm({ view: true, create: true, edit: true, delete: true, export: true }),
+    lembur: makePerm({ view: true, create: true, approve: true, delete: true }),
+    laporan: makePerm({ view: true, export: true }),
+    payroll: { ...ALL_FALSE },
+    pelanggan: makePerm({ view: true, create: true, edit: true, delete: true, export: true }),
+    tool: makePerm({ view: true, create: true, edit: true, delete: true, export: true }),
+    preset: makePerm({ view: true, create: true, edit: true, delete: true }),
+    struktur: { ...ALL_FALSE },
+    karyawan: { ...ALL_FALSE },
+    kpi: makePerm({ view: true, create: true, edit: true, export: true }),
+    cuti: makePerm({ view: true, create: true, approve: true, delete: true }),
+    absensi: makePerm({ view: true, edit: true, approve: true, delete: true, export: true }),
+    audit: { ...ALL_FALSE },
+    rbac: { ...ALL_FALSE },
+  },
+  Karyawan: {
+    ringkasan: { ...ALL_FALSE },
+    portal: makePerm({ view: true, create: true, edit: true }),
+    jadwal: makePerm({ view: true }),
+    pekerjaan: { ...ALL_FALSE },
+    tiket: makePerm({ view: true, create: true }),
+    lembur: makePerm({ view: true, create: true }),
+    laporan: { ...ALL_FALSE },
+    payroll: { ...ALL_FALSE },
+    pelanggan: { ...ALL_FALSE },
+    tool: { ...ALL_FALSE },
+    preset: { ...ALL_FALSE },
+    struktur: { ...ALL_FALSE },
+    karyawan: { ...ALL_FALSE },
+    kpi: { ...ALL_FALSE },
+    cuti: makePerm({ view: true, create: true }),
+    absensi: { ...ALL_FALSE },
+    audit: { ...ALL_FALSE },
+    rbac: { ...ALL_FALSE },
+  },
+};
+
+export function cloneDefaultRolePermissions(): RolePermissionMatrix {
+  const out = {} as RolePermissionMatrix;
+  for (const role of RBAC_ROLES) {
+    out[role] = {} as Record<NavPage, PagePermission>;
+    for (const meta of RBAC_PAGES) {
+      out[role][meta.id] = { ...DEFAULT_ROLE_PERMISSIONS[role][meta.id] };
+    }
+  }
+  return out;
+}
+
+export function mergeRolePermissions(raw: unknown): RolePermissionMatrix {
+  const base = cloneDefaultRolePermissions();
+  if (!raw || typeof raw !== 'object') return base;
+  const src = raw as Partial<Record<UserRole, Partial<Record<NavPage, Partial<PagePermission>>>>>;
+  for (const role of RBAC_ROLES) {
+    const roleObj = src[role];
+    if (!roleObj || typeof roleObj !== 'object') continue;
+    for (const meta of RBAC_PAGES) {
+      const p = roleObj[meta.id];
+      if (!p || typeof p !== 'object') continue;
+      base[role][meta.id] = {
+        view: typeof p.view === 'boolean' ? p.view : base[role][meta.id].view,
+        create: typeof p.create === 'boolean' ? p.create : base[role][meta.id].create,
+        edit: typeof p.edit === 'boolean' ? p.edit : base[role][meta.id].edit,
+        delete: typeof p.delete === 'boolean' ? p.delete : base[role][meta.id].delete,
+        approve: typeof p.approve === 'boolean' ? p.approve : base[role][meta.id].approve,
+        export: typeof p.export === 'boolean' ? p.export : base[role][meta.id].export,
+      };
+    }
+  }
+  // Safety guardrail: Admin can never lock themselves out of RBAC management
+  base.Admin.rbac.view = true;
+  base.Admin.rbac.edit = true;
+  return base;
+}
+
+export function isLockedPermission(
+  role: UserRole,
+  page: NavPage,
+  action: PermissionAction,
+): boolean {
+  return role === 'Admin' && page === 'rbac' && (action === 'view' || action === 'edit');
+}
+
+export function hasPermission(
+  matrix: RolePermissionMatrix | undefined,
+  role: UserRole,
+  page: NavPage,
+  action: PermissionAction,
+): boolean {
+  if (isLockedPermission(role, page, action)) return true;
+  const target = matrix?.[role]?.[page] ?? DEFAULT_ROLE_PERMISSIONS[role][page];
+  if (!target) return false;
+  // Non-view actions require view permission
+  if (action !== 'view' && !target.view) return false;
+  return Boolean(target[action]);
+}
+
+export function countAccessiblePages(
+  matrix: RolePermissionMatrix,
+  role: UserRole,
+): number {
+  return RBAC_PAGES.filter((p) => hasPermission(matrix, role, p.id, 'view')).length;
+}

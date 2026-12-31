@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   Printer,
+  CalendarClock,
   CalendarPlus,
   Search,
   Copy,
@@ -12,7 +13,15 @@ import {
   MousePointerClick,
   Plus,
 } from 'lucide-react';
-import { Division, Employee, Holiday, ScheduleMap, ShiftCode } from '../types';
+import {
+  Division,
+  Employee,
+  Holiday,
+  ScheduleMap,
+  ShiftCode,
+  ShiftRosterPreset,
+} from '../types';
+import { BatchScheduleCellUpdate, NocRosterModal } from './NocRosterModal';
 import {
   MONTH_NAMES_ID,
   MONTH_NAMES_TITLE_ID,
@@ -36,7 +45,11 @@ interface ScheduleViewProps {
   employees: Employee[];
   schedules: ScheduleMap;
   holidays: Holiday[];
+  shiftPresets: ShiftRosterPreset[];
   onSetCell: (monthKey: string, employeeId: string, day: number, code: ShiftCode) => void;
+  onApplyBatchSchedule: (updates: BatchScheduleCellUpdate[], summary: string) => void;
+  onQuickCreateNocDivision: () => void;
+  onQuickCreateMsEosDivision: () => void;
   onCopyPreviousMonth: (targetMonthKey: string, sourceMonthKey: string) => void;
   onAddHoliday: (holiday: Holiday) => void;
   onRemoveHoliday: (date: string) => void;
@@ -69,7 +82,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   employees,
   schedules,
   holidays,
+  shiftPresets,
   onSetCell,
+  onApplyBatchSchedule,
+  onQuickCreateNocDivision,
+  onQuickCreateMsEosDivision,
   onCopyPreviousMonth,
   onAddHoliday,
   onRemoveHoliday,
@@ -85,6 +102,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     rect: DOMRect;
   } | null>(null);
   const [holidayModalOpen, setHolidayModalOpen] = useState(false);
+  const [nocModalOpen, setNocModalOpen] = useState(false);
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
   const [holidayError, setHolidayError] = useState('');
@@ -407,6 +425,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => setNocModalOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#163A6C]/30 bg-[#163A6C]/5 px-3 text-xs font-semibold text-[#163A6C] transition-colors hover:bg-[#163A6C]/10 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              Pola Rutin
+            </button>
 
             <button
               type="button"
@@ -1004,6 +1031,23 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* NOC Routine Roster Generator Modal */}
+      {nocModalOpen && (
+        <NocRosterModal
+          year={year}
+          monthIndex={monthIndex}
+          divisions={divisions}
+          employees={employees}
+          schedules={schedules}
+          holidays={holidays}
+          shiftPresets={shiftPresets}
+          onClose={() => setNocModalOpen(false)}
+          onApplyBatch={onApplyBatchSchedule}
+          onQuickCreateNocDivision={onQuickCreateNocDivision}
+          onQuickCreateMsEosDivision={onQuickCreateMsEosDivision}
+        />
       )}
     </div>
   );

@@ -13,7 +13,15 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { StockMovement, StockMovementType, ToolMaterialItem, ToolMaterialType } from '../types';
+import {
+  Employee,
+  StockMovement,
+  StockMovementType,
+  ToolLoan,
+  ToolMaterialItem,
+  ToolMaterialType,
+  WorkTask,
+} from '../types';
 import { downloadCSV, formatDisplayDateID } from '../utils/date';
 import {
   downloadToolsTemplate,
@@ -21,11 +29,16 @@ import {
   exportToolsToExcel,
   parseToolsExcelFile,
 } from '../utils/masterExcel';
-import { isLowStock, isOutOfStock } from '../utils/toolUsage';
+import { getMinStockThreshold, isLowStock, isOutOfStock } from '../utils/toolUsage';
+import { ToolLoansPanel } from './ToolLoansPanel';
+import { ToolAssetsPanel } from './ToolAssetsPanel';
 
 interface ToolsMaterialsViewProps {
   items: ToolMaterialItem[];
   stockMovements: StockMovement[];
+  employees: Employee[];
+  workTasks: WorkTask[];
+  toolLoans: ToolLoan[];
   onAddItem: (item: Omit<ToolMaterialItem, 'id'>) => void;
   onUpdateItem: (item: ToolMaterialItem) => void;
   onDeleteItem: (itemId: string) => void;
@@ -36,10 +49,14 @@ interface ToolsMaterialsViewProps {
     source: string,
     note: string,
   ) => void;
+  onBorrowTool: (loan: Omit<ToolLoan, 'id' | 'status' | 'createdAt'>) => void;
+  onReturnTool: (loanId: string, returnDate: string, conditionNote: string) => void;
   onImportItems: (
     items: Array<Omit<ToolMaterialItem, 'id'>>,
     mode: 'append' | 'replace',
   ) => void;
+  canEdit?: boolean;
+  canExport?: boolean;
 }
 
 const ITEM_TYPES: ToolMaterialType[] = ['Tool', 'Material'];
@@ -62,13 +79,21 @@ function getTodayISO(): string {
 export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   items,
   stockMovements,
+  employees,
+  workTasks,
+  toolLoans,
   onAddItem,
   onUpdateItem,
   onDeleteItem,
   onAdjustStock,
+  onBorrowTool,
+  onReturnTool,
   onImportItems,
+  canEdit = true,
+  canExport = true,
 }) => {
   const todayISO = useMemo(() => getTodayISO(), []);
+  const [activeTab, setActiveTab] = useState<'catalog' | 'loans' | 'assets'>('catalog');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | ToolMaterialType>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -90,6 +115,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   const [formType, setFormType] = useState<ToolMaterialType>('Tool');
   const [formUnit, setFormUnit] = useState('Unit');
   const [formStock, setFormStock] = useState('1');
+  const [formMinStock, setFormMinStock] = useState('2');
   const [formNote, setFormNote] = useState('');
   const [formError, setFormError] = useState('');
 
@@ -246,6 +272,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setFormType('Tool');
     setFormUnit('Unit');
     setFormStock('1');
+    setFormMinStock('2');
     setFormNote('');
     setFormError('');
     setModalOpen(true);
@@ -258,6 +285,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setFormType(item.type);
     setFormUnit(item.unit);
     setFormStock(String(item.stock));
+    setFormMinStock(String(getMinStockThreshold(item)));
     setFormNote(item.note);
     setFormError('');
     setModalOpen(true);
@@ -275,6 +303,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       type: formType,
       unit: formUnit.trim() || 'Unit',
       stock: Math.max(0, Number(formStock) || 0),
+      minStock: Math.max(0, Math.round(Number(formMinStock) || 0)),
       note: formNote.trim(),
     };
     if (editingItem) {
@@ -286,7 +315,16 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   };
 
   const handleExportCSV = () => {
-    const header = ['No', 'Kode', 'Nama Tool / Material', 'Jenis', 'Satuan', 'Stok', 'Keterangan'];
+    const header = [
+      'No',
+      'Kode',
+      'Nama Tool / Material',
+      'Jenis',
+      'Satuan',
+      'Stok',
+      'Batas Min',
+      'Keterangan',
+    ];
     const rows = filteredItems.map((item, idx) => [
       String(idx + 1),
       item.code || '-',
@@ -294,10 +332,27 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       item.type,
       item.unit,
       String(item.stock),
+      String(getMinStockThreshold(item)),
       item.note || '-',
     ]);
     downloadCSV(`master-tool-material-${todayISO}.csv`, [header, ...rows]);
   };
+
+  const activeLoanCount = toolLoans.filter((l) => l.status === 'Dipinjam').length;
+  const assetAttentionCount = useMemo(() => {
+    const now = new Date();
+    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    return items.filter((i) => {
+      if (i.type !== 'Tool') return false;
+      if (i.condition === 'Perlu Servis' || i.condition === 'Rusak') return true;
+      if (i.nextServiceDate && /^\d{4}-\d{2}-\d{2}$/.test(i.nextServiceDate)) {
+        const [y, m, d] = i.nextServiceDate.split('-').map(Number);
+        const days = Math.round((new Date(y, (m || 1) - 1, d || 1).getTime() - todayMs) / 86400000);
+        return days <= 30;
+      }
+      return false;
+    }).length;
+  }, [items]);
 
   return (
     <div className="space-y-4">
@@ -307,6 +362,64 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
         ))}
       </datalist>
 
+      {/* Top Mode Switch: Catalog vs Tool Loans vs Assets */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab('catalog')}
+            className={`h-8 rounded-lg px-4 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'catalog'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            Katalog &amp; Stok ({stats.total})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('loans')}
+            className={`h-8 rounded-lg px-4 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'loans'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            Peminjaman Alat ({activeLoanCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('assets')}
+            className={`h-8 rounded-lg px-4 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'assets'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            Aset &amp; Jadwal Servis
+            {assetAttentionCount > 0 ? ` (${assetAttentionCount})` : ''}
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'loans' ? (
+        <ToolLoansPanel
+          tools={items}
+          employees={employees}
+          workTasks={workTasks}
+          loans={toolLoans}
+          onBorrowTool={onBorrowTool}
+          onReturnTool={onReturnTool}
+        />
+      ) : activeTab === 'assets' ? (
+        <ToolAssetsPanel
+          items={items}
+          onUpdateItem={onUpdateItem}
+          canEdit={canEdit}
+          canExport={canExport}
+        />
+      ) : (
+        <>
       {/* Compact Inline Summary Strip */}
       <div className="no-print flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-xs text-slate-600">
         <span>
@@ -516,6 +629,9 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                         }`}
                       >
                         <p>{item.stock}</p>
+                        <p className="font-sans text-[9px] font-medium text-slate-500">
+                          min {getMinStockThreshold(item)}
+                        </p>
                         {isOutOfStock(item) && (
                           <p className="font-sans text-[9px] font-bold uppercase text-red-700">
                             Habis
@@ -686,6 +802,8 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           </form>
         </div>
       </section>
+        </>
+      )}
 
       {/* Add / Edit Modal */}
       {modalOpen && (
@@ -755,7 +873,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
                     Satuan
@@ -765,7 +883,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                     list="tool-unit-suggestions"
                     value={formUnit}
                     onChange={(e) => setFormUnit(e.target.value)}
-                    placeholder="Unit / Pcs / Meter / Set"
+                    placeholder="Unit / Pcs"
                     className="h-9 w-full rounded-lg border border-slate-200 px-3 text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
                   />
                 </div>
@@ -778,6 +896,18 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                     min={0}
                     value={formStock}
                     onChange={(e) => setFormStock(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Batas Min.
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={formMinStock}
+                    onChange={(e) => setFormMinStock(e.target.value)}
                     className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-[#163A6C] focus:outline-none"
                   />
                 </div>

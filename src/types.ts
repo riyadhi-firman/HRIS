@@ -1,14 +1,42 @@
 export type NavPage =
   | 'ringkasan'
+  | 'portal'
   | 'jadwal'
   | 'pekerjaan'
+  | 'lembur'
   | 'pelanggan'
   | 'tool'
+  | 'preset'
   | 'laporan'
+  | 'payroll'
   | 'struktur'
   | 'karyawan'
   | 'cuti'
-  | 'absensi';
+  | 'absensi'
+  | 'tiket'
+  | 'kpi'
+  | 'audit'
+  | 'rbac';
+
+export type UserRole = 'Admin' | 'Supervisor' | 'Karyawan';
+
+export interface AccessProfile {
+  role: UserRole;
+  employeeId: string;
+}
+
+export interface UserAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  employeeId: string;
+  passwordHash: string;
+  passwordSalt: string;
+  status: 'Aktif' | 'Nonaktif';
+  createdAt: string;
+  lastLoginAt?: string;
+}
 
 /**
  * Shift / schedule cell codes matching the spreadsheet matrix:
@@ -81,6 +109,31 @@ export interface Employee {
   status: 'Aktif' | 'Nonaktif';
   highlighted: boolean; // Green cell highlight matching screenshot rows 7, 8, 12
   order: number;
+  appRole?: UserRole;
+  contractType?: 'PKWTT' | 'PKWT' | 'Magang' | 'Freelance';
+  contractStartDate?: string; // YYYY-MM-DD
+  contractEndDate?: string; // YYYY-MM-DD
+}
+
+export interface EmployeeCertification {
+  id: string;
+  employeeId: string;
+  name: string;
+  issuer: string;
+  certNumber: string;
+  issueDate: string; // YYYY-MM-DD
+  expiryDate: string; // YYYY-MM-DD
+  note?: string;
+}
+
+export interface KpiEvaluation {
+  id: string;
+  employeeId: string;
+  monthKey: string; // YYYY-MM
+  manualScoreAdjustment: number; // -30 to +20
+  note: string;
+  recognitionType?: 'Apresiasi' | 'Catatan' | 'SP1' | 'SP2' | 'SP3';
+  updatedAt: string;
 }
 
 export interface Holiday {
@@ -108,6 +161,49 @@ export interface AttendanceRecord {
   checkIn: string; // HH:mm or ''
   checkOut: string; // HH:mm or ''
   note: string;
+  checkInPhotoDataUrl?: string;
+  checkOutPhotoDataUrl?: string;
+  checkInLat?: number;
+  checkInLng?: number;
+  checkInAccuracy?: number;
+  checkInDistanceM?: number;
+  checkOutLat?: number;
+  checkOutLng?: number;
+  checkOutAccuracy?: number;
+  checkOutDistanceM?: number;
+}
+
+export interface GeofenceSettings {
+  enabled: boolean;
+  label: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+}
+
+export interface AttendanceCorrectionRequest {
+  id: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD
+  requestedStatus: AttendanceStatus;
+  requestedCheckIn: string; // HH:mm or ''
+  requestedCheckOut: string; // HH:mm or ''
+  reason: string;
+  status: RequestApprovalStatus;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export type AnnouncementCategory = 'Umum' | 'Operasional' | 'HR' | 'Penting';
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  category: AnnouncementCategory;
+  pinned: boolean;
+  authorName: string;
+  createdAt: string;
 }
 
 /**
@@ -143,6 +239,16 @@ export interface TaskProgressLog {
   note: string;
 }
 
+export type EvidencePhotoLabel = 'Sebelum' | 'Proses' | 'Sesudah';
+
+export interface TaskEvidencePhoto {
+  id: string;
+  label: EvidencePhotoLabel;
+  caption: string;
+  dataUrl: string;
+  timestamp: string; // ISO string
+}
+
 export interface WorkTask {
   id: string;
   date: string; // YYYY-MM-DD
@@ -162,11 +268,16 @@ export interface WorkTask {
   stockDeducted?: Record<string, number>;
   checklist?: TaskChecklistItem[];
   progressLogs?: TaskProgressLog[];
+  evidencePhotos?: TaskEvidencePhoto[];
+  techSignatureDataUrl?: string;
+  customerSignatureDataUrl?: string;
+  signedAt?: string;
   createdAt: string;
   updatedAt?: string;
 }
 
 export type ToolMaterialType = 'Tool' | 'Material';
+export type ToolCondition = 'Baik' | 'Perlu Servis' | 'Rusak';
 
 export interface ToolMaterialItem {
   id: string;
@@ -175,7 +286,72 @@ export interface ToolMaterialItem {
   type: ToolMaterialType;
   unit: string;
   stock: number;
+  minStock?: number;
   note: string;
+  serialNumber?: string;
+  condition?: ToolCondition;
+  location?: string;
+  lastCalibrationDate?: string; // YYYY-MM-DD
+  nextServiceDate?: string; // YYYY-MM-DD
+}
+
+export type TicketSeverity = 'P1 - Kritis' | 'P2 - Tinggi' | 'P3 - Sedang' | 'P4 - Rendah';
+export type TicketStatus = 'Terbuka' | 'Ditangani' | 'Menunggu' | 'Selesai';
+
+export interface IncidentTicket {
+  id: string;
+  ticketNumber: string;
+  customerName: string;
+  divisionId: string;
+  assigneeIds: string[];
+  severity: TicketSeverity;
+  category: string;
+  title: string;
+  description: string;
+  status: TicketStatus;
+  reportedAt: string; // ISO datetime-local string YYYY-MM-DDTHH:mm
+  respondedAt?: string;
+  resolvedAt?: string;
+  slaTargetMinutes: number;
+  rootCause: string;
+  resolutionNote: string;
+  createdAt: string;
+}
+
+export type ToolLoanStatus = 'Dipinjam' | 'Dikembalikan';
+
+export interface ToolLoan {
+  id: string;
+  itemId: string;
+  itemName: string;
+  itemCode: string;
+  unit: string;
+  qty: number;
+  borrowerEmployeeId: string;
+  borrowerName: string;
+  taskId?: string;
+  taskTitle?: string;
+  borrowDate: string; // YYYY-MM-DD
+  dueDate: string; // YYYY-MM-DD
+  returnDate?: string; // YYYY-MM-DD
+  status: ToolLoanStatus;
+  conditionNote: string;
+  createdAt: string;
+}
+
+export interface PayrollSettings {
+  defaultBaseSalary: number;
+  dailyWorkHours: number;
+  overtimeHourlyRate: number;
+  holidayDutyBonus: number;
+  latePenaltyPerDay: number;
+  alphaPenaltyPerDay: number;
+}
+
+export interface EmployeeSalaryOverride {
+  baseSalary?: number;
+  overtimeHourlyRate?: number;
+  holidayDutyBonus?: number;
 }
 
 export type StockMovementType = 'in' | 'out' | 'adjust';
@@ -204,6 +380,96 @@ export interface CustomerItem {
   service: string;
 }
 
+export type RequestApprovalStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
+
+export interface OvertimeRequest {
+  id: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD
+  hours: number;
+  reason: string;
+  status: RequestApprovalStatus;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export interface ShiftSwapRequest {
+  id: string;
+  requesterId: string;
+  targetEmployeeId: string;
+  date: string; // YYYY-MM-DD
+  requesterShift: ShiftCode;
+  targetShift: ShiftCode;
+  reason: string;
+  status: RequestApprovalStatus;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export type AuditCategory =
+  | 'Jadwal'
+  | 'Pekerjaan'
+  | 'Cuti'
+  | 'Lembur & Shift'
+  | 'Absensi'
+  | 'Stok & Alat'
+  | 'Karyawan'
+  | 'Pelanggan'
+  | 'Payroll'
+  | 'Tiket & SLA'
+  | 'KPI & Kontrak'
+  | 'Sistem';
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string; // ISO
+  actorRole: UserRole;
+  actorName: string;
+  category: AuditCategory;
+  action: string;
+  detail: string;
+}
+
+export type ShiftRosterPresetMode = 'sequence' | 'weekday-fixed' | 'weekday-piket';
+export type ShiftRosterCoverageMode = 'none' | '2shift' | '3shift' | 'weekend-piket';
+
+export interface ShiftRosterPreset {
+  id: string;
+  name: string;
+  divisionGroup: string;
+  description: string;
+  mode: ShiftRosterPresetMode;
+  sequence: ShiftCode[];
+  staggerStep: number;
+  coverageMode: ShiftRosterCoverageMode;
+}
+
+export interface TaskRoutinePreset {
+  id: string;
+  label: string;
+  divisionGroup: string;
+  title: string;
+  category: string;
+  frequency: 'daily' | 'weekly' | 'monthly';
+  interval: number;
+  occurrences: number;
+  priority: WorkTaskPriority;
+  notes: string;
+}
+
+export type PermissionAction = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export';
+
+export interface PagePermission {
+  view: boolean;
+  create: boolean;
+  edit: boolean;
+  delete: boolean;
+  approve: boolean;
+  export: boolean;
+}
+
+export type RolePermissionMatrix = Record<UserRole, Record<NavPage, PagePermission>>;
+
 export interface AppState {
   version: number;
   company: CompanyProfile;
@@ -212,9 +478,25 @@ export interface AppState {
   schedules: ScheduleMap;
   holidays: Holiday[];
   leaveRequests: LeaveRequest[];
+  overtimeRequests: OvertimeRequest[];
+  shiftSwapRequests: ShiftSwapRequest[];
   attendance: AttendanceMap;
   workTasks: WorkTask[];
   toolsMaterialsCatalog: ToolMaterialItem[];
   stockMovements: StockMovement[];
+  toolLoans: ToolLoan[];
   customersCatalog: CustomerItem[];
+  shiftRosterPresets: ShiftRosterPreset[];
+  taskRoutinePresets: TaskRoutinePreset[];
+  payrollSettings: PayrollSettings;
+  salaryOverrides: Record<string, EmployeeSalaryOverride>;
+  auditLogs: AuditLogEntry[];
+  rolePermissions: RolePermissionMatrix;
+  userAccounts: UserAccount[];
+  geofenceSettings: GeofenceSettings;
+  attendanceCorrections: AttendanceCorrectionRequest[];
+  announcements: Announcement[];
+  employeeCertifications: EmployeeCertification[];
+  kpiEvaluations: KpiEvaluation[];
+  incidentTickets: IncidentTicket[];
 }

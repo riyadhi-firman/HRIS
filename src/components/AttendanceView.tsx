@@ -1,16 +1,42 @@
-import React, { useMemo, useState } from 'react';
-import { RefreshCw, Download, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
+  CalendarCheck2,
+  Camera,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  MapPin,
+  Printer,
+  RefreshCw,
+  Search,
+  Settings,
+  Trash2,
+  Upload,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import {
+  AttendanceCorrectionRequest,
   AttendanceMap,
   AttendanceRecord,
   AttendanceStatus,
   Division,
   Employee,
+  GeofenceSettings,
+  Holiday,
+  RequestApprovalStatus,
   ScheduleMap,
+  ShiftCode,
 } from '../types';
 import {
   MONTH_NAMES_TITLE_ID,
   downloadCSV,
+  formatDateISO,
   formatDisplayDateID,
   formatMonthKey,
   getMonthDays,
@@ -20,16 +46,48 @@ import {
   getDivisionSubtreeIds,
   getTreeOrderedDivisions,
 } from '../utils/division';
+import {
+  ATTENDANCE_MATRIX_STYLE,
+  ATTENDANCE_SHORT_CODE,
+  SHIFT_DEFAULT_HOURS,
+  addDaysISO,
+  buildOpenStreetMapUrl,
+  computeLateMinutes,
+  computeWorkDurationMinutes,
+  formatDistanceMeters,
+  formatDurationShort,
+  getCurrentTimeHHMM,
+  isSafeImageDataUrl,
+  shiftCodeToDefaultAttendance,
+} from '../utils/attendance';
 
 interface AttendanceViewProps {
   divisions: Division[];
   employees: Employee[];
   schedules: ScheduleMap;
+  holidays?: Holiday[];
   attendance: AttendanceMap;
   selectedDate: string;
   onChangeDate: (dateISO: string) => void;
   onUpdateAttendance: (record: AttendanceRecord) => void;
   onSyncFromSchedule: (dateISO: string) => void;
+  onSyncMonthFromSchedule?: (year: number, monthIndex: number) => void;
+  onBulkUpdateAttendance?: (
+    dateISO: string,
+    records: AttendanceRecord[],
+    summary: string,
+  ) => void;
+  onClearDate?: (dateISO: string) => void;
+  geofenceSettings?: GeofenceSettings;
+  onUpdateGeofenceSettings?: (settings: GeofenceSettings) => void;
+  attendanceCorrections?: AttendanceCorrectionRequest[];
+  onUpdateCorrectionStatus?: (id: string, status: RequestApprovalStatus) => void;
+  onDeleteCorrection?: (id: string) => void;
+  onImportAttendanceRecords?: (records: AttendanceRecord[], summary: string) => void;
+  canEdit?: boolean;
+  canApprove?: boolean;
+  canDelete?: boolean;
+  canExport?: boolean;
 }
 
 const STATUS_OPTIONS: AttendanceStatus[] = [
@@ -42,25 +100,143 @@ const STATUS_OPTIONS: AttendanceStatus[] = [
   'Libur',
 ];
 
+type SubTab = 'harian' | 'matriks' | 'rekap' | 'koreksi';
+type DailyStatusFilter =
+  | 'all'
+  | 'belum'
+  | 'Hadir'
+  | 'Terlambat'
+  | 'CSI'
+  | 'Alpha'
+  | 'Libur';
+
+const TOLERANCE_STORAGE_KEY = 'kelolakerja_att_tolerance_v1';
+
+const DEFAULT_GEO: GeofenceSettings = {
+  enabled: false,
+  label: 'Kantor Pusat',
+  lat: -6.2,
+  lng: 106.816666,
+  radiusMeters: 200,
+};
+
+function normalizeStatusInput(raw: string): AttendanceStatus | null {
+  const s = raw.trim().toLowerCase();
+  if (s === 'hadir' || s === 'h') return 'Hadir';
+  if (s === 'terlambat' || s === 'telat' || s === 't') return 'Terlambat';
+  if (s === 'sakit' || s === 's') return 'Sakit';
+  if (s === 'izin' || s === 'i') return 'Izin';
+  if (s === 'cuti' || s === 'c') return 'Cuti';
+  if (s === 'alpha' || s === 'alpa' || s === 'a') return 'Alpha';
+  if (s === 'libur' || s === 'l') return 'Libur';
+  return null;
+}
+
+function normalizeDateInput(raw: unknown): string | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const parsed = XLSX.SSF.parse_date_code(raw);
+    if (parsed && parsed.y && parsed.m && parsed.d) {
+      return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+    }
+  }
+  const s = String(raw ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function normalizeTimeInput(raw: unknown): string {
+  if (typeof raw === 'number' && raw >= 0 && raw < 1) {
+    const totalMin = Math.round(raw * 24 * 60);
+    const h = Math.floor(totalMin / 60) % 24;
+    const m = totalMin % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const s = String(raw ?? '').trim();
+  const match = s.match(/^(\d{1,2}):(\d{2})/);
+  if (match) {
+    return `${match[1].padStart(2, '0')}:${match[2]}`;
+  }
+  return '';
+}
+
 export const AttendanceView: React.FC<AttendanceViewProps> = ({
   divisions,
   employees,
   schedules,
+  holidays = [],
   attendance,
   selectedDate,
   onChangeDate,
   onUpdateAttendance,
   onSyncFromSchedule,
+  onSyncMonthFromSchedule,
+  onBulkUpdateAttendance,
+  onClearDate,
+  geofenceSettings = DEFAULT_GEO,
+  onUpdateGeofenceSettings,
+  attendanceCorrections = [],
+  onUpdateCorrectionStatus,
+  onDeleteCorrection,
+  onImportAttendanceRecords,
+  canEdit = true,
+  canApprove = true,
+  canDelete = true,
+  canExport = true,
 }) => {
-  const [subTab, setSubTab] = useState<'harian' | 'rekap'>('harian');
+  const [subTab, setSubTab] = useState<SubTab>('harian');
   const [searchQuery, setSearchQuery] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<DailyStatusFilter>('all');
+  const [confirmClearDay, setConfirmClearDay] = useState(false);
+  const [confirmSyncMonth, setConfirmSyncMonth] = useState(false);
+  const [proofModalEmpId, setProofModalEmpId] = useState<string | null>(null);
+  const [geoModalOpen, setGeoModalOpen] = useState(false);
+  const [geoDraft, setGeoDraft] = useState<GeofenceSettings>(geofenceSettings);
+  const [geoMessage, setGeoMessage] = useState('');
+  const [importPreview, setImportPreview] = useState<{
+    fileName: string;
+    records: AttendanceRecord[];
+    skipped: number;
+  } | null>(null);
+  const [importError, setImportError] = useState('');
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [correctionFilter, setCorrectionFilter] = useState<'all' | RequestApprovalStatus>('all');
+  const [lateTolerance, setLateTolerance] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(TOLERANCE_STORAGE_KEY));
+      return Number.isFinite(saved) && saved >= 0 && saved <= 120 ? saved : 15;
+    } catch {
+      return 15;
+    }
+  });
+
+  useEffect(() => {
+    setGeoDraft(geofenceSettings);
+  }, [geofenceSettings]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TOLERANCE_STORAGE_KEY, String(lateTolerance));
+    } catch {
+      // ignore storage errors
+    }
+  }, [lateTolerance]);
 
   const parsedParts = selectedDate.split('-').map(Number);
   const year = parsedParts[0] || 2027;
   const monthIndex = (parsedParts[1] || 1) - 1;
   const dayNum = parsedParts[2] || 1;
   const monthKey = formatMonthKey(year, monthIndex);
+
+  const holidayMap = useMemo(() => {
+    const m = new Map<string, string>();
+    holidays.forEach((h) => m.set(h.date, h.name));
+    return m;
+  }, [holidays]);
 
   const sortedDivisions = useMemo(
     () => getTreeOrderedDivisions(divisions),
@@ -83,7 +259,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return employees
       .filter((e) => e.status === 'Aktif')
       .filter((e) => (allowedDivIds ? allowedDivIds.has(e.divisionId) : true))
-      .filter((e) => (q ? e.name.toLowerCase().includes(q) : true))
+      .filter((e) =>
+        q
+          ? e.name.toLowerCase().includes(q) || (e.nik ?? '').toLowerCase().includes(q)
+          : true,
+      )
       .slice()
       .sort((a, b) => {
         const da = divOrder.get(a.divisionId) ?? 999;
@@ -96,6 +276,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const dayAttendance = attendance[selectedDate] ?? {};
   const monthSchedule = schedules[monthKey] ?? {};
 
+  const filteredDailyEmployees = useMemo(() => {
+    if (statusFilter === 'all') return orderedEmployees;
+    return orderedEmployees.filter((emp) => {
+      const rec = dayAttendance[emp.id];
+      if (statusFilter === 'belum') return !rec;
+      if (!rec) return false;
+      if (statusFilter === 'CSI') {
+        return rec.status === 'Cuti' || rec.status === 'Sakit' || rec.status === 'Izin';
+      }
+      return rec.status === statusFilter;
+    });
+  }, [orderedEmployees, dayAttendance, statusFilter]);
+
   const dailySummary = useMemo(() => {
     const counts = {
       Hadir: 0,
@@ -106,14 +299,31 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       Alpha: 0,
       Libur: 0,
       Belum: 0,
+      totalLateMinutes: 0,
     };
     for (const emp of orderedEmployees) {
       const rec = dayAttendance[emp.id];
-      if (!rec) counts.Belum++;
-      else counts[rec.status]++;
+      if (!rec) {
+        counts.Belum += 1;
+        continue;
+      }
+      counts[rec.status] += 1;
+      if (rec.status === 'Hadir' || rec.status === 'Terlambat') {
+        const schedCode = monthSchedule[emp.id]?.[String(dayNum)] ?? '';
+        counts.totalLateMinutes += computeLateMinutes(
+          rec.checkIn,
+          schedCode,
+          lateTolerance,
+        );
+      }
     }
-    return counts;
-  }, [orderedEmployees, dayAttendance]);
+    const workLogged = counts.Hadir + counts.Terlambat + counts.Alpha;
+    const rate =
+      workLogged > 0
+        ? Math.round(((counts.Hadir + counts.Terlambat) / workLogged) * 100)
+        : null;
+    return { ...counts, rate };
+  }, [orderedEmployees, dayAttendance, monthSchedule, dayNum, lateTolerance]);
 
   const monthDays = useMemo(() => getMonthDays(year, monthIndex), [year, monthIndex]);
 
@@ -128,26 +338,85 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         Alpha: 0,
         Libur: 0,
       };
+      let totalWorkMinutes = 0;
+      let totalLateMinutes = 0;
       for (const d of monthDays) {
         const rec = attendance[d.dateISO]?.[emp.id];
-        if (rec) counts[rec.status]++;
+        if (!rec) continue;
+        counts[rec.status] += 1;
+        if (rec.status === 'Hadir' || rec.status === 'Terlambat') {
+          totalWorkMinutes += computeWorkDurationMinutes(rec.checkIn, rec.checkOut);
+          const schedCode = monthSchedule[emp.id]?.[String(d.day)] ?? '';
+          totalLateMinutes += computeLateMinutes(
+            rec.checkIn,
+            schedCode,
+            lateTolerance,
+          );
+        }
       }
       const totalLoggedWork = counts.Hadir + counts.Terlambat + counts.Alpha;
       const pct =
         totalLoggedWork > 0
           ? Math.round(((counts.Hadir + counts.Terlambat) / totalLoggedWork) * 100)
           : null;
-      return { emp, counts, pct };
+      return { emp, counts, totalWorkMinutes, totalLateMinutes, pct };
     });
-  }, [orderedEmployees, monthDays, attendance]);
+  }, [orderedEmployees, monthDays, attendance, monthSchedule, lateTolerance]);
+
+  const handleMarkAllUnrecordedPresent = () => {
+    if (!onBulkUpdateAttendance) return;
+    const records: AttendanceRecord[] = [];
+    for (const emp of orderedEmployees) {
+      if (dayAttendance[emp.id]) continue;
+      const schedCode = monthSchedule[emp.id]?.[String(dayNum)] ?? '';
+      const def = shiftCodeToDefaultAttendance(schedCode);
+      records.push({
+        employeeId: emp.id,
+        date: selectedDate,
+        ...def,
+      });
+    }
+    if (records.length === 0) return;
+    onBulkUpdateAttendance(
+      selectedDate,
+      records,
+      `Tandai otomatis ${records.length} karyawan yang belum tercatat (${selectedDate})`,
+    );
+  };
+
+  const handleShiftMonth = (delta: number) => {
+    const dt = new Date(year, monthIndex + delta, 1);
+    onChangeDate(formatDateISO(dt.getFullYear(), dt.getMonth(), 1));
+  };
+
+  const handleGoToday = () => {
+    const now = new Date();
+    onChangeDate(formatDateISO(now.getFullYear(), now.getMonth(), now.getDate()));
+  };
 
   const handleExportRecapCSV = () => {
     const rows: string[][] = [
       [`REKAP ABSENSI ${MONTH_NAMES_TITLE_ID[monthIndex].toUpperCase()} ${year}`],
+      [`Toleransi keterlambatan: ${lateTolerance} menit`],
       [],
-      ['NO', 'NIK', 'NAMA', 'DIVISI', 'HADIR', 'TERLAMBAT', 'SAKIT', 'IZIN', 'CUTI', 'ALPHA', 'LIBUR', '% KEHADIRAN'],
+      [
+        'NO',
+        'NIK',
+        'NAMA',
+        'DIVISI',
+        'HADIR',
+        'TERLAMBAT',
+        'SAKIT',
+        'IZIN',
+        'CUTI',
+        'ALPHA',
+        'LIBUR',
+        'TOTAL JAM KERJA',
+        'TOTAL TELAT (MENIT)',
+        '% KEHADIRAN',
+      ],
     ];
-    monthlyRecap.forEach(({ emp, counts, pct }, i) => {
+    monthlyRecap.forEach(({ emp, counts, totalWorkMinutes, totalLateMinutes, pct }, i) => {
       rows.push([
         String(i + 1),
         emp.nik,
@@ -160,11 +429,241 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         String(counts.Cuti),
         String(counts.Alpha),
         String(counts.Libur),
+        String(Math.round((totalWorkMinutes / 60) * 100) / 100),
+        String(totalLateMinutes),
         pct === null ? '-' : `${pct}%`,
       ]);
     });
     downloadCSV(`rekap-absensi-${monthKey}.csv`, rows);
   };
+
+  const handleExportMatrixCSV = () => {
+    const header = [
+      'NO',
+      'NIK',
+      'NAMA',
+      'DIVISI',
+      ...monthDays.map((d) => String(d.day)),
+      'H',
+      'T',
+      'S',
+      'I',
+      'C',
+      'A',
+      'L',
+      '%',
+    ];
+    const rows: string[][] = [
+      [`MATRIKS ABSENSI ${MONTH_NAMES_TITLE_ID[monthIndex].toUpperCase()} ${year}`],
+      [],
+      header,
+    ];
+    monthlyRecap.forEach(({ emp, counts, pct }, idx) => {
+      const cells = monthDays.map((d) => {
+        const rec = attendance[d.dateISO]?.[emp.id];
+        return rec ? ATTENDANCE_SHORT_CODE[rec.status] : '';
+      });
+      rows.push([
+        String(idx + 1),
+        emp.nik,
+        emp.name,
+        divisionMap.get(emp.divisionId)?.name ?? '',
+        ...cells,
+        String(counts.Hadir),
+        String(counts.Terlambat),
+        String(counts.Sakit),
+        String(counts.Izin),
+        String(counts.Cuti),
+        String(counts.Alpha),
+        String(counts.Libur),
+        pct === null ? '-' : `${pct}%`,
+      ]);
+    });
+    downloadCSV(`matriks-absensi-${monthKey}.csv`, rows);
+  };
+
+  const handleExportRecapXLSX = () => {
+    const data = monthlyRecap.map(({ emp, counts, totalWorkMinutes, totalLateMinutes, pct }, i) => ({
+      NO: i + 1,
+      NIK: emp.nik || '',
+      NAMA: emp.name,
+      DIVISI: divisionMap.get(emp.divisionId)?.name ?? '',
+      HADIR: counts.Hadir,
+      TERLAMBAT: counts.Terlambat,
+      SAKIT: counts.Sakit,
+      IZIN: counts.Izin,
+      CUTI: counts.Cuti,
+      ALPHA: counts.Alpha,
+      LIBUR: counts.Libur,
+      'TOTAL JAM KERJA': Math.round((totalWorkMinutes / 60) * 100) / 100,
+      'TOTAL TELAT (MENIT)': totalLateMinutes,
+      '% KEHADIRAN': pct === null ? '-' : `${pct}%`,
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Absensi');
+    XLSX.writeFile(wb, `rekap-absensi-${monthKey}.xlsx`);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setImportError('');
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const sheetName = workbook.SheetNames[0];
+      if (!sheetName) {
+        setImportError('File tidak memiliki sheet data.');
+        return;
+      }
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[sheetName], {
+        defval: '',
+      });
+      if (rows.length === 0) {
+        setImportError('Tidak ada baris data pada file.');
+        return;
+      }
+      const byNik = new Map<string, Employee>();
+      const byName = new Map<string, Employee>();
+      employees.forEach((emp) => {
+        if (emp.nik) byNik.set(emp.nik.trim().toLowerCase(), emp);
+        byName.set(emp.name.trim().toLowerCase(), emp);
+      });
+
+      const records: AttendanceRecord[] = [];
+      let skipped = 0;
+
+      for (const row of rows) {
+        const normalized: Record<string, unknown> = {};
+        Object.keys(row).forEach((k) => {
+          normalized[k.trim().toLowerCase().replace(/[^a-z0-9]/g, '')] = row[k];
+        });
+        const nikVal = String(normalized.nik ?? '').trim().toLowerCase();
+        const nameVal = String(normalized.nama ?? normalized.name ?? '').trim().toLowerCase();
+        const emp = (nikVal && byNik.get(nikVal)) || (nameVal && byName.get(nameVal)) || undefined;
+        const dateISO =
+          normalizeDateInput(normalized.tanggal ?? normalized.date ?? selectedDate) ?? selectedDate;
+        const statusVal = normalizeStatusInput(
+          String(normalized.status ?? normalized.kehadiran ?? ''),
+        );
+        if (!emp || !statusVal) {
+          skipped += 1;
+          continue;
+        }
+        const checkIn = normalizeTimeInput(normalized.jammasuk ?? normalized.checkin ?? normalized.masuk);
+        const checkOut = normalizeTimeInput(
+          normalized.jampulang ?? normalized.checkout ?? normalized.pulang,
+        );
+        const note = String(normalized.catatan ?? normalized.note ?? normalized.keterangan ?? '').trim();
+        records.push({
+          employeeId: emp.id,
+          date: dateISO,
+          status: statusVal,
+          checkIn,
+          checkOut,
+          note: note || 'Import Excel/CSV',
+        });
+      }
+
+      if (records.length === 0) {
+        setImportError(
+          'Tidak ada baris valid yang cocok. Pastikan ada kolom NIK/NAMA dan STATUS (Hadir/Terlambat/Sakit/Izin/Cuti/Alpha/Libur).',
+        );
+        return;
+      }
+      setImportPreview({ fileName: file.name, records, skipped });
+    } catch {
+      setImportError('Gagal membaca file. Gunakan format .xlsx, .xls, atau .csv yang valid.');
+    }
+  };
+
+  const handleDownloadImportTemplate = () => {
+    const sample = employees
+      .filter((e) => e.status === 'Aktif')
+      .slice(0, 5)
+      .map((e) => ({
+        NIK: e.nik || '',
+        NAMA: e.name,
+        TANGGAL: selectedDate,
+        STATUS: 'Hadir',
+        'JAM MASUK': '08:00',
+        'JAM PULANG': '17:00',
+        CATATAN: '',
+      }));
+    const ws = XLSX.utils.json_to_sheet(
+      sample.length > 0
+        ? sample
+        : [
+            {
+              NIK: 'EMP-001',
+              NAMA: 'Nama Karyawan',
+              TANGGAL: selectedDate,
+              STATUS: 'Hadir',
+              'JAM MASUK': '08:00',
+              'JAM PULANG': '17:00',
+              CATATAN: '',
+            },
+          ],
+    );
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Template Absensi');
+    XLSX.writeFile(wb, `template-import-absensi-${selectedDate}.xlsx`);
+  };
+
+  const handleUseCurrentLocationForGeo = () => {
+    if (!navigator.geolocation) {
+      setGeoMessage('Browser tidak mendukung geolokasi.');
+      return;
+    }
+    setGeoMessage('Mengambil koordinat GPS...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoDraft((prev) => ({
+          ...prev,
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        }));
+        setGeoMessage('Koordinat lokasi saat ini berhasil diambil.');
+      },
+      () => {
+        setGeoMessage('Gagal mengambil lokasi. Pastikan izin GPS diaktifkan.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  };
+
+  const employeeMap = useMemo(() => {
+    const m = new Map<string, Employee>();
+    employees.forEach((e) => m.set(e.id, e));
+    return m;
+  }, [employees]);
+
+  const pendingCorrectionsCount = useMemo(
+    () => attendanceCorrections.filter((c) => c.status === 'Menunggu').length,
+    [attendanceCorrections],
+  );
+
+  const filteredCorrections = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return attendanceCorrections
+      .filter((c) => (correctionFilter === 'all' ? true : c.status === correctionFilter))
+      .filter((c) => {
+        if (!q) return true;
+        const emp = employeeMap.get(c.employeeId);
+        return (
+          (emp?.name ?? '').toLowerCase().includes(q) ||
+          c.date.includes(q) ||
+          c.reason.toLowerCase().includes(q)
+        );
+      })
+      .slice()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [attendanceCorrections, correctionFilter, searchQuery, employeeMap]);
+
+  const proofEmp = proofModalEmpId ? employeeMap.get(proofModalEmpId) : null;
+  const proofRecord = proofModalEmpId ? dayAttendance[proofModalEmpId] : null;
 
   const getStatusTextClass = (status: AttendanceStatus): string => {
     switch (status) {
@@ -173,11 +672,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       case 'Terlambat':
         return 'text-amber-700 font-semibold';
       case 'Alpha':
-        return 'text-red-600 font-semibold';
+        return 'text-rose-600 font-semibold';
       case 'Libur':
         return 'text-slate-500';
       case 'Cuti':
-        return 'text-amber-700';
+        return 'text-orange-700';
       case 'Sakit':
         return 'text-violet-700';
       case 'Izin':
@@ -187,43 +686,101 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     }
   };
 
+  const todayHolidayName = holidayMap.get(selectedDate);
+
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-            <button
-              type="button"
-              onClick={() => setSubTab('harian')}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                subTab === 'harian'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Absensi Harian
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('rekap')}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                subTab === 'rekap'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Rekap Bulanan
-            </button>
+          <div className="flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            {(
+              [
+                { id: 'harian', label: 'Absensi Harian' },
+                { id: 'matriks', label: 'Matriks Bulanan' },
+                { id: 'rekap', label: 'Rekap Bulanan' },
+                {
+                  id: 'koreksi',
+                  label:
+                    pendingCorrectionsCount > 0
+                      ? `Koreksi (${pendingCorrectionsCount})`
+                      : 'Koreksi Absensi',
+                },
+              ] as Array<{ id: SubTab; label: string }>
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  subTab === t.id
+                    ? 'bg-white text-[#163A6C] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
 
-          <input
-            type="date"
-            value={selectedDate}
-            onChange={(e) => e.target.value && onChangeDate(e.target.value)}
-            aria-label="Pilih tanggal absensi"
-            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none"
-          />
+          {subTab === 'harian' ? (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onChangeDate(addDaysISO(selectedDate, -1))}
+                title="Hari sebelumnya"
+                aria-label="Hari sebelumnya"
+                className="flex h-9 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => e.target.value && onChangeDate(e.target.value)}
+                aria-label="Pilih tanggal absensi"
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => onChangeDate(addDaysISO(selectedDate, 1))}
+                title="Hari berikutnya"
+                aria-label="Hari berikutnya"
+                className="flex h-9 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleGoToday}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Hari Ini
+              </button>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => handleShiftMonth(-1)}
+                aria-label="Bulan sebelumnya"
+                className="flex h-9 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="inline-flex h-9 min-w-[140px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800">
+                {MONTH_NAMES_TITLE_ID[monthIndex]} {year}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleShiftMonth(1)}
+                aria-label="Bulan berikutnya"
+                className="flex h-9 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -231,15 +788,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari karyawan..."
-              className="h-9 w-44 rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-sm focus:border-[#163A6C] focus:outline-none"
+              placeholder="Cari nama / NIK..."
+              className="h-9 w-44 rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs focus:border-[#163A6C] focus:outline-none"
             />
           </div>
 
           <select
             value={divisionFilter}
             onChange={(e) => setDivisionFilter(e.target.value)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+            aria-label="Filter divisi"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#163A6C] focus:outline-none cursor-pointer"
           >
             <option value="all">Semua Divisi</option>
             {sortedDivisions.map((d) => (
@@ -250,278 +808,1234 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
-          {subTab === 'harian' ? (
-            <button
-              type="button"
-              onClick={() => onSyncFromSchedule(selectedDate)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white hover:bg-[#0F2A50] whitespace-nowrap cursor-pointer"
+        <div className="flex flex-wrap items-center gap-2">
+          {subTab === 'harian' && canEdit && (
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+              {onImportAttendanceRecords && (
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Import Excel
+                </button>
+              )}
+              {onUpdateGeofenceSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeoDraft(geofenceSettings);
+                    setGeoMessage('');
+                    setGeoModalOpen(true);
+                  }}
+                  title="Pengaturan Geofence GPS Kantor"
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    geofenceSettings.enabled
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  Geofence {geofenceSettings.enabled ? 'Aktif' : ''}
+                </button>
+              )}
+              {onBulkUpdateAttendance && dailySummary.Belum > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllUnrecordedPresent}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  Tandai Kosong ({dailySummary.Belum})
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onSyncFromSchedule(selectedDate)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white hover:bg-[#0F2A50] whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Isi Sesuai Jadwal
+              </button>
+
+              {onClearDate && Object.keys(dayAttendance).length > 0 && (
+                confirmClearDay ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearDate(selectedDate);
+                        setConfirmClearDay(false);
+                      }}
+                      className="h-9 rounded-lg bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
+                    >
+                      Ya, Hapus
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearDay(false)}
+                      className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearDay(true)}
+                    title="Bersihkan absensi tanggal ini"
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )
+              )}
+            </>
+          )}
+
+          {subTab === 'matriks' && (
+            <>
+              {canEdit && onSyncMonthFromSchedule && (
+                confirmSyncMonth ? (
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs">
+                    <span className="font-semibold text-blue-950">
+                      Isi tanggal kosong sebulan?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSyncMonthFromSchedule(year, monthIndex);
+                        setConfirmSyncMonth(false);
+                      }}
+                      className="rounded bg-[#163A6C] px-2 py-1 text-[11px] font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                    >
+                      Ya
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSyncMonth(false)}
+                      className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSyncMonth(true)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white hover:bg-[#0F2A50] whitespace-nowrap cursor-pointer"
+                  >
+                    <CalendarCheck2 className="h-3.5 w-3.5" />
+                    Isi 1 Bulan dari Jadwal
+                  </button>
+                )
+              )}
+              {canExport && (
+                <button
+                  type="button"
+                  onClick={handleExportMatrixCSV}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+              )}
+            </>
+          )}
+
+          {subTab === 'rekap' && (
+            <>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Cetak / PDF
+              </button>
+              {canExport && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleExportRecapXLSX}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    Export Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportRecapCSV}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export CSV
+                  </button>
+                </>
+              )}
+            </>
+          )}
+
+          {subTab === 'koreksi' && (
+            <select
+              value={correctionFilter}
+              onChange={(e) =>
+                setCorrectionFilter(e.target.value as 'all' | RequestApprovalStatus)
+              }
+              aria-label="Filter status koreksi"
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-[#163A6C] focus:outline-none cursor-pointer"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Isi Sesuai Jadwal
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleExportRecapCSV}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export Rekap CSV
-            </button>
+              <option value="all">Semua Status ({attendanceCorrections.length})</option>
+              <option value="Menunggu">Menunggu ({pendingCorrectionsCount})</option>
+              <option value="Disetujui">Disetujui</option>
+              <option value="Ditolak">Ditolak</option>
+            </select>
           )}
         </div>
       </div>
 
+      {importError && (
+        <div className="no-print flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+          <span>{importError}</span>
+          <button
+            type="button"
+            onClick={() => setImportError('')}
+            className="text-rose-600 hover:text-rose-900 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {subTab === 'harian' ? (
         <>
-          {/* Quiet daily summary strip */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-slate-600">
-            <span className="font-semibold text-slate-900">
-              {formatDisplayDateID(selectedDate)}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Hadir: <strong className="font-mono tabular-nums text-emerald-700">{dailySummary.Hadir}</strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Terlambat: <strong className="font-mono tabular-nums text-amber-700">{dailySummary.Terlambat}</strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Cuti/Sakit/Izin:{' '}
-              <strong className="font-mono tabular-nums text-slate-900">
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Kehadiran</p>
+              <p className="mt-0.5 font-mono text-xl font-bold tabular-nums text-[#163A6C]">
+                {dailySummary.rate === null ? '—' : `${dailySummary.rate}%`}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Hadir</p>
+              <p className="mt-0.5 font-mono text-xl font-bold tabular-nums text-emerald-700">
+                {dailySummary.Hadir}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Terlambat</p>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <p className="font-mono text-xl font-bold tabular-nums text-amber-700">
+                  {dailySummary.Terlambat}
+                </p>
+                {dailySummary.totalLateMinutes > 0 && (
+                  <span className="font-mono text-[10px] font-semibold text-amber-600">
+                    +{dailySummary.totalLateMinutes}m
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Cuti / Sakit / Izin</p>
+              <p className="mt-0.5 font-mono text-xl font-bold tabular-nums text-slate-800">
                 {dailySummary.Cuti + dailySummary.Sakit + dailySummary.Izin}
-              </strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Alpha: <strong className="font-mono tabular-nums text-red-600">{dailySummary.Alpha}</strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Libur: <strong className="font-mono tabular-nums text-slate-700">{dailySummary.Libur}</strong>
-            </span>
-            {dailySummary.Belum > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-slate-500">
-                  Belum dicatat: <strong className="font-mono tabular-nums">{dailySummary.Belum}</strong>
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Alpha</p>
+              <p className="mt-0.5 font-mono text-xl font-bold tabular-nums text-rose-600">
+                {dailySummary.Alpha}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3">
+              <p className="text-[11px] font-medium text-slate-500">Belum Dicatat</p>
+              <p className="mt-0.5 font-mono text-xl font-bold tabular-nums text-slate-500">
+                {dailySummary.Belum}
+              </p>
+            </div>
+          </div>
+
+          {/* Filter & Tolerance Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-slate-900">
+                {formatDisplayDateID(selectedDate)}
+              </span>
+              {todayHolidayName && (
+                <span className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                  Libur: {todayHolidayName}
                 </span>
-              </>
-            )}
+              )}
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as DailyStatusFilter)}
+                aria-label="Filter status kehadiran"
+                className="h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+              >
+                <option value="all">Semua Status ({orderedEmployees.length})</option>
+                <option value="belum">Belum Dicatat ({dailySummary.Belum})</option>
+                <option value="Hadir">Hadir ({dailySummary.Hadir})</option>
+                <option value="Terlambat">Terlambat ({dailySummary.Terlambat})</option>
+                <option value="CSI">
+                  Cuti/Sakit/Izin ({dailySummary.Cuti + dailySummary.Sakit + dailySummary.Izin})
+                </option>
+                <option value="Alpha">Alpha ({dailySummary.Alpha})</option>
+                <option value="Libur">Libur ({dailySummary.Libur})</option>
+              </select>
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+              <Clock className="h-3.5 w-3.5 text-slate-400" />
+              <span>Toleransi telat:</span>
+              <input
+                type="number"
+                min={0}
+                max={120}
+                value={lateTolerance}
+                onChange={(e) =>
+                  setLateTolerance(Math.max(0, Math.min(120, Number(e.target.value) || 0)))
+                }
+                className="h-7 w-14 rounded-md border border-slate-200 bg-white px-2 text-center font-mono text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none"
+              />
+              <span>menit</span>
+            </label>
           </div>
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+            <div className="roster-scroll overflow-x-auto">
+              <table className="w-full min-w-[960px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <th className="w-12 px-3 py-3 text-center">No</th>
                     <th className="px-4 py-3">Karyawan</th>
                     <th className="w-24 px-3 py-3 text-center">Jadwal</th>
                     <th className="w-36 px-3 py-3">Status Kehadiran</th>
-                    <th className="w-28 px-3 py-3">Jam Masuk</th>
-                    <th className="w-28 px-3 py-3">Jam Pulang</th>
+                    <th className="w-36 px-3 py-3">Jam Masuk</th>
+                    <th className="w-32 px-3 py-3">Jam Pulang</th>
+                    <th className="w-24 px-3 py-3 text-center">Durasi</th>
+                    <th className="w-24 px-3 py-3 text-center">Bukti</th>
                     <th className="px-4 py-3">Catatan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {orderedEmployees.map((emp, idx) => {
-                    const schedCode = monthSchedule[emp.id]?.[String(dayNum)] ?? '';
-                    const rec: AttendanceRecord = dayAttendance[emp.id] ?? {
-                      employeeId: emp.id,
-                      date: selectedDate,
-                      status:
-                        schedCode === 'L'
-                          ? 'Libur'
-                          : schedCode === 'C'
-                            ? 'Cuti'
-                            : schedCode === 'S'
-                              ? 'Sakit'
-                              : schedCode === 'I'
-                                ? 'Izin'
-                                : 'Hadir',
-                      checkIn: '',
-                      checkOut: '',
-                      note: '',
-                    };
-                    const isRecorded = Boolean(dayAttendance[emp.id]);
-
-                    const patch = (partial: Partial<AttendanceRecord>) => {
-                      onUpdateAttendance({
-                        ...rec,
-                        ...partial,
+                  {filteredDailyEmployees.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-xs text-slate-500">
+                        Tidak ada data karyawan sesuai filter yang dipilih.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredDailyEmployees.map((emp, idx) => {
+                      const schedCode = (monthSchedule[emp.id]?.[String(dayNum)] ?? '') as ShiftCode;
+                      const shiftMeta = SHIFT_DEFAULT_HOURS[schedCode];
+                      const existing = dayAttendance[emp.id];
+                      const rec: AttendanceRecord = existing ?? {
                         employeeId: emp.id,
                         date: selectedDate,
-                      });
-                    };
+                        status: shiftCodeToDefaultAttendance(schedCode).status,
+                        checkIn: '',
+                        checkOut: '',
+                        note: '',
+                      };
+                      const isRecorded = Boolean(existing);
+                      const lateMin =
+                        isRecorded && (rec.status === 'Hadir' || rec.status === 'Terlambat')
+                          ? computeLateMinutes(rec.checkIn, schedCode, lateTolerance)
+                          : 0;
+                      const workMin =
+                        isRecorded && (rec.status === 'Hadir' || rec.status === 'Terlambat')
+                          ? computeWorkDurationMinutes(rec.checkIn, rec.checkOut)
+                          : 0;
 
-                    return (
-                      <tr key={emp.id} className="hover:bg-slate-50/70">
-                        <td className="px-3 py-2 text-center font-mono text-xs tabular-nums text-slate-500">
-                          {idx + 1}
-                        </td>
-                        <td className="px-4 py-2">
-                          <p className="text-xs font-bold text-slate-900">{emp.name}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {divisionMap.get(emp.divisionId)?.name ?? '-'}
-                          </p>
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          <span
-                            className={`inline-flex h-6 min-w-8 items-center justify-center rounded font-mono text-[11px] font-bold ${
-                              schedCode === 'L'
-                                ? 'bg-[#F03E3E] text-white'
-                                : schedCode === 'M'
-                                  ? 'bg-[#4A86E8] text-white'
-                                  : schedCode === 'C'
-                                    ? 'bg-amber-500 text-white'
-                                    : schedCode === 'S'
-                                      ? 'bg-violet-600 text-white'
-                                      : schedCode === 'I'
-                                        ? 'bg-teal-600 text-white'
-                                        : 'border border-slate-200 bg-slate-50 text-slate-700'
-                            }`}
-                          >
-                            {schedCode || 'Reg'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2">
-                          <select
-                            value={isRecorded ? rec.status : ''}
-                            onChange={(e) => {
-                              const nextStatus = e.target.value as AttendanceStatus;
-                              if (!nextStatus) return;
-                              const isOffLike =
-                                nextStatus === 'Libur' ||
-                                nextStatus === 'Cuti' ||
-                                nextStatus === 'Sakit' ||
-                                nextStatus === 'Izin' ||
-                                nextStatus === 'Alpha';
-                              patch({
-                                status: nextStatus,
-                                checkIn: isOffLike
-                                  ? ''
-                                  : rec.checkIn || (schedCode === '2' ? '14:00' : schedCode === '3' ? '22:00' : '08:00'),
-                                checkOut: isOffLike
-                                  ? ''
-                                  : rec.checkOut || (schedCode === '2' ? '22:00' : schedCode === '3' ? '06:00' : '17:00'),
-                              });
-                            }}
-                            className={`h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs focus:border-[#163A6C] focus:outline-none cursor-pointer ${
-                              isRecorded ? getStatusTextClass(rec.status) : 'text-slate-400'
-                            }`}
-                          >
-                            <option value="">— Pilih —</option>
-                            {STATUS_OPTIONS.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-3 py-2">
-                          <input
-                            type="time"
-                            value={isRecorded ? rec.checkIn : ''}
-                            onChange={(e) => patch({ checkIn: e.target.value })}
-                            className="h-8 w-full rounded-lg border border-slate-200 px-2 font-mono text-xs tabular-nums focus:border-[#163A6C] focus:outline-none"
-                          />
-                        </td>
-                        <td className="px-3 py-2">
-                          <input
-                            type="time"
-                            value={isRecorded ? rec.checkOut : ''}
-                            onChange={(e) => patch({ checkOut: e.target.value })}
-                            className="h-8 w-full rounded-lg border border-slate-200 px-2 font-mono text-xs tabular-nums focus:border-[#163A6C] focus:outline-none"
-                          />
-                        </td>
-                        <td className="px-4 py-2">
-                          <input
-                            type="text"
-                            value={isRecorded ? rec.note : ''}
-                            onChange={(e) => patch({ note: e.target.value })}
-                            placeholder="Opsional..."
-                            className="h-8 w-full rounded-lg border border-slate-200 px-2.5 text-xs placeholder:text-slate-400 focus:border-[#163A6C] focus:outline-none"
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
+                      const patch = (partial: Partial<AttendanceRecord>) => {
+                        if (!canEdit) return;
+                        onUpdateAttendance({
+                          ...rec,
+                          ...partial,
+                          employeeId: emp.id,
+                          date: selectedDate,
+                        });
+                      };
+
+                      const handleCheckInChange = (timeVal: string) => {
+                        if (!canEdit) return;
+                        const lm = computeLateMinutes(timeVal, schedCode, lateTolerance);
+                        let nextStatus: AttendanceStatus = rec.status;
+                        if (timeVal) {
+                          if (lm > 0) {
+                            nextStatus = 'Terlambat';
+                          } else if (
+                            !isRecorded ||
+                            rec.status === 'Terlambat' ||
+                            rec.status === 'Alpha'
+                          ) {
+                            nextStatus = 'Hadir';
+                          }
+                        }
+                        patch({ checkIn: timeVal, status: nextStatus });
+                      };
+
+                      const handleStampNow = (field: 'checkIn' | 'checkOut') => {
+                        const now = getCurrentTimeHHMM();
+                        if (field === 'checkIn') {
+                          handleCheckInChange(now);
+                        } else {
+                          patch({
+                            checkOut: now,
+                            status: isRecorded ? rec.status : 'Hadir',
+                          });
+                        }
+                      };
+
+                      return (
+                        <tr key={emp.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2 text-center font-mono text-xs tabular-nums text-slate-500">
+                            {idx + 1}
+                          </td>
+                          <td className="px-4 py-2">
+                            <p className="text-xs font-bold text-slate-900">{emp.name}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {divisionMap.get(emp.divisionId)?.name ?? '-'}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <span
+                              title={shiftMeta?.label ?? schedCode}
+                              className={`inline-flex h-6 min-w-8 items-center justify-center rounded font-mono text-[11px] font-bold ${
+                                schedCode === 'L'
+                                  ? 'bg-[#F03E3E] text-white'
+                                  : schedCode === 'M'
+                                    ? 'bg-[#4A86E8] text-white'
+                                    : schedCode === 'C'
+                                      ? 'bg-amber-500 text-white'
+                                      : schedCode === 'S'
+                                        ? 'bg-violet-600 text-white'
+                                        : schedCode === 'I'
+                                          ? 'bg-teal-600 text-white'
+                                          : 'border border-slate-200 bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              {schedCode || 'Reg'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <select
+                              disabled={!canEdit}
+                              value={isRecorded ? rec.status : ''}
+                              onChange={(e) => {
+                                const nextStatus = e.target.value as AttendanceStatus;
+                                if (!nextStatus) return;
+                                const isOffLike =
+                                  nextStatus === 'Libur' ||
+                                  nextStatus === 'Cuti' ||
+                                  nextStatus === 'Sakit' ||
+                                  nextStatus === 'Izin' ||
+                                  nextStatus === 'Alpha';
+                                patch({
+                                  status: nextStatus,
+                                  checkIn: isOffLike
+                                    ? ''
+                                    : rec.checkIn || (shiftMeta?.start ?? '08:00'),
+                                  checkOut: isOffLike
+                                    ? ''
+                                    : rec.checkOut || (shiftMeta?.end ?? '17:00'),
+                                });
+                              }}
+                              className={`h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs focus:border-[#163A6C] focus:outline-none disabled:opacity-60 cursor-pointer ${
+                                isRecorded ? getStatusTextClass(rec.status) : 'text-slate-400'
+                              }`}
+                            >
+                              <option value="">— Pilih —</option>
+                              {STATUS_OPTIONS.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="time"
+                                disabled={!canEdit}
+                                value={isRecorded ? rec.checkIn : ''}
+                                onChange={(e) => handleCheckInChange(e.target.value)}
+                                className="h-8 w-full rounded-lg border border-slate-200 px-2 font-mono text-xs tabular-nums focus:border-[#163A6C] focus:outline-none disabled:opacity-60"
+                              />
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStampNow('checkIn')}
+                                  title="Catat jam masuk sekarang"
+                                  className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+                                >
+                                  <Clock className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            {lateMin > 0 && (
+                              <p className="mt-0.5 font-mono text-[10px] font-bold text-amber-700">
+                                Telat +{lateMin} mnt
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="time"
+                                disabled={!canEdit}
+                                value={isRecorded ? rec.checkOut : ''}
+                                onChange={(e) => patch({ checkOut: e.target.value })}
+                                className="h-8 w-full rounded-lg border border-slate-200 px-2 font-mono text-xs tabular-nums focus:border-[#163A6C] focus:outline-none disabled:opacity-60"
+                              />
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStampNow('checkOut')}
+                                  title="Catat jam pulang sekarang"
+                                  className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 hover:bg-blue-50 hover:text-[#163A6C] cursor-pointer"
+                                >
+                                  <Clock className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-center font-mono text-xs font-semibold tabular-nums text-slate-700">
+                            {formatDurationShort(workMin)}
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            {(() => {
+                              const hasPhoto =
+                                isSafeImageDataUrl(rec.checkInPhotoDataUrl) ||
+                                isSafeImageDataUrl(rec.checkOutPhotoDataUrl);
+                              const hasGps =
+                                (typeof rec.checkInLat === 'number' &&
+                                  typeof rec.checkInLng === 'number') ||
+                                (typeof rec.checkOutLat === 'number' &&
+                                  typeof rec.checkOutLng === 'number');
+                              if (!hasPhoto && !hasGps) {
+                                return <span className="text-[11px] text-slate-300">—</span>;
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setProofModalEmpId(emp.id)}
+                                  title="Lihat bukti foto selfie & lokasi GPS"
+                                  className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold text-[#163A6C] hover:bg-blue-100 cursor-pointer"
+                                >
+                                  {hasPhoto && <Camera className="h-3 w-3" />}
+                                  {hasGps && <MapPin className="h-3 w-3" />}
+                                </button>
+                              );
+                            })()}
+                          </td>
+                          <td className="px-4 py-2">
+                            <input
+                              type="text"
+                              disabled={!canEdit}
+                              value={isRecorded ? rec.note : ''}
+                              onChange={(e) => patch({ note: e.target.value })}
+                              placeholder="Opsional..."
+                              className="h-8 w-full rounded-lg border border-slate-200 px-2.5 text-xs placeholder:text-slate-400 focus:border-[#163A6C] focus:outline-none disabled:opacity-60"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
         </>
-      ) : (
+      ) : subTab === 'matriks' ? (
+        <div className="space-y-3">
+          {/* Legend */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-slate-600">
+            <div className="flex flex-wrap items-center gap-2">
+              {STATUS_OPTIONS.map((st) => (
+                <span key={st} className="inline-flex items-center gap-1">
+                  <span
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded border font-mono text-[10px] font-bold ${ATTENDANCE_MATRIX_STYLE[st]}`}
+                  >
+                    {ATTENDANCE_SHORT_CODE[st]}
+                  </span>
+                  <span>{st}</span>
+                </span>
+              ))}
+            </div>
+            <span className="text-slate-500">
+              Klik sel tanggal untuk membuka & mengubah di Absensi Harian
+            </span>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="roster-scroll overflow-x-auto">
+              <table className="w-full min-w-[980px] border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600">
+                    <th className="sticky left-0 z-10 w-10 border-b border-r border-slate-200 bg-slate-50 px-2 py-2.5 text-center font-semibold">
+                      No
+                    </th>
+                    <th className="sticky left-10 z-10 min-w-[180px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-left font-semibold">
+                      Karyawan
+                    </th>
+                    {monthDays.map((d) => {
+                      const isHoliday = holidayMap.has(d.dateISO);
+                      const isWeekend = d.isWeekend;
+                      return (
+                        <th
+                          key={d.dateISO}
+                          title={holidayMap.get(d.dateISO) || d.dateISO}
+                          className={`w-8 border-b border-r border-slate-200 px-0.5 py-2 text-center font-mono text-[10px] font-bold ${
+                            isHoliday || isWeekend
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-slate-50 text-slate-600'
+                          }`}
+                        >
+                          <div>{d.day}</div>
+                          <div className="text-[9px] font-normal opacity-75">
+                            {d.abbr}
+                          </div>
+                        </th>
+                      );
+                    })}
+                    <th className="w-9 border-b border-r border-slate-200 bg-emerald-50 px-1 py-2 text-center text-[10px] font-bold text-emerald-800">
+                      H
+                    </th>
+                    <th className="w-9 border-b border-r border-slate-200 bg-amber-50 px-1 py-2 text-center text-[10px] font-bold text-amber-800">
+                      T
+                    </th>
+                    <th className="w-9 border-b border-r border-slate-200 bg-rose-50 px-1 py-2 text-center text-[10px] font-bold text-rose-800">
+                      A
+                    </th>
+                    <th className="w-12 border-b border-slate-200 bg-slate-100 px-1.5 py-2 text-center text-[10px] font-bold text-slate-800">
+                      %
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {monthlyRecap.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={monthDays.length + 6}
+                        className="px-4 py-10 text-center text-slate-500"
+                      >
+                        Belum ada data karyawan aktif.
+                      </td>
+                    </tr>
+                  ) : (
+                    monthlyRecap.map(({ emp, counts, pct }, idx) => (
+                      <tr key={emp.id} className="hover:bg-slate-50/70">
+                        <td className="sticky left-0 z-10 border-b border-r border-slate-100 bg-white px-2 py-1.5 text-center font-mono text-[11px] text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="sticky left-10 z-10 border-b border-r border-slate-200 bg-white px-3 py-1.5">
+                          <p className="truncate text-xs font-bold text-slate-900">
+                            {emp.name}
+                          </p>
+                          <p className="truncate text-[10px] text-slate-500">
+                            {divisionMap.get(emp.divisionId)?.name ?? '-'}
+                          </p>
+                        </td>
+                        {monthDays.map((d) => {
+                          const rec = attendance[d.dateISO]?.[emp.id];
+                          const isOff = d.isWeekend || holidayMap.has(d.dateISO);
+                          return (
+                            <td
+                              key={d.dateISO}
+                              className={`border-b border-r border-slate-100 p-0.5 text-center ${
+                                isOff ? 'bg-rose-50/40' : ''
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onChangeDate(d.dateISO);
+                                  setSearchQuery(emp.name);
+                                  setSubTab('harian');
+                                }}
+                                title={
+                                  rec
+                                    ? `${emp.name} · ${formatDisplayDateID(d.dateISO)}: ${rec.status}${rec.checkIn ? ` (${rec.checkIn}–${rec.checkOut || '-'})` : ''}`
+                                    : `${emp.name} · ${formatDisplayDateID(d.dateISO)}: Belum dicatat`
+                                }
+                                className={`flex h-6 w-full items-center justify-center rounded border font-mono text-[10px] font-bold transition-transform hover:scale-105 cursor-pointer ${
+                                  rec
+                                    ? ATTENDANCE_MATRIX_STYLE[rec.status]
+                                    : 'border-transparent text-slate-300 hover:border-slate-300 hover:bg-white'
+                                }`}
+                              >
+                                {rec ? ATTENDANCE_SHORT_CODE[rec.status] : '·'}
+                              </button>
+                            </td>
+                          );
+                        })}
+                        <td className="border-b border-r border-slate-100 bg-emerald-50/40 px-1 py-1.5 text-center font-mono text-[11px] font-bold text-emerald-800">
+                          {counts.Hadir}
+                        </td>
+                        <td className="border-b border-r border-slate-100 bg-amber-50/40 px-1 py-1.5 text-center font-mono text-[11px] font-bold text-amber-800">
+                          {counts.Terlambat}
+                        </td>
+                        <td className="border-b border-r border-slate-100 bg-rose-50/40 px-1 py-1.5 text-center font-mono text-[11px] font-bold text-rose-700">
+                          {counts.Alpha}
+                        </td>
+                        <td className="border-b border-slate-100 bg-slate-50 px-1.5 py-1.5 text-center font-mono text-[11px] font-bold text-slate-900">
+                          {pct === null ? '-' : `${pct}%`}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : subTab === 'rekap' ? (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
             <h3 className="text-sm font-bold text-slate-900">
               Rekap Absensi — {MONTH_NAMES_TITLE_ID[monthIndex]} {year}
             </h3>
             <span className="text-xs text-slate-500">
-              Dihitung dari log absensi harian yang tersimpan
+              Toleransi telat {lateTolerance} menit · dihitung dari log absensi harian
             </span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+          <div className="roster-scroll overflow-x-auto">
+            <table className="w-full min-w-[920px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                   <th className="w-12 px-3 py-3 text-center">No</th>
                   <th className="px-4 py-3">Karyawan</th>
                   <th className="px-3 py-3">Divisi</th>
-                  <th className="w-16 px-2 py-3 text-right">Hadir</th>
-                  <th className="w-16 px-2 py-3 text-right">Telat</th>
-                  <th className="w-16 px-2 py-3 text-right">Sakit</th>
-                  <th className="w-16 px-2 py-3 text-right">Izin</th>
-                  <th className="w-16 px-2 py-3 text-right">Cuti</th>
-                  <th className="w-16 px-2 py-3 text-right">Alpha</th>
-                  <th className="w-16 px-2 py-3 text-right">Libur</th>
+                  <th className="w-14 px-2 py-3 text-right">Hadir</th>
+                  <th className="w-14 px-2 py-3 text-right">Telat</th>
+                  <th className="w-14 px-2 py-3 text-right">Sakit</th>
+                  <th className="w-14 px-2 py-3 text-right">Izin</th>
+                  <th className="w-14 px-2 py-3 text-right">Cuti</th>
+                  <th className="w-14 px-2 py-3 text-right">Alpha</th>
+                  <th className="w-14 px-2 py-3 text-right">Libur</th>
+                  <th className="w-24 px-3 py-3 text-right">Jam Kerja</th>
+                  <th className="w-24 px-3 py-3 text-right">Total Telat</th>
                   <th className="w-24 px-4 py-3 text-right">Kehadiran</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {monthlyRecap.map(({ emp, counts, pct }, idx) => (
-                  <tr key={emp.id} className="hover:bg-slate-50/70">
-                    <td className="px-3 py-2.5 text-center font-mono text-xs tabular-nums text-slate-500">
-                      {idx + 1}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs font-bold text-slate-900">
-                      {emp.name}
-                    </td>
-                    <td className="px-3 py-2.5 text-xs text-slate-600">
-                      {divisionMap.get(emp.divisionId)?.name ?? '-'}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700">
-                      {counts.Hadir}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-amber-700">
-                      {counts.Terlambat}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-violet-700">
-                      {counts.Sakit}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-teal-700">
-                      {counts.Izin}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-amber-700">
-                      {counts.Cuti}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-red-600">
-                      {counts.Alpha}
-                    </td>
-                    <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-slate-500">
-                      {counts.Libur}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-slate-900">
-                      {pct === null ? '-' : `${pct}%`}
-                    </td>
-                  </tr>
-                ))}
+                {monthlyRecap.map(
+                  ({ emp, counts, totalWorkMinutes, totalLateMinutes, pct }, idx) => (
+                    <tr key={emp.id} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-2.5 text-center font-mono text-xs tabular-nums text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="px-4 py-2.5 text-xs font-bold text-slate-900">
+                        {emp.name}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-600">
+                        {divisionMap.get(emp.divisionId)?.name ?? '-'}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700">
+                        {counts.Hadir}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-amber-700">
+                        {counts.Terlambat}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-violet-700">
+                        {counts.Sakit}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-teal-700">
+                        {counts.Izin}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-orange-700">
+                        {counts.Cuti}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-rose-600">
+                        {counts.Alpha}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono text-xs tabular-nums text-slate-500">
+                        {counts.Libur}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-slate-700">
+                        {formatDurationShort(totalWorkMinutes)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-amber-700">
+                        {totalLateMinutes > 0 ? `${totalLateMinutes}m` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-slate-900">
+                        {pct === null ? '-' : `${pct}%`}
+                      </td>
+                    </tr>
+                  ),
+                )}
               </tbody>
             </table>
+          </div>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Pengajuan Koreksi Absensi Mandiri
+              </h3>
+              <p className="text-xs text-slate-500">
+                Menyetujui koreksi otomatis memperbarui log absensi pada tanggal terkait.
+              </p>
+            </div>
+            {onImportAttendanceRecords && canEdit && (
+              <button
+                type="button"
+                onClick={handleDownloadImportTemplate}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Template Excel Import
+              </button>
+            )}
+          </div>
+          <div className="roster-scroll overflow-x-auto">
+            <table className="w-full min-w-[860px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                  <th className="px-4 py-3">Karyawan</th>
+                  <th className="px-3 py-3">Tanggal</th>
+                  <th className="px-3 py-3">Pengajuan Status</th>
+                  <th className="px-3 py-3">Jam Diajukan</th>
+                  <th className="px-3 py-3">Alasan</th>
+                  <th className="px-3 py-3 text-center">Status</th>
+                  <th className="px-4 py-3 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredCorrections.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                      Belum ada pengajuan koreksi absensi.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredCorrections.map((req) => {
+                    const emp = employeeMap.get(req.employeeId);
+                    return (
+                      <tr key={req.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-2.5">
+                          <p className="font-bold text-slate-900">{emp?.name ?? 'Karyawan'}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {emp ? (divisionMap.get(emp.divisionId)?.name ?? '-') : '-'}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-slate-700">
+                          {formatDisplayDateID(req.date)}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className={getStatusTextClass(req.requestedStatus)}>
+                            {req.requestedStatus}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-slate-700">
+                          {req.requestedCheckIn || '--:--'} – {req.requestedCheckOut || '--:--'}
+                        </td>
+                        <td className="max-w-[260px] px-3 py-2.5 text-slate-600">
+                          {req.reason}
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                              req.status === 'Disetujui'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : req.status === 'Ditolak'
+                                  ? 'border-rose-200 bg-rose-50 text-rose-700'
+                                  : 'border-amber-200 bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {req.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {req.status === 'Menunggu' &&
+                              canApprove &&
+                              onUpdateCorrectionStatus && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateCorrectionStatus(req.id, 'Disetujui')}
+                                    title="Setujui koreksi"
+                                    className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    Setujui
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateCorrectionStatus(req.id, 'Ditolak')}
+                                    title="Tolak koreksi"
+                                    className="inline-flex h-7 items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                    Tolak
+                                  </button>
+                                </>
+                              )}
+                            {canDelete && onDeleteCorrection && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteCorrection(req.id)}
+                                title="Hapus pengajuan"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Proof Modal: Selfie & GPS */}
+      {proofModalEmpId && proofEmp && proofRecord && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          onClick={() => setProofModalEmpId(null)}
+        >
+          <div
+            className="w-full max-w-2xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
+              <div>
+                <h3 className="text-sm font-bold">Bukti Selfie & GPS Absensi</h3>
+                <p className="text-[11px] text-blue-100">
+                  {proofEmp.name} · {formatDisplayDateID(selectedDate)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProofModalEmpId(null)}
+                className="rounded p-1 hover:bg-white/15 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+              {(['checkIn', 'checkOut'] as const).map((kind) => {
+                const isIn = kind === 'checkIn';
+                const label = isIn ? 'Check In (Masuk)' : 'Check Out (Pulang)';
+                const time = isIn ? proofRecord.checkIn : proofRecord.checkOut;
+                const photo = isIn
+                  ? proofRecord.checkInPhotoDataUrl
+                  : proofRecord.checkOutPhotoDataUrl;
+                const lat = isIn ? proofRecord.checkInLat : proofRecord.checkOutLat;
+                const lng = isIn ? proofRecord.checkInLng : proofRecord.checkOutLng;
+                const dist = isIn
+                  ? proofRecord.checkInDistanceM
+                  : proofRecord.checkOutDistanceM;
+                const hasCoords = typeof lat === 'number' && typeof lng === 'number';
+                const outsideFence =
+                  geofenceSettings.enabled &&
+                  typeof dist === 'number' &&
+                  dist > geofenceSettings.radiusMeters;
+
+                return (
+                  <div
+                    key={kind}
+                    className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-900">{label}</span>
+                      <span className="font-mono text-xs font-semibold text-slate-600">
+                        {time || '--:--'}
+                      </span>
+                    </div>
+                    {isSafeImageDataUrl(photo) ? (
+                      <img
+                        src={photo}
+                        alt={`Foto ${label}`}
+                        className="h-48 w-full rounded-lg border border-slate-200 object-cover bg-white"
+                      />
+                    ) : (
+                      <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-xs text-slate-400">
+                        Tidak ada foto selfie
+                      </div>
+                    )}
+                    {hasCoords ? (
+                      <div className="space-y-1.5 text-xs">
+                        <p className="font-mono text-[11px] text-slate-600">
+                          {lat.toFixed(6)}, {lng.toFixed(6)}
+                        </p>
+                        {typeof dist === 'number' && (
+                          <p
+                            className={`text-[11px] font-semibold ${
+                              outsideFence ? 'text-rose-600' : 'text-emerald-700'
+                            }`}
+                          >
+                            Jarak dari {geofenceSettings.label}: {formatDistanceMeters(dist)}{' '}
+                            {outsideFence ? '(di luar radius!)' : '(dalam radius)'}
+                          </p>
+                        )}
+                        <a
+                          href={buildOpenStreetMapUrl(lat, lng)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#163A6C] hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Buka di Peta OpenStreetMap
+                        </a>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">Lokasi GPS tidak direkam.</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Geofence Settings Modal */}
+      {geoModalOpen && onUpdateGeofenceSettings && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          onClick={() => setGeoModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
+              <div className="flex items-center gap-2">
+                <Settings className="h-4 w-4" />
+                <h3 className="text-sm font-bold">Pengaturan Geofence Absensi</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGeoModalOpen(false)}
+                className="rounded p-1 hover:bg-white/15 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3.5 p-5 text-xs">
+              <label className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer">
+                <span className="font-semibold text-slate-800">Aktifkan Validasi Radius GPS</span>
+                <input
+                  type="checkbox"
+                  checked={geoDraft.enabled}
+                  onChange={(e) =>
+                    setGeoDraft((p) => ({ ...p, enabled: e.target.checked }))
+                  }
+                  className="h-4 w-4 accent-[#163A6C]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">Nama Lokasi / Kantor</span>
+                <input
+                  type="text"
+                  value={geoDraft.label}
+                  onChange={(e) => setGeoDraft((p) => ({ ...p, label: e.target.value }))}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 focus:border-[#163A6C] focus:outline-none"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-slate-700">Latitude</span>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    value={geoDraft.lat}
+                    onChange={(e) =>
+                      setGeoDraft((p) => ({ ...p, lat: Number(e.target.value) || 0 }))
+                    }
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-slate-700">Longitude</span>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    value={geoDraft.lng}
+                    onChange={(e) =>
+                      setGeoDraft((p) => ({ ...p, lng: Number(e.target.value) || 0 }))
+                    }
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleUseCurrentLocationForGeo}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-[#163A6C] hover:bg-blue-100 cursor-pointer"
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                Gunakan Lokasi Saat Ini
+              </button>
+              {geoMessage && <p className="text-[11px] text-slate-600">{geoMessage}</p>}
+
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">
+                  Radius Maksimal (meter)
+                </span>
+                <input
+                  type="number"
+                  min={20}
+                  max={50000}
+                  value={geoDraft.radiusMeters}
+                  onChange={(e) =>
+                    setGeoDraft((p) => ({
+                      ...p,
+                      radiusMeters: Math.max(20, Number(e.target.value) || 200),
+                    }))
+                  }
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
+                />
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setGeoModalOpen(false)}
+                  className="h-9 rounded-lg border border-slate-200 px-3 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateGeofenceSettings(geoDraft);
+                    setGeoModalOpen(false);
+                  }}
+                  className="h-9 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                >
+                  Simpan Pengaturan
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Import Preview Modal */}
+      {importPreview && onImportAttendanceRecords && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          onClick={() => setImportPreview(null)}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="h-4 w-4" />
+                <h3 className="text-sm font-bold">Konfirmasi Import Absensi</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportPreview(null)}
+                className="rounded p-1 hover:bg-white/15 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <p className="text-slate-700">
+                File: <strong>{importPreview.fileName}</strong>
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-center">
+                  <p className="text-[11px] font-medium text-emerald-700">Siap Diimpor</p>
+                  <p className="mt-0.5 font-mono text-2xl font-extrabold text-emerald-800">
+                    {importPreview.records.length}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-center">
+                  <p className="text-[11px] font-medium text-amber-700">Baris Dilewati</p>
+                  <p className="mt-0.5 font-mono text-2xl font-extrabold text-amber-800">
+                    {importPreview.skipped}
+                  </p>
+                </div>
+              </div>
+              <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-2.5 py-1.5">Tanggal</th>
+                      <th className="px-2.5 py-1.5">Karyawan</th>
+                      <th className="px-2.5 py-1.5">Status</th>
+                      <th className="px-2.5 py-1.5">Jam</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {importPreview.records.slice(0, 12).map((r, i) => (
+                      <tr key={`${r.employeeId}-${r.date}-${i}`}>
+                        <td className="px-2.5 py-1.5 font-mono">{r.date}</td>
+                        <td className="px-2.5 py-1.5 font-semibold">
+                          {employeeMap.get(r.employeeId)?.name ?? r.employeeId}
+                        </td>
+                        <td className="px-2.5 py-1.5">{r.status}</td>
+                        <td className="px-2.5 py-1.5 font-mono">
+                          {r.checkIn || '-'}–{r.checkOut || '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadImportTemplate}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-3 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Template
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setImportPreview(null)}
+                    className="h-9 rounded-lg border border-slate-200 px-3 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onImportAttendanceRecords(
+                        importPreview.records,
+                        `Import ${importPreview.records.length} data absensi dari ${importPreview.fileName}`,
+                      );
+                      setImportPreview(null);
+                    }}
+                    className="h-9 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                  >
+                    Impor Sekarang
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

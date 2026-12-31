@@ -201,8 +201,18 @@ export function applyStockDeltaWithMovements(
   return { catalog: nextCatalog, movements };
 }
 
+export const DEFAULT_MIN_STOCK = 2;
+
+export function getMinStockThreshold(item: ToolMaterialItem): number {
+  if (typeof item.minStock === 'number' && Number.isFinite(item.minStock) && item.minStock >= 0) {
+    return item.minStock;
+  }
+  return DEFAULT_MIN_STOCK;
+}
+
 export function isLowStock(item: ToolMaterialItem): boolean {
-  return item.stock > 0 && item.stock <= 2;
+  const min = getMinStockThreshold(item);
+  return min > 0 && item.stock > 0 && item.stock <= min;
 }
 
 export function isOutOfStock(item: ToolMaterialItem): boolean {

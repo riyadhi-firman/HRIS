@@ -30,6 +30,7 @@ interface ReportsViewProps {
   employees: Employee[];
   workTasks: WorkTask[];
   toolsCatalog: ToolMaterialItem[];
+  canExport?: boolean;
 }
 
 const ALL_STATUSES: WorkTaskStatus[] = [
@@ -91,6 +92,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   employees,
   workTasks,
   toolsCatalog,
+  canExport = true,
 }) => {
   const [periodMode, setPeriodMode] = useState<'month' | 'all'>('month');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
@@ -522,14 +524,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
-          >
-            <FileSpreadsheet className="h-4 w-4 shrink-0" />
-            <span>Export Excel (.xlsx)</span>
-          </button>
+          {canExport && (
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+            >
+              <FileSpreadsheet className="h-4 w-4 shrink-0" />
+              <span>Export Excel (.xlsx)</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handlePrint}

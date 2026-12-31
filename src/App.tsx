@@ -1,134 +1,109 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CalendarDays,
-  BarChart3,
-  Briefcase,
-  Building2,
-  LayoutDashboard,
-  Network,
-  Users,
-  CalendarOff,
-  ClipboardCheck,
   Database,
   Menu,
-  Wrench,
-  X,
+  Search,
 } from 'lucide-react';
 import {
+  AccessProfile,
+  Announcement,
   AppState,
+  AttendanceCorrectionRequest,
   AttendanceRecord,
   AttendanceStatus,
+  AuditCategory,
+  AuditLogEntry,
   CompanyProfile,
   CustomerItem,
   Division,
   Employee,
+  EmployeeCertification,
+  EmployeeSalaryOverride,
+  GeofenceSettings,
   Holiday,
+  IncidentTicket,
+  KpiEvaluation,
   LeaveRequest,
   LeaveStatus,
   NavPage,
+  OvertimeRequest,
+  PayrollSettings,
+  PermissionAction,
+  RequestApprovalStatus,
   ShiftCode,
+  ShiftRosterPreset,
+  ShiftSwapRequest,
   StockMovement,
+  TaskRoutinePreset,
+  ToolLoan,
   ToolMaterialItem,
+  UserAccount,
+  UserRole,
   WorkTask,
   WorkTaskStatus,
 } from './types';
-import { createInitialState } from './data/seed';
-import { loadAppState, saveAppState } from './utils/storage';
-import { enumerateDates, formatMonthKey } from './utils/date';
+import {
+  cloneDefaultShiftRosterPresets,
+  cloneDefaultTaskRoutinePresets,
+  createInitialState,
+} from './data/seed';
+import {
+  loadAccessProfile,
+  loadAppState,
+  saveAccessProfile,
+  saveAppState,
+} from './utils/storage';
+import {
+  enumerateDates,
+  formatDateISO,
+  formatDisplayDateID,
+  formatMonthKey,
+  getMonthDays,
+} from './utils/date';
+import { shiftCodeToDefaultAttendance } from './utils/attendance';
 import {
   applyStockDeltaWithMovements,
   computeDesiredDeductions,
+  isLowStock,
+  isOutOfStock,
 } from './utils/toolUsage';
+import { detectAllTaskConflicts } from './utils/conflicts';
+import {
+  ACTION_LABELS,
+  cloneDefaultRolePermissions,
+  hasPermission,
+  isLockedPermission,
+  RBAC_PAGES,
+} from './utils/rbac';
+import {
+  generateSalt,
+  hashPassword,
+  normalizeUsername,
+  verifyPassword,
+} from './utils/auth';
+import { LoginView } from './components/LoginView';
 import { DashboardView } from './components/DashboardView';
 import { ScheduleView } from './components/ScheduleView';
 import { WorkScheduleView } from './components/WorkScheduleView';
 import { CustomersView } from './components/CustomersView';
 import { ToolsMaterialsView } from './components/ToolsMaterialsView';
+import { RoutinePresetsView } from './components/RoutinePresetsView';
 import { ReportsView } from './components/ReportsView';
+import { PayrollView } from './components/PayrollView';
+import { OvertimeSwapView } from './components/OvertimeSwapView';
+import { AuditLogView } from './components/AuditLogView';
+import { RbacView } from './components/RbacView';
+import { EmployeePortalView } from './components/EmployeePortalView';
 import { OrgStructureView } from './components/OrgStructureView';
 import { EmployeesView } from './components/EmployeesView';
 import { LeaveView } from './components/LeaveView';
 import { AttendanceView } from './components/AttendanceView';
+import { KpiContractView } from './components/KpiContractView';
+import { TicketsSlaView } from './components/TicketsSlaView';
 import { SettingsModal } from './components/SettingsModal';
-
-const NAV_ITEMS: Array<{
-  id: NavPage;
-  label: string;
-  title: string;
-  subtitle: string;
-  icon: React.FC<{ className?: string }>;
-}> = [
-  {
-    id: 'ringkasan',
-    label: 'Ringkasan',
-    title: 'Ringkasan Harian & Pengingat',
-    subtitle: 'Pantau pekerjaan terlambat, jadwal hari ini & besok, stok menipis, dan cuti menunggu',
-    icon: LayoutDashboard,
-  },
-  {
-    id: 'jadwal',
-    label: 'Jadwal Kerja',
-    title: 'Jadwal Kerja Bulanan',
-    subtitle: 'Matriks shift, libur nasional, dan piket seluruh divisi',
-    icon: CalendarDays,
-  },
-  {
-    id: 'pekerjaan',
-    label: 'Jadwal Pekerjaan',
-    title: 'Jadwal Pekerjaan',
-    subtitle: 'Penjadwalan tugas, pelanggan, tim, tool/material, dan status kerja',
-    icon: Briefcase,
-  },
-  {
-    id: 'pelanggan',
-    label: 'Data Pelanggan',
-    title: 'Master Data Pelanggan',
-    subtitle: 'Katalog pelanggan yang bisa langsung dipilih di Jadwal Pekerjaan beserta riwayatnya',
-    icon: Building2,
-  },
-  {
-    id: 'tool',
-    label: 'Tool & Material',
-    title: 'Master Data Tool & Material',
-    subtitle: 'Katalog alat & bahan kerja yang bisa langsung dipilih di Jadwal Pekerjaan',
-    icon: Wrench,
-  },
-  {
-    id: 'laporan',
-    label: 'Laporan',
-    title: 'Laporan & Rekap Bulanan',
-    subtitle: 'Ringkasan pekerjaan per status, divisi, pelanggan, tim, dan pemakaian material',
-    icon: BarChart3,
-  },
-  {
-    id: 'struktur',
-    label: 'Struktur & Divisi',
-    title: 'Struktur Perusahaan & Divisi',
-    subtitle: 'Bagan organisasi, profil perusahaan, dan pengelompokan divisi',
-    icon: Network,
-  },
-  {
-    id: 'karyawan',
-    label: 'Data Karyawan',
-    title: 'Direktori Karyawan',
-    subtitle: 'Kelola data personel, penempatan divisi, dan kuota cuti tahunan',
-    icon: Users,
-  },
-  {
-    id: 'cuti',
-    label: 'Manajemen Cuti',
-    title: 'Manajemen Cuti & Izin',
-    subtitle: 'Pengajuan, persetujuan otomatis ke jadwal, dan saldo cuti',
-    icon: CalendarOff,
-  },
-  {
-    id: 'absensi',
-    label: 'Absensi',
-    title: 'Absensi & Rekap Kehadiran',
-    subtitle: 'Pencatatan kehadiran harian tersinkron jadwal dan laporan bulanan',
-    icon: ClipboardCheck,
-  },
-];
+import { CommandPalette } from './components/CommandPalette';
+import { NotificationBell, NotificationItem } from './components/NotificationBell';
+import { getAllowedNavItems, NAV_ITEMS, Sidebar } from './components/Sidebar';
 
 function leaveTypeToShiftCode(type: LeaveRequest['type']): ShiftCode {
   if (type === 'Sakit') return 'S';
@@ -143,12 +118,71 @@ export default function App() {
   const [scheduleMonthIndex, setScheduleMonthIndex] = useState(0); // January 2027
   const [attendanceDate, setAttendanceDate] = useState('2027-01-02');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kelolakerja_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [accessProfile, setAccessProfile] = useState<AccessProfile>(() =>
+    loadAccessProfile(),
+  );
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const currentUser = useMemo(
+    () =>
+      currentUserId
+        ? (state.userAccounts.find(
+            (a) => a.id === currentUserId && a.status === 'Aktif',
+          ) ?? null)
+        : null,
+    [state.userAccounts, currentUserId],
+  );
+
+  // Keep effective role aligned with signed-in account when user is non-Admin
+  useEffect(() => {
+    if (!currentUser) return;
+    if (currentUser.role !== 'Admin' && accessProfile.role !== currentUser.role) {
+      setAccessProfile((prev) => ({
+        role: currentUser.role,
+        employeeId: currentUser.employeeId || prev.employeeId,
+      }));
+    }
+  }, [currentUser, accessProfile.role]);
 
   useEffect(() => {
     saveAppState(state);
   }, [state]);
+
+  useEffect(() => {
+    saveAccessProfile(accessProfile);
+  }, [accessProfile]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'kelolakerja_sidebar_collapsed',
+        sidebarCollapsed ? '1' : '0',
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -158,17 +192,633 @@ export default function App() {
 
   const showToast = (msg: string) => setToast(msg);
 
+  const allowedNavItems = useMemo(
+    () => getAllowedNavItems(accessProfile.role, state.rolePermissions),
+    [accessProfile.role, state.rolePermissions],
+  );
+
+  // Redirect if current page is not allowed for active role
+  useEffect(() => {
+    if (!allowedNavItems.some((it) => it.id === activePage)) {
+      setActivePage(allowedNavItems[0]?.id ?? 'portal');
+    }
+  }, [allowedNavItems, activePage]);
+
+  const appendAudit = (
+    prev: AppState,
+    category: AuditCategory,
+    action: string,
+    detail: string,
+    overrideRole?: UserRole,
+    overrideActorName?: string,
+  ): AuditLogEntry[] => {
+    const role = overrideRole ?? accessProfile.role;
+    const actorName =
+      overrideActorName ||
+      currentUser?.displayName ||
+      prev.employees.find((e) => e.id === accessProfile.employeeId)?.name ||
+      role;
+    const entry: AuditLogEntry = {
+      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+      actorName,
+      actorRole: role,
+      category,
+      action,
+      detail,
+    };
+    return [entry, ...(prev.auditLogs ?? [])].slice(0, 400);
+  };
+
+  const handleChangeRole = (role: UserRole) => {
+    if (currentUser && currentUser.role !== 'Admin') return;
+    setAccessProfile((prev) => ({
+      role,
+      employeeId:
+        prev.employeeId ||
+        state.employees.find((e) => e.status === 'Aktif')?.id ||
+        '',
+    }));
+    setState((prev) => ({
+      ...prev,
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Pratinjau Peran',
+        `Beralih ke pratinjau peran: ${role}`,
+        role,
+      ),
+    }));
+    if (role === 'Karyawan' && hasPermission(state.rolePermissions, role, 'portal', 'view')) {
+      setActivePage('portal');
+    }
+    showToast(`Pratinjau peran diubah ke ${role}.`);
+  };
+
+  // Auth & User Account handlers
+  const handleSetupFirstAdmin = async (payload: {
+    displayName: string;
+    username: string;
+    password: string;
+    employeeId: string;
+  }): Promise<string | null> => {
+    if (state.userAccounts.length > 0) {
+      return 'Akun Admin sudah terdaftar. Silakan masuk.';
+    }
+    const cleanUsername = normalizeUsername(payload.username);
+    const salt = generateSalt();
+    const hash = await hashPassword(payload.password, salt);
+    const nowISO = new Date().toISOString();
+    const account: UserAccount = {
+      id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      username: cleanUsername,
+      displayName: payload.displayName,
+      role: 'Admin',
+      employeeId: payload.employeeId,
+      passwordHash: hash,
+      passwordSalt: salt,
+      status: 'Aktif',
+      createdAt: nowISO,
+      lastLoginAt: nowISO,
+    };
+    setState((prev) => ({
+      ...prev,
+      userAccounts: [account],
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Buat Akun Admin Pertama',
+        `Akun @${cleanUsername} (${payload.displayName}) dibuat.`,
+        'Admin',
+        payload.displayName,
+      ),
+    }));
+    setCurrentUserId(account.id);
+    setAccessProfile({
+      role: 'Admin',
+      employeeId:
+        payload.employeeId ||
+        state.employees.find((e) => e.status === 'Aktif')?.id ||
+        '',
+    });
+    setActivePage('jadwal');
+    showToast(`Selamat datang, ${payload.displayName}.`);
+    return null;
+  };
+
+  const handleLogin = async (
+    username: string,
+    password: string,
+  ): Promise<string | null> => {
+    const cleanUsername = normalizeUsername(username);
+    const target = state.userAccounts.find(
+      (a) => normalizeUsername(a.username) === cleanUsername,
+    );
+    if (!target) {
+      return 'Username atau kata sandi tidak sesuai.';
+    }
+    if (target.status !== 'Aktif') {
+      return 'Akun ini sedang dinonaktifkan. Hubungi Administrator.';
+    }
+    const valid = await verifyPassword(
+      password,
+      target.passwordSalt,
+      target.passwordHash,
+    );
+    if (!valid) {
+      return 'Username atau kata sandi tidak sesuai.';
+    }
+    const nowISO = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      userAccounts: prev.userAccounts.map((a) =>
+        a.id === target.id ? { ...a, lastLoginAt: nowISO } : a,
+      ),
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Login Berhasil',
+        `@${target.username} (${target.role}) masuk ke aplikasi.`,
+        target.role,
+        target.displayName,
+      ),
+    }));
+    setCurrentUserId(target.id);
+    setAccessProfile({
+      role: target.role,
+      employeeId:
+        target.employeeId ||
+        state.employees.find((e) => e.status === 'Aktif')?.id ||
+        '',
+    });
+    const allowed = getAllowedNavItems(target.role, state.rolePermissions);
+    if (target.role === 'Karyawan' && hasPermission(state.rolePermissions, 'Karyawan', 'portal', 'view')) {
+      setActivePage('portal');
+    } else if (allowed.length > 0) {
+      setActivePage(allowed[0].id);
+    }
+    setCommandOpen(false);
+    setSettingsOpen(false);
+    showToast(`Selamat datang, ${target.displayName}.`);
+    return null;
+  };
+
+  const handleLogout = () => {
+    if (currentUser) {
+      setState((prev) => ({
+        ...prev,
+        auditLogs: appendAudit(
+          prev,
+          'Sistem',
+          'Logout',
+          `@${currentUser.username} keluar dari aplikasi.`,
+          currentUser.role,
+          currentUser.displayName,
+        ),
+      }));
+    }
+    setCurrentUserId(null);
+    setCommandOpen(false);
+    setSettingsOpen(false);
+    setMobileMenuOpen(false);
+  };
+
+  const handleCreateAccount = async (payload: {
+    username: string;
+    displayName: string;
+    password: string;
+    role: UserRole;
+    employeeId: string;
+    status: 'Aktif' | 'Nonaktif';
+  }): Promise<string | null> => {
+    const cleanUsername = normalizeUsername(payload.username);
+    const exists = state.userAccounts.some(
+      (a) => normalizeUsername(a.username) === cleanUsername,
+    );
+    if (exists) {
+      return `Username "@${cleanUsername}" sudah digunakan.`;
+    }
+    const salt = generateSalt();
+    const hash = await hashPassword(payload.password, salt);
+    const newAcc: UserAccount = {
+      id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      username: cleanUsername,
+      displayName: payload.displayName,
+      role: payload.role,
+      employeeId: payload.employeeId,
+      passwordHash: hash,
+      passwordSalt: salt,
+      status: payload.status,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      userAccounts: [...prev.userAccounts, newAcc],
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Buat Akun User',
+        `@${cleanUsername} (${payload.displayName}) — peran ${payload.role}`,
+      ),
+    }));
+    showToast(`Akun @${cleanUsername} berhasil dibuat.`);
+    return null;
+  };
+
+  const handleUpdateAccount = async (payload: {
+    id: string;
+    username: string;
+    displayName: string;
+    password?: string;
+    role: UserRole;
+    employeeId: string;
+    status: 'Aktif' | 'Nonaktif';
+  }): Promise<string | null> => {
+    const cleanUsername = normalizeUsername(payload.username);
+    const conflict = state.userAccounts.some(
+      (a) => a.id !== payload.id && normalizeUsername(a.username) === cleanUsername,
+    );
+    if (conflict) {
+      return `Username "@${cleanUsername}" sudah dipakai akun lain.`;
+    }
+    let nextSalt: string | undefined;
+    let nextHash: string | undefined;
+    if (payload.password) {
+      nextSalt = generateSalt();
+      nextHash = await hashPassword(payload.password, nextSalt);
+    }
+    setState((prev) => ({
+      ...prev,
+      userAccounts: prev.userAccounts.map((a) =>
+        a.id === payload.id
+          ? {
+              ...a,
+              username: cleanUsername,
+              displayName: payload.displayName,
+              role: payload.role,
+              employeeId: payload.employeeId,
+              status: payload.status,
+              passwordSalt: nextSalt ?? a.passwordSalt,
+              passwordHash: nextHash ?? a.passwordHash,
+            }
+          : a,
+      ),
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        payload.password ? 'Edit Akun & Reset Sandi' : 'Edit Akun User',
+        `@${cleanUsername} (${payload.displayName}) — ${payload.role}, ${payload.status}`,
+      ),
+    }));
+    showToast(`Akun @${cleanUsername} diperbarui.`);
+    return null;
+  };
+
+  const handleDeleteAccount = (accountId: string) => {
+    if (accountId === currentUserId) {
+      showToast('Tidak dapat menghapus akun yang sedang aktif.');
+      return;
+    }
+    setState((prev) => {
+      const target = prev.userAccounts.find((a) => a.id === accountId);
+      if (!target) return prev;
+      const activeAdmins = prev.userAccounts.filter(
+        (a) => a.role === 'Admin' && a.status === 'Aktif',
+      ).length;
+      if (target.role === 'Admin' && target.status === 'Aktif' && activeAdmins <= 1) {
+        return prev;
+      }
+      return {
+        ...prev,
+        userAccounts: prev.userAccounts.filter((a) => a.id !== accountId),
+        auditLogs: appendAudit(
+          prev,
+          'Sistem',
+          'Hapus Akun User',
+          `@${target.username} (${target.displayName})`,
+        ),
+      };
+    });
+    showToast('Akun user dihapus.');
+  };
+
+  // RBAC handlers
+  const handleTogglePermission = (
+    role: UserRole,
+    page: NavPage,
+    action: PermissionAction,
+    value: boolean,
+  ) => {
+    if (isLockedPermission(role, page, action)) return;
+    const pageMeta = RBAC_PAGES.find((p) => p.id === page);
+    const pageLabel = pageMeta?.label ?? page;
+
+    setState((prev) => {
+      const currentPagePerm = prev.rolePermissions[role][page];
+      const nextPagePerm = { ...currentPagePerm, [action]: value };
+      if (action === 'view' && !value) {
+        nextPagePerm.create = false;
+        nextPagePerm.edit = false;
+        nextPagePerm.delete = false;
+        nextPagePerm.approve = false;
+        nextPagePerm.export = false;
+      } else if (action !== 'view' && value) {
+        nextPagePerm.view = true;
+      }
+      if (role === 'Admin' && page === 'rbac') {
+        nextPagePerm.view = true;
+        nextPagePerm.edit = true;
+      }
+      return {
+        ...prev,
+        rolePermissions: {
+          ...prev.rolePermissions,
+          [role]: {
+            ...prev.rolePermissions[role],
+            [page]: nextPagePerm,
+          },
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Sistem',
+          'Ubah Hak Akses RBAC',
+          `${role} · ${pageLabel} · ${ACTION_LABELS[action]} → ${value ? 'Aktif' : 'Nonaktif'}`,
+        ),
+      };
+    });
+  };
+
+  const handleSetRowPermissions = (role: UserRole, page: NavPage, enabled: boolean) => {
+    const pageMeta = RBAC_PAGES.find((p) => p.id === page);
+    const pageLabel = pageMeta?.label ?? page;
+    const actions = pageMeta?.actions ?? ['view'];
+
+    setState((prev) => {
+      const nextPagePerm = { ...prev.rolePermissions[role][page] };
+      for (const act of actions) {
+        if (isLockedPermission(role, page, act)) {
+          nextPagePerm[act] = true;
+        } else {
+          nextPagePerm[act] = enabled;
+        }
+      }
+      return {
+        ...prev,
+        rolePermissions: {
+          ...prev.rolePermissions,
+          [role]: {
+            ...prev.rolePermissions[role],
+            [page]: nextPagePerm,
+          },
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Sistem',
+          'Atur Baris Hak Akses',
+          `${role} · ${pageLabel} → ${enabled ? 'Pilih Semua' : 'Kosongkan'}`,
+        ),
+      };
+    });
+    showToast(
+      `Hak akses ${pageLabel} untuk ${role} ${enabled ? 'diaktifkan semua' : 'dikosongkan'}.`,
+    );
+  };
+
+  const handleRestoreRbacDefaults = () => {
+    setState((prev) => ({
+      ...prev,
+      rolePermissions: cloneDefaultRolePermissions(),
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Pulihkan RBAC Bawaan',
+        'Seluruh matriks hak akses peran dikembalikan ke bawaan.',
+      ),
+    }));
+    showToast('Matriks hak akses RBAC dikembalikan ke bawaan.');
+  };
+
+  const handleChangeEmployeeRole = (employeeId: string, role: UserRole) => {
+    setState((prev) => {
+      const emp = prev.employees.find((e) => e.id === employeeId);
+      if (!emp) return prev;
+      return {
+        ...prev,
+        employees: prev.employees.map((e) =>
+          e.id === employeeId ? { ...e, appRole: role } : e,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Karyawan',
+          'Ubah Peran RBAC',
+          `${emp.name} → ${role}`,
+        ),
+      };
+    });
+    showToast(`Peran RBAC karyawan diubah ke ${role}.`);
+  };
+
+  const handleSimulateEmployee = (employee: Employee) => {
+    const targetRole: UserRole = employee.appRole ?? 'Karyawan';
+    setAccessProfile({ role: targetRole, employeeId: employee.id });
+    setState((prev) => ({
+      ...prev,
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Uji Akses Karyawan',
+        `Simulasi sebagai ${employee.name} (${targetRole})`,
+        targetRole,
+      ),
+    }));
+    if (
+      targetRole === 'Karyawan' &&
+      hasPermission(state.rolePermissions, targetRole, 'portal', 'view')
+    ) {
+      setActivePage('portal');
+    }
+    showToast(`Uji akses aktif sebagai ${employee.name} (${targetRole}).`);
+  };
+
+  const todayISO = useMemo(() => {
+    const now = new Date();
+    return formatDateISO(now.getFullYear(), now.getMonth(), now.getDate());
+  }, []);
+
   const pendingLeaveCount = useMemo(
     () => state.leaveRequests.filter((r) => r.status === 'Menunggu').length,
     [state.leaveRequests],
   );
 
-  const overdueTaskCount = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    return state.workTasks.filter(
-      (t) => t.date < today && t.status !== 'Selesai' && t.status !== 'Ditunda',
+  const pendingOvertimeSwapCount = useMemo(
+    () =>
+      state.overtimeRequests.filter((r) => r.status === 'Menunggu').length +
+      state.shiftSwapRequests.filter((r) => r.status === 'Menunggu').length,
+    [state.overtimeRequests, state.shiftSwapRequests],
+  );
+
+  const overdueTaskCount = useMemo(
+    () =>
+      state.workTasks.filter(
+        (t) => t.date < todayISO && t.status !== 'Selesai' && t.status !== 'Ditunda',
+      ).length,
+    [state.workTasks, todayISO],
+  );
+
+  const overdueLoanCount = useMemo(
+    () =>
+      state.toolLoans.filter(
+        (l) => l.status === 'Dipinjam' && l.dueDate < todayISO,
+      ).length,
+    [state.toolLoans, todayISO],
+  );
+
+  const openTicketCount = useMemo(
+    () => state.incidentTickets.filter((t) => t.status !== 'Selesai').length,
+    [state.incidentTickets],
+  );
+
+  const expiringContractCount = useMemo(() => {
+    const now = new Date();
+    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const within30 = (iso?: string): boolean => {
+      if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+      const [y, m, d] = iso.split('-').map(Number);
+      const days = Math.round((new Date(y, (m || 1) - 1, d || 1).getTime() - todayMs) / 86400000);
+      return days <= 30;
+    };
+    const empExpiring = state.employees.filter(
+      (e) => e.status === 'Aktif' && within30(e.contractEndDate),
     ).length;
-  }, [state.workTasks]);
+    const certExpiring = state.employeeCertifications.filter((c) =>
+      within30(c.expiryDate),
+    ).length;
+    return empExpiring + certExpiring;
+  }, [state.employees, state.employeeCertifications]);
+
+  const notifications = useMemo<NotificationItem[]>(() => {
+    if (accessProfile.role === 'Karyawan') return [];
+    const list: NotificationItem[] = [];
+
+    state.workTasks
+      .filter(
+        (t) => t.date < todayISO && t.status !== 'Selesai' && t.status !== 'Ditunda',
+      )
+      .slice(0, 6)
+      .forEach((t) => {
+        list.push({
+          id: `ov-${t.id}`,
+          category: 'overdue',
+          title: `Terlambat: ${t.title}`,
+          detail: `${formatDisplayDateID(t.date)}${t.customerName ? ` · ${t.customerName}` : ''}`,
+          page: 'pekerjaan',
+        });
+      });
+
+    detectAllTaskConflicts(
+      state.workTasks,
+      state.schedules,
+      state.employees,
+      state.holidays,
+    )
+      .slice(0, 6)
+      .forEach((c) => {
+        list.push({
+          id: `cf-${c.id}`,
+          category: 'conflict',
+          title: `Bentrok: ${c.employeeName}`,
+          detail: `${c.taskTitle} (${formatDisplayDateID(c.date)}) — ${c.reasons.join(', ')}`,
+          page: 'pekerjaan',
+        });
+      });
+
+    state.toolLoans
+      .filter((l) => l.status === 'Dipinjam' && l.dueDate < todayISO)
+      .slice(0, 5)
+      .forEach((l) => {
+        list.push({
+          id: `ln-${l.id}`,
+          category: 'loan',
+          title: `Alat belum kembali: ${l.itemName}`,
+          detail: `${l.borrowerName} · Batas ${formatDisplayDateID(l.dueDate)}`,
+          page: 'tool',
+        });
+      });
+
+    state.toolsMaterialsCatalog
+      .filter((item) => isOutOfStock(item) || isLowStock(item))
+      .slice(0, 5)
+      .forEach((item) => {
+        list.push({
+          id: `st-${item.id}`,
+          category: 'stock',
+          title: `${isOutOfStock(item) ? 'Stok habis' : 'Stok menipis'}: ${item.name}`,
+          detail: `Sisa ${item.stock} ${item.unit}`,
+          page: 'tool',
+        });
+      });
+
+    state.leaveRequests
+      .filter((r) => r.status === 'Menunggu')
+      .slice(0, 5)
+      .forEach((r) => {
+        const empName =
+          state.employees.find((e) => e.id === r.employeeId)?.name ?? 'Karyawan';
+        list.push({
+          id: `lv-${r.id}`,
+          category: 'leave',
+          title: `Cuti menunggu: ${empName}`,
+          detail: `${r.type} · ${formatDisplayDateID(r.startDate)} (${r.days} hari)`,
+          page: 'cuti',
+        });
+      });
+
+    state.overtimeRequests
+      .filter((r) => r.status === 'Menunggu')
+      .slice(0, 5)
+      .forEach((r) => {
+        const empName =
+          state.employees.find((e) => e.id === r.employeeId)?.name ?? 'Karyawan';
+        list.push({
+          id: `ot-${r.id}`,
+          category: 'overtime',
+          title: `Lembur menunggu: ${empName}`,
+          detail: `${formatDisplayDateID(r.date)} · ${r.hours} jam`,
+          page: 'lembur',
+        });
+      });
+
+    state.shiftSwapRequests
+      .filter((r) => r.status === 'Menunggu')
+      .slice(0, 5)
+      .forEach((r) => {
+        const reqName =
+          state.employees.find((e) => e.id === r.requesterId)?.name ?? 'Karyawan';
+        const tgtName =
+          state.employees.find((e) => e.id === r.targetEmployeeId)?.name ?? 'Rekan';
+        list.push({
+          id: `sw-${r.id}`,
+          category: 'swap',
+          title: `Tukar shift: ${reqName} ↔ ${tgtName}`,
+          detail: `${formatDisplayDateID(r.date)}`,
+          page: 'lembur',
+        });
+      });
+
+    return list;
+  }, [
+    accessProfile.role,
+    state.workTasks,
+    state.schedules,
+    state.employees,
+    state.holidays,
+    state.toolLoans,
+    state.toolsMaterialsCatalog,
+    state.leaveRequests,
+    state.overtimeRequests,
+    state.shiftSwapRequests,
+    todayISO,
+  ]);
 
   // Schedule handlers
   const handleSetCell = (
@@ -186,14 +836,258 @@ export default function App() {
         empMap[String(day)] = code;
       }
       monthMap[employeeId] = empMap;
+      const empName = prev.employees.find((e) => e.id === employeeId)?.name ?? employeeId;
       return {
         ...prev,
         schedules: {
           ...prev.schedules,
           [monthKey]: monthMap,
         },
+        auditLogs: appendAudit(
+          prev,
+          'Jadwal',
+          'Ubah Shift',
+          `${empName} tgl ${day}/${monthKey.slice(5)} → ${code || 'Kosong'}`,
+        ),
       };
     });
+  };
+
+  const handleApplyBatchSchedule = (
+    updates: Array<{ monthKey: string; employeeId: string; day: number; code: ShiftCode }>,
+    summary: string,
+  ) => {
+    if (updates.length === 0) return;
+    setState((prev) => {
+      const nextSchedules = { ...prev.schedules };
+      for (const u of updates) {
+        const monthMap = { ...(nextSchedules[u.monthKey] ?? {}) };
+        const empMap = { ...(monthMap[u.employeeId] ?? {}) };
+        if (u.code === '') {
+          delete empMap[String(u.day)];
+        } else {
+          empMap[String(u.day)] = u.code;
+        }
+        monthMap[u.employeeId] = empMap;
+        nextSchedules[u.monthKey] = monthMap;
+      }
+      return {
+        ...prev,
+        schedules: nextSchedules,
+        auditLogs: appendAudit(prev, 'Jadwal', 'Terapkan Pola Rutin', summary),
+      };
+    });
+    showToast(`${updates.length} sel jadwal rutin berhasil diterapkan.`);
+  };
+
+  const handleQuickCreateNocDivision = () => {
+    let created = false;
+    setState((prev) => {
+      const exists = prev.divisions.some((d) =>
+        /\bnoc\b|network\s*operation/i.test(`${d.code} ${d.name}`),
+      );
+      if (exists) return prev;
+      created = true;
+      const topLevelOrder = prev.divisions
+        .filter((d) => d.level === 1 && d.parentId === null)
+        .reduce((max, d) => Math.max(max, d.order), 0);
+      const newDiv: Division = {
+        id: `div-noc-${Date.now()}`,
+        code: 'NOC',
+        name: 'Network Operations Center (NOC)',
+        level: 1,
+        parentId: null,
+        headEmployeeId: '',
+        color: '#163A6C',
+        order: topLevelOrder + 1,
+        description: 'Divisi operasional jaringan 24/7, monitoring trafik, dan penanganan insiden.',
+      };
+      return {
+        ...prev,
+        divisions: [...prev.divisions, newDiv],
+        auditLogs: appendAudit(
+          prev,
+          'Karyawan',
+          'Buat Divisi NOC',
+          `${newDiv.code} — ${newDiv.name}`,
+        ),
+      };
+    });
+    if (created) {
+      showToast('Divisi NOC berhasil dibuat.');
+    }
+  };
+
+  const handleQuickCreateMsEosDivision = () => {
+    let created = false;
+    setState((prev) => {
+      const exists = prev.divisions.some((d) =>
+        /\bms\b|\beos\b|managed\s*service|engineer\s*on[\s-]*site/i.test(`${d.code} ${d.name}`),
+      );
+      if (exists) return prev;
+      created = true;
+      const topLevelOrder = prev.divisions
+        .filter((d) => d.level === 1 && d.parentId === null)
+        .reduce((max, d) => Math.max(max, d.order), 0);
+      const newDiv: Division = {
+        id: `div-mseos-${Date.now()}`,
+        code: 'MS/EOS',
+        name: 'Managed Service / Engineer On-Site (MS/EOS)',
+        level: 1,
+        parentId: null,
+        headEmployeeId: '',
+        color: '#0F766E',
+        order: topLevelOrder + 1,
+        description: 'Divisi dukungan teknis on-site pelanggan, preventive maintenance, dan piket akhir pekan.',
+      };
+      return {
+        ...prev,
+        divisions: [...prev.divisions, newDiv],
+        auditLogs: appendAudit(
+          prev,
+          'Karyawan',
+          'Buat Divisi MS/EOS',
+          `${newDiv.code} — ${newDiv.name}`,
+        ),
+      };
+    });
+    if (created) {
+      showToast('Divisi MS/EOS berhasil dibuat.');
+    }
+  };
+
+  // Master Data Routine Preset handlers
+  const handleAddShiftPreset = (preset: Omit<ShiftRosterPreset, 'id'>) => {
+    const newPreset: ShiftRosterPreset = {
+      ...preset,
+      id: `preset-shift-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    };
+    setState((prev) => ({
+      ...prev,
+      shiftRosterPresets: [...prev.shiftRosterPresets, newPreset],
+      auditLogs: appendAudit(
+        prev,
+        'Jadwal',
+        'Tambah Preset Shift',
+        `${newPreset.divisionGroup} — ${newPreset.name}`,
+      ),
+    }));
+    showToast(`Preset shift "${preset.name}" ditambahkan.`);
+  };
+
+  const handleUpdateShiftPreset = (preset: ShiftRosterPreset) => {
+    setState((prev) => ({
+      ...prev,
+      shiftRosterPresets: prev.shiftRosterPresets.map((p) =>
+        p.id === preset.id ? preset : p,
+      ),
+      auditLogs: appendAudit(
+        prev,
+        'Jadwal',
+        'Ubah Preset Shift',
+        `${preset.divisionGroup} — ${preset.name}`,
+      ),
+    }));
+    showToast(`Preset shift "${preset.name}" diperbarui.`);
+  };
+
+  const handleDeleteShiftPreset = (id: string) => {
+    setState((prev) => {
+      const target = prev.shiftRosterPresets.find((p) => p.id === id);
+      return {
+        ...prev,
+        shiftRosterPresets: prev.shiftRosterPresets.filter((p) => p.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Jadwal',
+          'Hapus Preset Shift',
+          target ? `${target.divisionGroup} — ${target.name}` : id,
+        ),
+      };
+    });
+    showToast('Preset shift dihapus.');
+  };
+
+  const handleAddTaskPreset = (preset: Omit<TaskRoutinePreset, 'id'>) => {
+    const newPreset: TaskRoutinePreset = {
+      ...preset,
+      id: `preset-task-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    };
+    setState((prev) => ({
+      ...prev,
+      taskRoutinePresets: [...prev.taskRoutinePresets, newPreset],
+      auditLogs: appendAudit(
+        prev,
+        'Pekerjaan',
+        'Tambah Preset Pekerjaan',
+        `${newPreset.divisionGroup} — ${newPreset.title}`,
+      ),
+    }));
+    showToast(`Preset pekerjaan "${preset.label}" ditambahkan.`);
+  };
+
+  const handleUpdateTaskPreset = (preset: TaskRoutinePreset) => {
+    setState((prev) => ({
+      ...prev,
+      taskRoutinePresets: prev.taskRoutinePresets.map((p) =>
+        p.id === preset.id ? preset : p,
+      ),
+      auditLogs: appendAudit(
+        prev,
+        'Pekerjaan',
+        'Ubah Preset Pekerjaan',
+        `${preset.divisionGroup} — ${preset.title}`,
+      ),
+    }));
+    showToast(`Preset pekerjaan "${preset.label}" diperbarui.`);
+  };
+
+  const handleDeleteTaskPreset = (id: string) => {
+    setState((prev) => {
+      const target = prev.taskRoutinePresets.find((p) => p.id === id);
+      return {
+        ...prev,
+        taskRoutinePresets: prev.taskRoutinePresets.filter((p) => p.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Pekerjaan',
+          'Hapus Preset Pekerjaan',
+          target ? `${target.divisionGroup} — ${target.title}` : id,
+        ),
+      };
+    });
+    showToast('Preset pekerjaan dihapus.');
+  };
+
+  const handleRestoreDefaultPresets = (kind: 'shift' | 'task') => {
+    setState((prev) =>
+      kind === 'shift'
+        ? {
+            ...prev,
+            shiftRosterPresets: cloneDefaultShiftRosterPresets(),
+            auditLogs: appendAudit(
+              prev,
+              'Sistem',
+              'Pulihkan Preset Shift',
+              'Preset pola shift bawaan (NOC & MS/EOS) dipulihkan.',
+            ),
+          }
+        : {
+            ...prev,
+            taskRoutinePresets: cloneDefaultTaskRoutinePresets(),
+            auditLogs: appendAudit(
+              prev,
+              'Sistem',
+              'Pulihkan Preset Pekerjaan',
+              'Preset pekerjaan rutin bawaan (NOC & MS/EOS) dipulihkan.',
+            ),
+          },
+    );
+    showToast(
+      kind === 'shift'
+        ? 'Preset pola shift bawaan dipulihkan.'
+        : 'Preset pekerjaan rutin bawaan dipulihkan.',
+    );
   };
 
   const handleCopyPreviousMonth = (targetMonthKey: string, sourceMonthKey: string) => {
@@ -210,6 +1104,12 @@ export default function App() {
           ...prev.schedules,
           [targetMonthKey]: cloned,
         },
+        auditLogs: appendAudit(
+          prev,
+          'Jadwal',
+          'Salin Jadwal Bulanan',
+          `Dari ${sourceMonthKey} ke ${targetMonthKey}`,
+        ),
       };
     });
     showToast(`Jadwal disalin dari ${sourceMonthKey} ke ${targetMonthKey}.`);
@@ -245,6 +1145,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       divisions: [...prev.divisions, { ...division, id }],
+      auditLogs: appendAudit(prev, 'Karyawan', 'Tambah Divisi', `${division.code} — ${division.name}`),
     }));
     showToast(`Divisi "${division.name}" ditambahkan.`);
   };
@@ -253,15 +1154,20 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       divisions: prev.divisions.map((d) => (d.id === division.id ? division : d)),
+      auditLogs: appendAudit(prev, 'Karyawan', 'Ubah Divisi', `${division.code} — ${division.name}`),
     }));
     showToast(`Divisi "${division.name}" diperbarui.`);
   };
 
   const handleDeleteDivision = (divisionId: string) => {
-    setState((prev) => ({
-      ...prev,
-      divisions: prev.divisions.filter((d) => d.id !== divisionId),
-    }));
+    setState((prev) => {
+      const target = prev.divisions.find((d) => d.id === divisionId);
+      return {
+        ...prev,
+        divisions: prev.divisions.filter((d) => d.id !== divisionId),
+        auditLogs: appendAudit(prev, 'Karyawan', 'Hapus Divisi', target?.name ?? divisionId),
+      };
+    });
     showToast('Divisi dihapus.');
   };
 
@@ -299,6 +1205,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       employees: [...prev.employees, { ...emp, id }],
+      auditLogs: appendAudit(prev, 'Karyawan', 'Tambah Karyawan', `${emp.name} (${emp.nik || '-'})`),
     }));
     showToast(`Karyawan ${emp.name} ditambahkan.`);
   };
@@ -307,19 +1214,24 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       employees: prev.employees.map((e) => (e.id === emp.id ? emp : e)),
+      auditLogs: appendAudit(prev, 'Karyawan', 'Ubah Karyawan', `${emp.name} (${emp.status})`),
     }));
     showToast(`Data ${emp.name} diperbarui.`);
   };
 
   const handleDeleteEmployee = (employeeId: string) => {
-    setState((prev) => ({
-      ...prev,
-      employees: prev.employees.filter((e) => e.id !== employeeId),
-      divisions: prev.divisions.map((d) =>
-        d.headEmployeeId === employeeId ? { ...d, headEmployeeId: '' } : d,
-      ),
-      leaveRequests: prev.leaveRequests.filter((r) => r.employeeId !== employeeId),
-    }));
+    setState((prev) => {
+      const target = prev.employees.find((e) => e.id === employeeId);
+      return {
+        ...prev,
+        employees: prev.employees.filter((e) => e.id !== employeeId),
+        divisions: prev.divisions.map((d) =>
+          d.headEmployeeId === employeeId ? { ...d, headEmployeeId: '' } : d,
+        ),
+        leaveRequests: prev.leaveRequests.filter((r) => r.employeeId !== employeeId),
+        auditLogs: appendAudit(prev, 'Karyawan', 'Hapus Karyawan', target?.name ?? employeeId),
+      };
+    });
     showToast('Data karyawan dihapus.');
   };
 
@@ -431,10 +1343,19 @@ export default function App() {
       status: 'Menunggu',
       createdAt: new Date().toISOString(),
     };
-    setState((prev) => ({
-      ...prev,
-      leaveRequests: [newReq, ...prev.leaveRequests],
-    }));
+    setState((prev) => {
+      const empName = prev.employees.find((e) => e.id === req.employeeId)?.name ?? 'Karyawan';
+      return {
+        ...prev,
+        leaveRequests: [newReq, ...prev.leaveRequests],
+        auditLogs: appendAudit(
+          prev,
+          'Cuti',
+          'Ajukan Cuti / Izin',
+          `${empName} · ${req.type} (${req.startDate} s/d ${req.endDate})`,
+        ),
+      };
+    });
     showToast('Pengajuan cuti / izin berhasil dikirim.');
   };
 
@@ -442,6 +1363,7 @@ export default function App() {
     setState((prev) => {
       const target = prev.leaveRequests.find((r) => r.id === leaveId);
       if (!target) return prev;
+      const empName = prev.employees.find((e) => e.id === target.employeeId)?.name ?? 'Karyawan';
 
       const updatedRequests = prev.leaveRequests.map((r) =>
         r.id === leaveId ? { ...r, status, reviewedAt: new Date().toISOString() } : r,
@@ -467,6 +1389,12 @@ export default function App() {
         ...prev,
         leaveRequests: updatedRequests,
         schedules: nextSchedules,
+        auditLogs: appendAudit(
+          prev,
+          'Cuti',
+          `${status} Pengajuan Cuti`,
+          `${empName} · ${target.type} (${target.startDate} s/d ${target.endDate})`,
+        ),
       };
     });
 
@@ -478,11 +1406,193 @@ export default function App() {
   };
 
   const handleDeleteLeave = (leaveId: string) => {
-    setState((prev) => ({
-      ...prev,
-      leaveRequests: prev.leaveRequests.filter((r) => r.id !== leaveId),
-    }));
+    setState((prev) => {
+      const target = prev.leaveRequests.find((r) => r.id === leaveId);
+      const empName = prev.employees.find((e) => e.id === target?.employeeId)?.name ?? '';
+      return {
+        ...prev,
+        leaveRequests: prev.leaveRequests.filter((r) => r.id !== leaveId),
+        auditLogs: appendAudit(
+          prev,
+          'Cuti',
+          'Hapus Pengajuan Cuti',
+          `${empName}${target ? ` · ${target.type} (${target.startDate})` : ''}`,
+        ),
+      };
+    });
     showToast('Data pengajuan dihapus.');
+  };
+
+  // Overtime & Shift Swap handlers
+  const handleAddOvertime = (req: Omit<OvertimeRequest, 'id' | 'status' | 'createdAt'>) => {
+    const newReq: OvertimeRequest = {
+      ...req,
+      id: `ot-${Date.now()}`,
+      status: 'Menunggu',
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => {
+      const empName = prev.employees.find((e) => e.id === req.employeeId)?.name ?? 'Karyawan';
+      return {
+        ...prev,
+        overtimeRequests: [newReq, ...prev.overtimeRequests],
+        auditLogs: appendAudit(
+          prev,
+          'Lembur & Shift',
+          'Ajukan Lembur',
+          `${empName} · ${req.date} (${req.hours} jam)`,
+        ),
+      };
+    });
+    showToast('Pengajuan lembur berhasil dikirim.');
+  };
+
+  const handleUpdateOvertimeStatus = (id: string, status: RequestApprovalStatus) => {
+    setState((prev) => {
+      const target = prev.overtimeRequests.find((r) => r.id === id);
+      if (!target) return prev;
+      const empName = prev.employees.find((e) => e.id === target.employeeId)?.name ?? 'Karyawan';
+      return {
+        ...prev,
+        overtimeRequests: prev.overtimeRequests.map((r) =>
+          r.id === id ? { ...r, status, reviewedAt: new Date().toISOString() } : r,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Lembur & Shift',
+          `${status} Lembur`,
+          `${empName} · ${target.date} (${target.hours} jam)`,
+        ),
+      };
+    });
+    showToast(
+      status === 'Disetujui'
+        ? 'Lembur disetujui & otomatis masuk ke estimasi Payroll.'
+        : 'Pengajuan lembur ditolak.',
+    );
+  };
+
+  const handleDeleteOvertime = (id: string) => {
+    setState((prev) => {
+      const target = prev.overtimeRequests.find((r) => r.id === id);
+      const empName = prev.employees.find((e) => e.id === target?.employeeId)?.name ?? '';
+      return {
+        ...prev,
+        overtimeRequests: prev.overtimeRequests.filter((r) => r.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Lembur & Shift',
+          'Hapus Pengajuan Lembur',
+          `${empName}${target ? ` · ${target.date} (${target.hours} jam)` : ''}`,
+        ),
+      };
+    });
+    showToast('Pengajuan lembur dihapus.');
+  };
+
+  const handleAddShiftSwap = (req: Omit<ShiftSwapRequest, 'id' | 'status' | 'createdAt'>) => {
+    const newReq: ShiftSwapRequest = {
+      ...req,
+      id: `sw-${Date.now()}`,
+      status: 'Menunggu',
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => {
+      const reqName = prev.employees.find((e) => e.id === req.requesterId)?.name ?? 'Karyawan';
+      const tgtName = prev.employees.find((e) => e.id === req.targetEmployeeId)?.name ?? 'Rekan';
+      return {
+        ...prev,
+        shiftSwapRequests: [newReq, ...prev.shiftSwapRequests],
+        auditLogs: appendAudit(
+          prev,
+          'Lembur & Shift',
+          'Ajukan Tukar Shift',
+          `${reqName} ↔ ${tgtName} tgl ${req.date}`,
+        ),
+      };
+    });
+    showToast('Pengajuan tukar shift berhasil dikirim.');
+  };
+
+  const handleUpdateShiftSwapStatus = (id: string, status: RequestApprovalStatus) => {
+    setState((prev) => {
+      const target = prev.shiftSwapRequests.find((r) => r.id === id);
+      if (!target) return prev;
+      const reqName = prev.employees.find((e) => e.id === target.requesterId)?.name ?? 'Karyawan';
+      const tgtName = prev.employees.find((e) => e.id === target.targetEmployeeId)?.name ?? 'Rekan';
+
+      let nextSchedules = prev.schedules;
+      if (status === 'Disetujui' && target.status !== 'Disetujui') {
+        const [y, m, d] = target.date.split('-').map(Number);
+        const mk = formatMonthKey(y, m - 1);
+        const dayKey = String(d);
+        const monthMap = { ...(prev.schedules[mk] ?? {}) };
+        const reqMap = { ...(monthMap[target.requesterId] ?? {}) };
+        const tgtMap = { ...(monthMap[target.targetEmployeeId] ?? {}) };
+        const codeReq: ShiftCode = reqMap[dayKey] ?? '';
+        const codeTgt: ShiftCode = tgtMap[dayKey] ?? '';
+
+        if (codeTgt === '') {
+          delete reqMap[dayKey];
+        } else {
+          reqMap[dayKey] = codeTgt;
+        }
+        if (codeReq === '') {
+          delete tgtMap[dayKey];
+        } else {
+          tgtMap[dayKey] = codeReq;
+        }
+
+        monthMap[target.requesterId] = reqMap;
+        monthMap[target.targetEmployeeId] = tgtMap;
+        nextSchedules = {
+          ...prev.schedules,
+          [mk]: monthMap,
+        };
+      }
+
+      return {
+        ...prev,
+        shiftSwapRequests: prev.shiftSwapRequests.map((r) =>
+          r.id === id ? { ...r, status, reviewedAt: new Date().toISOString() } : r,
+        ),
+        schedules: nextSchedules,
+        auditLogs: appendAudit(
+          prev,
+          'Lembur & Shift',
+          `${status} Tukar Shift`,
+          `${reqName} ↔ ${tgtName} tgl ${target.date}`,
+        ),
+      };
+    });
+    showToast(
+      status === 'Disetujui'
+        ? 'Tukar shift disetujui & Jadwal Kerja otomatis ditukar.'
+        : 'Pengajuan tukar shift ditolak.',
+    );
+  };
+
+  const handleDeleteShiftSwap = (id: string) => {
+    setState((prev) => {
+      const target = prev.shiftSwapRequests.find((r) => r.id === id);
+      const reqName = prev.employees.find((e) => e.id === target?.requesterId)?.name ?? '';
+      return {
+        ...prev,
+        shiftSwapRequests: prev.shiftSwapRequests.filter((r) => r.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Lembur & Shift',
+          'Hapus Tukar Shift',
+          `${reqName}${target ? ` tgl ${target.date}` : ''}`,
+        ),
+      };
+    });
+    showToast('Pengajuan tukar shift dihapus.');
+  };
+
+  const handleClearAuditLogs = () => {
+    setState((prev) => ({ ...prev, auditLogs: [] }));
+    showToast('Log audit dibersihkan.');
   };
 
   // Attendance handlers
@@ -556,9 +1666,421 @@ export default function App() {
           ...prev.attendance,
           [dateISO]: nextDateMap,
         },
+        auditLogs: appendAudit(
+          prev,
+          'Absensi',
+          'Isi Absensi dari Jadwal',
+          `Sinkronisasi absensi tanggal ${dateISO}`,
+        ),
       };
     });
     showToast(`Absensi tanggal ${dateISO} diisi otomatis sesuai jadwal.`);
+  };
+
+  const handleSyncAttendanceMonth = (year: number, monthIndex: number) => {
+    const mk = formatMonthKey(year, monthIndex);
+    const days = getMonthDays(year, monthIndex);
+    let filledCount = 0;
+
+    setState((prev) => {
+      const monthSched = prev.schedules[mk] ?? {};
+      const nextAttendance = { ...prev.attendance };
+      for (const dayMeta of days) {
+        const currentDay = { ...(nextAttendance[dayMeta.dateISO] ?? {}) };
+        let changed = false;
+        for (const emp of prev.employees) {
+          if (emp.status !== 'Aktif') continue;
+          if (currentDay[emp.id]) continue;
+          const code = (monthSched[emp.id]?.[String(dayMeta.day)] ?? '') as ShiftCode;
+          const def = shiftCodeToDefaultAttendance(code);
+          currentDay[emp.id] = {
+            employeeId: emp.id,
+            date: dayMeta.dateISO,
+            ...def,
+          };
+          changed = true;
+          filledCount += 1;
+        }
+        if (changed) {
+          nextAttendance[dayMeta.dateISO] = currentDay;
+        }
+      }
+      return {
+        ...prev,
+        attendance: nextAttendance,
+        auditLogs:
+          filledCount > 0
+            ? appendAudit(
+                prev,
+                'Absensi',
+                'Isi Absensi 1 Bulan',
+                `Bulan ${mk}: ${filledCount} entri kosong diisi sesuai jadwal`,
+              )
+            : prev.auditLogs,
+      };
+    });
+    showToast(
+      filledCount > 0
+        ? `${filledCount} entri absensi bulan ${mk} diisi otomatis.`
+        : `Seluruh tanggal bulan ${mk} sudah tercatat.`,
+    );
+  };
+
+  const handleBulkUpdateAttendance = (
+    dateISO: string,
+    records: AttendanceRecord[],
+    summary: string,
+  ) => {
+    if (records.length === 0) return;
+    setState((prev) => {
+      const nextDay = { ...(prev.attendance[dateISO] ?? {}) };
+      for (const r of records) {
+        nextDay[r.employeeId] = r;
+      }
+      return {
+        ...prev,
+        attendance: {
+          ...prev.attendance,
+          [dateISO]: nextDay,
+        },
+        auditLogs: appendAudit(prev, 'Absensi', 'Isi Absensi Massal', summary),
+      };
+    });
+    showToast(`${records.length} data absensi berhasil disimpan.`);
+  };
+
+  const handleClearAttendanceDate = (dateISO: string) => {
+    setState((prev) => {
+      if (!prev.attendance[dateISO]) return prev;
+      const nextAttendance = { ...prev.attendance };
+      delete nextAttendance[dateISO];
+      return {
+        ...prev,
+        attendance: nextAttendance,
+        auditLogs: appendAudit(
+          prev,
+          'Absensi',
+          'Bersihkan Absensi Harian',
+          `Menghapus seluruh catatan absensi tanggal ${dateISO}`,
+        ),
+      };
+    });
+    showToast(`Catatan absensi tanggal ${dateISO} dibersihkan.`);
+  };
+
+  const handleUpdateGeofenceSettings = (geofenceSettings: GeofenceSettings) => {
+    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit')) {
+      showToast('Akses ditolak: Anda tidak memiliki izin mengubah pengaturan absensi.');
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      geofenceSettings,
+      auditLogs: appendAudit(
+        prev,
+        'Absensi',
+        'Ubah Geofence GPS',
+        `${geofenceSettings.enabled ? 'Aktif' : 'Nonaktif'} — ${geofenceSettings.label} (${geofenceSettings.radiusMeters} m)`,
+      ),
+    }));
+    showToast('Pengaturan geofence GPS disimpan.');
+  };
+
+  const handleImportAttendanceRecords = (records: AttendanceRecord[], summary: string) => {
+    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit')) {
+      showToast('Akses ditolak: Anda tidak memiliki izin mengimpor absensi.');
+      return;
+    }
+    setState((prev) => {
+      const nextAttendance = { ...prev.attendance };
+      for (const rec of records) {
+        const dayBucket = { ...(nextAttendance[rec.date] ?? {}) };
+        dayBucket[rec.employeeId] = {
+          ...(dayBucket[rec.employeeId] ?? {}),
+          ...rec,
+        };
+        nextAttendance[rec.date] = dayBucket;
+      }
+      return {
+        ...prev,
+        attendance: nextAttendance,
+        auditLogs: appendAudit(prev, 'Absensi', 'Import Absensi Excel/CSV', summary),
+      };
+    });
+    showToast(`${records.length} data absensi berhasil diimpor.`);
+  };
+
+  const handleAddAttendanceCorrection = (
+    req: Omit<AttendanceCorrectionRequest, 'id' | 'createdAt' | 'status'>,
+  ) => {
+    const newReq: AttendanceCorrectionRequest = {
+      ...req,
+      id: `corr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      status: 'Menunggu',
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => {
+      const empName = prev.employees.find((e) => e.id === req.employeeId)?.name ?? req.employeeId;
+      return {
+        ...prev,
+        attendanceCorrections: [newReq, ...prev.attendanceCorrections],
+        auditLogs: appendAudit(
+          prev,
+          'Absensi',
+          'Pengajuan Koreksi Absensi',
+          `${empName} · ${req.date} (${req.requestedStatus})`,
+        ),
+      };
+    });
+    showToast('Pengajuan koreksi absensi dikirim.');
+  };
+
+  const handleUpdateAttendanceCorrectionStatus = (
+    id: string,
+    status: RequestApprovalStatus,
+  ) => {
+    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'approve')) {
+      showToast('Akses ditolak: Anda tidak memiliki izin menyetujui koreksi absensi.');
+      return;
+    }
+    setState((prev) => {
+      const target = prev.attendanceCorrections.find((c) => c.id === id);
+      if (!target) return prev;
+      const empName =
+        prev.employees.find((e) => e.id === target.employeeId)?.name ?? target.employeeId;
+      const nextCorrections = prev.attendanceCorrections.map((c) =>
+        c.id === id ? { ...c, status, reviewedAt: new Date().toISOString() } : c,
+      );
+      let nextAttendance = prev.attendance;
+      if (status === 'Disetujui') {
+        const dayBucket = { ...(prev.attendance[target.date] ?? {}) };
+        const existing = dayBucket[target.employeeId];
+        dayBucket[target.employeeId] = {
+          ...(existing ?? {}),
+          employeeId: target.employeeId,
+          date: target.date,
+          status: target.requestedStatus,
+          checkIn: target.requestedCheckIn,
+          checkOut: target.requestedCheckOut,
+          note: `Koreksi disetujui: ${target.reason}`,
+        };
+        nextAttendance = { ...prev.attendance, [target.date]: dayBucket };
+      }
+      return {
+        ...prev,
+        attendance: nextAttendance,
+        attendanceCorrections: nextCorrections,
+        auditLogs: appendAudit(
+          prev,
+          'Absensi',
+          status === 'Disetujui' ? 'Setujui Koreksi Absensi' : 'Tolak Koreksi Absensi',
+          `${empName} · ${target.date} (${target.requestedStatus})`,
+        ),
+      };
+    });
+    showToast(
+      status === 'Disetujui'
+        ? 'Koreksi disetujui & absensi diperbarui.'
+        : 'Pengajuan koreksi ditolak.',
+    );
+  };
+
+  const handleDeleteAttendanceCorrection = (id: string) => {
+    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'delete')) {
+      showToast('Akses ditolak: Anda tidak memiliki izin menghapus koreksi absensi.');
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      attendanceCorrections: prev.attendanceCorrections.filter((c) => c.id !== id),
+      auditLogs: appendAudit(prev, 'Absensi', 'Hapus Koreksi Absensi', `ID ${id}`),
+    }));
+    showToast('Pengajuan koreksi dihapus.');
+  };
+
+  const handleAddAnnouncement = (
+    item: Omit<Announcement, 'id' | 'createdAt' | 'authorName'>,
+  ) => {
+    if (accessProfile.role === 'Karyawan') {
+      showToast('Akses ditolak: hanya Admin atau Supervisor yang dapat membuat pengumuman.');
+      return;
+    }
+    const newAnn: Announcement = {
+      ...item,
+      id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      authorName: currentUser?.displayName || accessProfile.role,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      announcements: [newAnn, ...prev.announcements],
+      auditLogs: appendAudit(prev, 'Sistem', 'Buat Pengumuman', newAnn.title),
+    }));
+    showToast('Pengumuman internal berhasil dipublikasikan.');
+  };
+
+  const handleTogglePinAnnouncement = (id: string) => {
+    if (accessProfile.role === 'Karyawan') return;
+    setState((prev) => ({
+      ...prev,
+      announcements: prev.announcements.map((a) =>
+        a.id === id ? { ...a, pinned: !a.pinned } : a,
+      ),
+    }));
+  };
+
+  const handleDeleteAnnouncement = (id: string) => {
+    if (accessProfile.role === 'Karyawan') {
+      showToast('Akses ditolak: hanya Admin atau Supervisor yang dapat menghapus pengumuman.');
+      return;
+    }
+    setState((prev) => {
+      const target = prev.announcements.find((a) => a.id === id);
+      return {
+        ...prev,
+        announcements: prev.announcements.filter((a) => a.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Sistem',
+          'Hapus Pengumuman',
+          target?.title ?? id,
+        ),
+      };
+    });
+    showToast('Pengumuman dihapus.');
+  };
+
+  // KPI, Contracts & Certifications handlers
+  const handleAddCertification = (cert: Omit<EmployeeCertification, 'id'>) => {
+    const id = `cert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setState((prev) => {
+      const emp = prev.employees.find((e) => e.id === cert.employeeId);
+      return {
+        ...prev,
+        employeeCertifications: [{ ...cert, id }, ...prev.employeeCertifications],
+        auditLogs: appendAudit(
+          prev,
+          'KPI & Kontrak',
+          'Tambah Sertifikasi',
+          `${emp?.name ?? cert.employeeId} — ${cert.name}`,
+        ),
+      };
+    });
+    showToast(`Sertifikasi "${cert.name}" ditambahkan.`);
+  };
+
+  const handleDeleteCertification = (id: string) => {
+    setState((prev) => {
+      const target = prev.employeeCertifications.find((c) => c.id === id);
+      return {
+        ...prev,
+        employeeCertifications: prev.employeeCertifications.filter((c) => c.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'KPI & Kontrak',
+          'Hapus Sertifikasi',
+          target?.name ?? id,
+        ),
+      };
+    });
+    showToast('Sertifikasi dihapus.');
+  };
+
+  const handleSaveKpiEvaluation = (evalItem: Omit<KpiEvaluation, 'id' | 'updatedAt'>) => {
+    const updatedAt = new Date().toISOString();
+    setState((prev) => {
+      const emp = prev.employees.find((e) => e.id === evalItem.employeeId);
+      const existingIdx = prev.kpiEvaluations.findIndex(
+        (k) => k.employeeId === evalItem.employeeId && k.monthKey === evalItem.monthKey,
+      );
+      const nextList = prev.kpiEvaluations.slice();
+      if (existingIdx >= 0) {
+        nextList[existingIdx] = {
+          ...nextList[existingIdx],
+          ...evalItem,
+          updatedAt,
+        };
+      } else {
+        nextList.unshift({
+          ...evalItem,
+          id: `kpi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          updatedAt,
+        });
+      }
+      return {
+        ...prev,
+        kpiEvaluations: nextList,
+        auditLogs: appendAudit(
+          prev,
+          'KPI & Kontrak',
+          'Simpan Evaluasi KPI',
+          `${emp?.name ?? evalItem.employeeId} (${evalItem.monthKey})`,
+        ),
+      };
+    });
+    showToast('Evaluasi KPI berhasil disimpan.');
+  };
+
+  // Incident Tickets & SLA handlers
+  const handleAddTicket = (ticket: Omit<IncidentTicket, 'id' | 'ticketNumber' | 'createdAt'>) => {
+    const createdAt = new Date().toISOString();
+    const monthTag = todayISO.slice(0, 7).replace('-', '');
+    setState((prev) => {
+      const seq = prev.incidentTickets.filter((t) =>
+        t.ticketNumber.startsWith(`TKT-${monthTag}-`),
+      ).length + 1;
+      const ticketNumber = `TKT-${monthTag}-${String(seq).padStart(3, '0')}`;
+      const newTicket: IncidentTicket = {
+        ...ticket,
+        id: `tkt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        ticketNumber,
+        createdAt,
+      };
+      return {
+        ...prev,
+        incidentTickets: [newTicket, ...prev.incidentTickets],
+        auditLogs: appendAudit(
+          prev,
+          'Tiket & SLA',
+          'Buat Tiket',
+          `${ticketNumber} — ${ticket.title} (${ticket.severity})`,
+        ),
+      };
+    });
+    showToast('Tiket gangguan baru berhasil dibuat.');
+  };
+
+  const handleUpdateTicket = (ticket: IncidentTicket) => {
+    setState((prev) => ({
+      ...prev,
+      incidentTickets: prev.incidentTickets.map((t) =>
+        t.id === ticket.id ? ticket : t,
+      ),
+      auditLogs: appendAudit(
+        prev,
+        'Tiket & SLA',
+        'Perbarui Tiket',
+        `${ticket.ticketNumber} — ${ticket.status}`,
+      ),
+    }));
+    showToast(`Tiket ${ticket.ticketNumber} diperbarui (${ticket.status}).`);
+  };
+
+  const handleDeleteTicket = (id: string) => {
+    setState((prev) => {
+      const target = prev.incidentTickets.find((t) => t.id === id);
+      return {
+        ...prev,
+        incidentTickets: prev.incidentTickets.filter((t) => t.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Tiket & SLA',
+          'Hapus Tiket',
+          target ? `${target.ticketNumber} — ${target.title}` : id,
+        ),
+      };
+    });
+    showToast('Tiket gangguan dihapus.');
   };
 
   // Work task / job schedule handlers (with automatic tool/material stock + movement card sync)
@@ -588,6 +2110,12 @@ export default function App() {
         toolsMaterialsCatalog: nextCatalog,
         stockMovements: [...movements, ...prev.stockMovements],
         workTasks: [...prev.workTasks, newTask],
+        auditLogs: appendAudit(
+          prev,
+          'Pekerjaan',
+          'Tambah Pekerjaan',
+          `${task.title} (${task.date})`,
+        ),
       };
     });
     showToast(`Pekerjaan "${task.title}" ditambahkan.`);
@@ -653,11 +2181,20 @@ export default function App() {
         ...task,
         stockDeducted: nextDeducted,
       };
+      const evidenceChanged =
+        existing?.signedAt !== task.signedAt ||
+        (existing?.evidencePhotos?.length ?? 0) !== (task.evidencePhotos?.length ?? 0);
       return {
         ...prev,
         toolsMaterialsCatalog: nextCatalog,
         stockMovements: [...movements, ...prev.stockMovements],
         workTasks: prev.workTasks.map((t) => (t.id === task.id ? updated : t)),
+        auditLogs: appendAudit(
+          prev,
+          'Pekerjaan',
+          evidenceChanged ? 'Simpan Foto & TTD SPK' : 'Ubah Pekerjaan',
+          `${task.title} (${task.date})`,
+        ),
       };
     });
     showToast(`Pekerjaan "${task.title}" diperbarui.`);
@@ -692,6 +2229,12 @@ export default function App() {
               }
             : t,
         ),
+        auditLogs: appendAudit(
+          prev,
+          'Pekerjaan',
+          'Ubah Status Pekerjaan',
+          `${target.title} → ${status}`,
+        ),
       };
     });
     showToast(`Status pekerjaan diubah menjadi ${status}.`);
@@ -722,6 +2265,12 @@ export default function App() {
         toolsMaterialsCatalog: nextCatalog,
         stockMovements: [...movements, ...prev.stockMovements],
         workTasks: prev.workTasks.filter((t) => t.id !== taskId),
+        auditLogs: appendAudit(
+          prev,
+          'Pekerjaan',
+          'Hapus Pekerjaan',
+          target ? `${target.title} (${target.date})` : taskId,
+        ),
       };
     });
     showToast('Pekerjaan dihapus.');
@@ -1004,6 +2553,12 @@ export default function App() {
           t.id === itemId ? { ...t, stock: nextStock } : t,
         ),
         stockMovements: [mov, ...prev.stockMovements],
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Mutasi Stok',
+          `${target.name} ${actualChange > 0 ? '+' : ''}${actualChange} ${target.unit} (sisa ${nextStock})`,
+        ),
       };
     });
     showToast('Mutasi stok berhasil dicatat.');
@@ -1059,148 +2614,220 @@ export default function App() {
     );
   };
 
+  // Tool loan handlers (automatically deducts/restores stock & logs StockMovement)
+  const handleBorrowTool = (loan: Omit<ToolLoan, 'id' | 'status' | 'createdAt'>) => {
+    const nowISO = new Date().toISOString();
+    const newLoan: ToolLoan = {
+      ...loan,
+      id: `loan-${Date.now()}`,
+      status: 'Dipinjam',
+      createdAt: nowISO,
+    };
+    setState((prev) => {
+      const target = prev.toolsMaterialsCatalog.find((t) => t.id === loan.itemId);
+      if (!target) return prev;
+      const nextStock = Math.max(0, Math.round((target.stock - loan.qty) * 100) / 100);
+      const mov: StockMovement = {
+        id: `mov-${Date.now()}-loan`,
+        itemId: target.id,
+        itemName: target.name,
+        itemCode: target.code,
+        unit: target.unit,
+        date: loan.borrowDate || nowISO.slice(0, 10),
+        timestamp: nowISO,
+        type: 'out',
+        qtyChange: -Math.min(loan.qty, target.stock),
+        stockAfter: nextStock,
+        source: 'Peminjaman Alat',
+        note: `Dipinjam ${loan.borrowerName}${loan.taskTitle ? ` — ${loan.taskTitle}` : ''}`,
+        taskId: loan.taskId,
+      };
+      return {
+        ...prev,
+        toolsMaterialsCatalog: prev.toolsMaterialsCatalog.map((t) =>
+          t.id === loan.itemId ? { ...t, stock: nextStock } : t,
+        ),
+        stockMovements: [mov, ...prev.stockMovements],
+        toolLoans: [newLoan, ...prev.toolLoans],
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Pinjam Alat',
+          `${loan.itemName} (${loan.qty}) oleh ${loan.borrowerName}`,
+        ),
+      };
+    });
+    showToast(`Peminjaman ${loan.itemName} oleh ${loan.borrowerName} dicatat.`);
+  };
+
+  const handleReturnTool = (loanId: string, returnDate: string, conditionNote: string) => {
+    const nowISO = new Date().toISOString();
+    setState((prev) => {
+      const loan = prev.toolLoans.find((l) => l.id === loanId);
+      if (!loan || loan.status === 'Dikembalikan') return prev;
+      const target = prev.toolsMaterialsCatalog.find((t) => t.id === loan.itemId);
+      const nextCatalog = target
+        ? prev.toolsMaterialsCatalog.map((t) =>
+            t.id === loan.itemId
+              ? { ...t, stock: Math.round((t.stock + loan.qty) * 100) / 100 }
+              : t,
+          )
+        : prev.toolsMaterialsCatalog;
+      const movs: StockMovement[] = target
+        ? [
+            {
+              id: `mov-${Date.now()}-ret`,
+              itemId: target.id,
+              itemName: target.name,
+              itemCode: target.code,
+              unit: target.unit,
+              date: returnDate || nowISO.slice(0, 10),
+              timestamp: nowISO,
+              type: 'in',
+              qtyChange: loan.qty,
+              stockAfter: Math.round((target.stock + loan.qty) * 100) / 100,
+              source: 'Pengembalian Alat',
+              note: `Dikembalikan ${loan.borrowerName}${conditionNote ? ` (${conditionNote})` : ''}`,
+              taskId: loan.taskId,
+            },
+          ]
+        : [];
+      return {
+        ...prev,
+        toolsMaterialsCatalog: nextCatalog,
+        stockMovements: [...movs, ...prev.stockMovements],
+        toolLoans: prev.toolLoans.map((l) =>
+          l.id === loanId
+            ? {
+                ...l,
+                status: 'Dikembalikan',
+                returnDate,
+                conditionNote: conditionNote || l.conditionNote,
+              }
+            : l,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Kembalikan Alat',
+          `${loan.itemName} (${loan.qty}) dari ${loan.borrowerName}`,
+        ),
+      };
+    });
+    showToast('Alat berhasil ditandai sudah kembali & stok diperbarui.');
+  };
+
+  // Payroll settings & per-employee override handlers
+  const handleUpdatePayrollSettings = (payrollSettings: PayrollSettings) => {
+    setState((prev) => ({
+      ...prev,
+      payrollSettings,
+      auditLogs: appendAudit(
+        prev,
+        'Payroll',
+        'Ubah Aturan Payroll',
+        `Gaji pokok default Rp ${payrollSettings.defaultBaseSalary.toLocaleString('id-ID')}, lembur Rp ${payrollSettings.overtimeHourlyRate.toLocaleString('id-ID')}/jam`,
+      ),
+    }));
+    showToast('Aturan tarif & potongan payroll disimpan.');
+  };
+
+  const handleUpdateSalaryOverride = (
+    employeeId: string,
+    override: EmployeeSalaryOverride | null,
+  ) => {
+    setState((prev) => {
+      const empName = prev.employees.find((e) => e.id === employeeId)?.name ?? employeeId;
+      const next = { ...prev.salaryOverrides };
+      if (!override) {
+        delete next[employeeId];
+      } else {
+        next[employeeId] = override;
+      }
+      return {
+        ...prev,
+        salaryOverrides: next,
+        auditLogs: appendAudit(
+          prev,
+          'Payroll',
+          override ? 'Set Tarif Kustom' : 'Hapus Tarif Kustom',
+          empName,
+        ),
+      };
+    });
+    showToast('Tarif khusus karyawan diperbarui.');
+  };
+
   const currentNav = NAV_ITEMS.find((n) => n.id === activePage) ?? NAV_ITEMS[0];
   const activeEmployeeCount = state.employees.filter((e) => e.status === 'Aktif').length;
+
+  const canDo = (page: NavPage, action: PermissionAction): boolean =>
+    hasPermission(state.rolePermissions, accessProfile.role, page, action);
+
+  const guardAction = <T extends unknown[]>(
+    page: NavPage,
+    action: PermissionAction,
+    fn: (...args: T) => void,
+    label = 'melakukan perubahan',
+  ) => {
+    return (...args: T) => {
+      if (!canDo(page, action)) {
+        showToast(`Akses ditolak: peran ${accessProfile.role} tidak diizinkan ${label}.`);
+        return;
+      }
+      fn(...args);
+    };
+  };
+
+  if (!currentUser) {
+    return (
+      <>
+        <LoginView
+          company={state.company}
+          employees={state.employees}
+          hasAccounts={state.userAccounts.length > 0}
+          onLogin={handleLogin}
+          onSetupFirstAdmin={handleSetupFirstAdmin}
+        />
+        {toast && (
+          <div
+            role="status"
+            className="no-print fixed bottom-5 right-5 z-50 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg"
+          >
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <div className="flex min-h-screen">
-        {/* Desktop Sidebar */}
-        <aside className="no-print hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-          <div className="flex h-16 items-center border-b border-slate-200 px-5">
-            <span className="text-lg font-extrabold tracking-tight text-[#163A6C] whitespace-nowrap">
-              KelolaKerja
-            </span>
-          </div>
-
-          <div className="border-b border-slate-100 px-5 py-3">
-            <p className="break-words text-xs font-bold leading-snug text-slate-900">{state.company.name}</p>
-            <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500">
-              {state.divisions.length} divisi · {activeEmployeeCount} karyawan
-            </p>
-          </div>
-
-          <nav className="flex-1 space-y-1 p-3">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activePage === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActivePage(item.id)}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    isActive
-                      ? 'bg-[#163A6C] text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </span>
-                  {item.id === 'ringkasan' && overdueTaskCount > 0 && (
-                    <span
-                      className={`font-mono text-xs font-bold tabular-nums ${
-                        isActive ? 'text-rose-200' : 'text-rose-600'
-                      }`}
-                    >
-                      {overdueTaskCount}
-                    </span>
-                  )}
-                  {item.id === 'cuti' && pendingLeaveCount > 0 && (
-                    <span
-                      className={`font-mono text-xs font-bold tabular-nums ${
-                        isActive ? 'text-white/90' : 'text-amber-600'
-                      }`}
-                    >
-                      {pendingLeaveCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="border-t border-slate-200 p-3">
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-            >
-              <Database className="h-4 w-4 shrink-0" />
-              <span>Cadangan & Reset Data</span>
-            </button>
-          </div>
-        </aside>
-
-        {/* Mobile Drawer */}
-        {mobileMenuOpen && (
-          <div className="no-print fixed inset-0 z-50 flex lg:hidden">
-            <div
-              className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]"
-              onClick={() => setMobileMenuOpen(false)}
-            />
-            <aside className="relative z-10 flex w-64 flex-col bg-white shadow-xl">
-              <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
-                <span className="text-lg font-extrabold tracking-tight text-[#163A6C]">
-                  KelolaKerja
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-              <nav className="flex-1 space-y-1 p-3">
-                {NAV_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activePage === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setActivePage(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium ${
-                        isActive
-                          ? 'bg-[#163A6C] text-white'
-                          : 'text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Icon className="h-4 w-4" />
-                        <span>{item.label}</span>
-                      </span>
-                      {item.id === 'cuti' && pendingLeaveCount > 0 && (
-                        <span className="font-mono text-xs font-bold tabular-nums">
-                          {pendingLeaveCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-              <div className="border-t border-slate-200 p-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setSettingsOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                >
-                  <Database className="h-4 w-4" />
-                  <span>Cadangan & Reset Data</span>
-                </button>
-              </div>
-            </aside>
-          </div>
-        )}
+        <Sidebar
+          activePage={activePage}
+          onSelectPage={setActivePage}
+          companyName={state.company.name}
+          divisionCount={state.divisions.length}
+          activeEmployeeCount={activeEmployeeCount}
+          overdueTaskCount={overdueTaskCount}
+          pendingLeaveCount={pendingLeaveCount}
+          pendingOvertimeSwapCount={pendingOvertimeSwapCount}
+          overdueLoanCount={overdueLoanCount}
+          openTicketCount={openTicketCount}
+          expiringContractCount={expiringContractCount}
+          role={accessProfile.role}
+          rolePermissions={state.rolePermissions}
+          currentUser={currentUser}
+          canSwitchRole={currentUser.role === 'Admin'}
+          onChangeRole={handleChangeRole}
+          onLogout={handleLogout}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
 
         {/* Main Workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
@@ -1228,26 +2855,72 @@ export default function App() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap cursor-pointer lg:hidden"
+                onClick={() => setCommandOpen(true)}
+                title="Pencarian cepat (Ctrl+K)"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 whitespace-nowrap cursor-pointer sm:px-3"
               >
-                <Database className="h-3.5 w-3.5" />
-                Backup
+                <Search className="h-3.5 w-3.5 text-slate-400" />
+                <span className="hidden md:inline">Cari...</span>
+                <kbd className="hidden rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-500 md:inline">
+                  Ctrl+K
+                </kbd>
               </button>
+
+              {accessProfile.role !== 'Karyawan' && (
+                <NotificationBell
+                  items={notifications}
+                  onNavigate={setActivePage}
+                />
+              )}
+
+              {accessProfile.role === 'Admin' && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap cursor-pointer lg:hidden"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  Backup
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() =>
-                  setActivePage(activePage === 'jadwal' ? 'cuti' : 'jadwal')
+                  setActivePage(
+                    activePage === 'jadwal'
+                      ? accessProfile.role === 'Karyawan'
+                        ? 'portal'
+                        : 'cuti'
+                      : 'jadwal',
+                  )
                 }
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap cursor-pointer sm:inline-flex"
               >
-                {activePage === 'jadwal' ? 'Kelola Cuti' : 'Lihat Jadwal'}
+                {activePage === 'jadwal'
+                  ? accessProfile.role === 'Karyawan'
+                    ? 'Portal Saya'
+                    : 'Kelola Cuti'
+                  : 'Lihat Jadwal'}
               </button>
             </div>
           </header>
 
           {/* Content Area */}
           <main className="flex-1 p-4 sm:p-6">
+            {activePage !== 'ringkasan' &&
+              activePage !== 'portal' &&
+              activePage !== 'laporan' &&
+              activePage !== 'audit' &&
+              activePage !== 'rbac' &&
+              !canDo(activePage, 'create') &&
+              !canDo(activePage, 'edit') &&
+              !canDo(activePage, 'delete') && (
+                <div className="no-print mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900">
+                  Mode baca saja (Read-Only): peran <strong>{accessProfile.role}</strong> tidak memiliki izin mengubah data pada menu ini.
+                </div>
+              )}
+
             {activePage === 'jadwal' && (
               <ScheduleView
                 year={scheduleYear}
@@ -1261,10 +2934,44 @@ export default function App() {
                 employees={state.employees}
                 schedules={state.schedules}
                 holidays={state.holidays}
-                onSetCell={handleSetCell}
-                onCopyPreviousMonth={handleCopyPreviousMonth}
-                onAddHoliday={handleAddHoliday}
-                onRemoveHoliday={handleRemoveHoliday}
+                shiftPresets={state.shiftRosterPresets}
+                onSetCell={guardAction('jadwal', 'edit', handleSetCell, 'mengubah jadwal')}
+                onApplyBatchSchedule={guardAction(
+                  'jadwal',
+                  'edit',
+                  handleApplyBatchSchedule,
+                  'menerapkan jadwal massal',
+                )}
+                onQuickCreateNocDivision={guardAction(
+                  'struktur',
+                  'create',
+                  handleQuickCreateNocDivision,
+                  'membuat divisi NOC',
+                )}
+                onQuickCreateMsEosDivision={guardAction(
+                  'struktur',
+                  'create',
+                  handleQuickCreateMsEosDivision,
+                  'membuat divisi MS/EOS',
+                )}
+                onCopyPreviousMonth={guardAction(
+                  'jadwal',
+                  'edit',
+                  handleCopyPreviousMonth,
+                  'menyalin jadwal bulan sebelumnya',
+                )}
+                onAddHoliday={guardAction(
+                  'jadwal',
+                  'create',
+                  handleAddHoliday,
+                  'menambah hari libur',
+                )}
+                onRemoveHoliday={guardAction(
+                  'jadwal',
+                  'delete',
+                  handleRemoveHoliday,
+                  'menghapus hari libur',
+                )}
               />
             )}
 
@@ -1274,9 +2981,59 @@ export default function App() {
                 employees={state.employees}
                 workTasks={state.workTasks}
                 toolsCatalog={state.toolsMaterialsCatalog}
+                toolLoans={state.toolLoans}
+                schedules={state.schedules}
+                holidays={state.holidays}
                 leaveRequests={state.leaveRequests}
-                onUpdateWorkTaskStatus={handleUpdateWorkTaskStatus}
+                attendance={state.attendance}
+                overtimeRequests={state.overtimeRequests}
+                announcements={state.announcements}
+                incidentTickets={state.incidentTickets}
+                certifications={state.employeeCertifications}
+                canManageAnnouncements={accessProfile.role !== 'Karyawan'}
+                onAddAnnouncement={handleAddAnnouncement}
+                onTogglePinAnnouncement={handleTogglePinAnnouncement}
+                onDeleteAnnouncement={handleDeleteAnnouncement}
+                onUpdateWorkTaskStatus={guardAction(
+                  'pekerjaan',
+                  'edit',
+                  handleUpdateWorkTaskStatus,
+                  'mengubah status tugas',
+                )}
                 onNavigate={setActivePage}
+              />
+            )}
+
+            {activePage === 'portal' && (
+              <EmployeePortalView
+                employees={state.employees}
+                divisions={state.divisions}
+                selectedEmployeeId={
+                  currentUser.role === 'Karyawan' && currentUser.employeeId
+                    ? currentUser.employeeId
+                    : accessProfile.employeeId
+                }
+                lockProfileSelect={currentUser.role === 'Karyawan' && Boolean(currentUser.employeeId)}
+                onSelectEmployee={(employeeId) =>
+                  setAccessProfile((prev) => ({ ...prev, employeeId }))
+                }
+                schedules={state.schedules}
+                holidays={state.holidays}
+                attendance={state.attendance}
+                workTasks={state.workTasks}
+                toolLoans={state.toolLoans}
+                leaveRequests={state.leaveRequests}
+                geofenceSettings={state.geofenceSettings}
+                announcements={state.announcements}
+                attendanceCorrections={state.attendanceCorrections}
+                payrollSettings={state.payrollSettings}
+                salaryOverrides={state.salaryOverrides}
+                overtimeRequests={state.overtimeRequests}
+                company={state.company}
+                onUpdateAttendance={handleUpdateAttendance}
+                onUpdateWorkTaskStatus={handleUpdateWorkTaskStatus}
+                onAddLeave={handleAddLeave}
+                onAddAttendanceCorrection={handleAddAttendanceCorrection}
               />
             )}
 
@@ -1290,15 +3047,61 @@ export default function App() {
                 workTasks={state.workTasks}
                 toolsCatalog={state.toolsMaterialsCatalog}
                 customersCatalog={state.customersCatalog}
-                onUpdateCompany={handleUpdateCompany}
-                onAddToolMaterial={handleAddToolMaterial}
-                onAddCustomer={handleAddCustomer}
-                onAddWorkTask={handleAddWorkTask}
-                onAddWorkTasksBatch={handleAddWorkTasksBatch}
-                onUpdateWorkTask={handleUpdateWorkTask}
-                onUpdateWorkTaskStatus={handleUpdateWorkTaskStatus}
-                onDeleteWorkTask={handleDeleteWorkTask}
-                onImportWorkTasks={handleImportWorkTasks}
+                taskPresets={state.taskRoutinePresets}
+                onUpdateCompany={guardAction(
+                  'struktur',
+                  'edit',
+                  handleUpdateCompany,
+                  'mengubah profil perusahaan',
+                )}
+                onAddToolMaterial={guardAction(
+                  'tool',
+                  'create',
+                  handleAddToolMaterial,
+                  'menambah tool/material',
+                )}
+                onAddCustomer={guardAction(
+                  'pelanggan',
+                  'create',
+                  handleAddCustomer,
+                  'menambah pelanggan',
+                )}
+                onAddWorkTask={guardAction(
+                  'pekerjaan',
+                  'create',
+                  handleAddWorkTask,
+                  'menambah pekerjaan',
+                )}
+                onAddWorkTasksBatch={guardAction(
+                  'pekerjaan',
+                  'create',
+                  handleAddWorkTasksBatch,
+                  'menambah pekerjaan rutin',
+                )}
+                onUpdateWorkTask={guardAction(
+                  'pekerjaan',
+                  'edit',
+                  handleUpdateWorkTask,
+                  'mengubah pekerjaan',
+                )}
+                onUpdateWorkTaskStatus={guardAction(
+                  'pekerjaan',
+                  'edit',
+                  handleUpdateWorkTaskStatus,
+                  'mengubah status pekerjaan',
+                )}
+                onDeleteWorkTask={guardAction(
+                  'pekerjaan',
+                  'delete',
+                  handleDeleteWorkTask,
+                  'menghapus pekerjaan',
+                )}
+                onImportWorkTasks={guardAction(
+                  'pekerjaan',
+                  'create',
+                  handleImportWorkTasks,
+                  'mengimpor pekerjaan',
+                )}
               />
             )}
 
@@ -1308,11 +3111,36 @@ export default function App() {
                 workTasks={state.workTasks}
                 divisions={state.divisions}
                 employees={state.employees}
-                onAddCustomer={handleAddCustomer}
-                onUpdateCustomerCatalog={handleUpdateCustomerCatalog}
-                onDeleteCustomer={handleDeleteCustomer}
-                onImportCustomers={handleImportCustomers}
-                onUpdateCustomerAcrossTasks={handleUpdateCustomerAcrossTasks}
+                onAddCustomer={guardAction(
+                  'pelanggan',
+                  'create',
+                  handleAddCustomer,
+                  'menambah pelanggan',
+                )}
+                onUpdateCustomerCatalog={guardAction(
+                  'pelanggan',
+                  'edit',
+                  handleUpdateCustomerCatalog,
+                  'mengubah pelanggan',
+                )}
+                onDeleteCustomer={guardAction(
+                  'pelanggan',
+                  'delete',
+                  handleDeleteCustomer,
+                  'menghapus pelanggan',
+                )}
+                onImportCustomers={guardAction(
+                  'pelanggan',
+                  'create',
+                  handleImportCustomers,
+                  'mengimpor pelanggan',
+                )}
+                onUpdateCustomerAcrossTasks={guardAction(
+                  'pelanggan',
+                  'edit',
+                  handleUpdateCustomerAcrossTasks,
+                  'memperbarui data pelanggan',
+                )}
               />
             )}
 
@@ -1320,11 +3148,174 @@ export default function App() {
               <ToolsMaterialsView
                 items={state.toolsMaterialsCatalog}
                 stockMovements={state.stockMovements}
-                onAddItem={handleAddToolMaterial}
-                onUpdateItem={handleUpdateToolMaterial}
-                onDeleteItem={handleDeleteToolMaterial}
-                onAdjustStock={handleAdjustToolStock}
-                onImportItems={handleImportTools}
+                employees={state.employees}
+                workTasks={state.workTasks}
+                toolLoans={state.toolLoans}
+                onAddItem={guardAction(
+                  'tool',
+                  'create',
+                  handleAddToolMaterial,
+                  'menambah tool/material',
+                )}
+                onUpdateItem={guardAction(
+                  'tool',
+                  'edit',
+                  handleUpdateToolMaterial,
+                  'mengubah tool/material',
+                )}
+                onDeleteItem={guardAction(
+                  'tool',
+                  'delete',
+                  handleDeleteToolMaterial,
+                  'menghapus tool/material',
+                )}
+                onAdjustStock={guardAction(
+                  'tool',
+                  'edit',
+                  handleAdjustToolStock,
+                  'menyesuaikan stok',
+                )}
+                onBorrowTool={guardAction(
+                  'tool',
+                  'create',
+                  handleBorrowTool,
+                  'mencatat peminjaman alat',
+                )}
+                onReturnTool={guardAction(
+                  'tool',
+                  'edit',
+                  handleReturnTool,
+                  'mencatat pengembalian alat',
+                )}
+                onImportItems={guardAction(
+                  'tool',
+                  'create',
+                  handleImportTools,
+                  'mengimpor tool/material',
+                )}
+                canEdit={canDo('tool', 'edit')}
+                canExport={canDo('tool', 'export')}
+              />
+            )}
+
+            {activePage === 'tiket' && (
+              <TicketsSlaView
+                companyName={state.company.name}
+                tickets={state.incidentTickets}
+                divisions={state.divisions}
+                employees={state.employees}
+                customersCatalog={state.customersCatalog}
+                onAddTicket={guardAction(
+                  'tiket',
+                  'create',
+                  handleAddTicket,
+                  'membuat tiket gangguan',
+                )}
+                onUpdateTicket={guardAction(
+                  'tiket',
+                  'edit',
+                  handleUpdateTicket,
+                  'mengubah tiket gangguan',
+                )}
+                onDeleteTicket={guardAction(
+                  'tiket',
+                  'delete',
+                  handleDeleteTicket,
+                  'menghapus tiket gangguan',
+                )}
+                canCreate={canDo('tiket', 'create')}
+                canEdit={canDo('tiket', 'edit')}
+                canDelete={canDo('tiket', 'delete')}
+                canExport={canDo('tiket', 'export')}
+              />
+            )}
+
+            {activePage === 'kpi' && (
+              <KpiContractView
+                companyName={state.company.name}
+                divisions={state.divisions}
+                employees={state.employees}
+                attendance={state.attendance}
+                workTasks={state.workTasks}
+                certifications={state.employeeCertifications}
+                kpiEvaluations={state.kpiEvaluations}
+                onUpdateEmployee={guardAction(
+                  'kpi',
+                  'edit',
+                  handleUpdateEmployee,
+                  'mengubah kontrak karyawan',
+                )}
+                onAddCertification={guardAction(
+                  'kpi',
+                  'create',
+                  handleAddCertification,
+                  'menambah sertifikasi teknis',
+                )}
+                onDeleteCertification={guardAction(
+                  'kpi',
+                  'delete',
+                  handleDeleteCertification,
+                  'menghapus sertifikasi teknis',
+                )}
+                onSaveKpiEvaluation={guardAction(
+                  'kpi',
+                  'edit',
+                  handleSaveKpiEvaluation,
+                  'menyimpan evaluasi KPI',
+                )}
+                canCreate={canDo('kpi', 'create')}
+                canEdit={canDo('kpi', 'edit')}
+                canDelete={canDo('kpi', 'delete')}
+                canExport={canDo('kpi', 'export')}
+              />
+            )}
+
+            {activePage === 'preset' && (
+              <RoutinePresetsView
+                shiftPresets={state.shiftRosterPresets}
+                taskPresets={state.taskRoutinePresets}
+                onAddShiftPreset={guardAction(
+                  'preset',
+                  'create',
+                  handleAddShiftPreset,
+                  'menambah preset shift',
+                )}
+                onUpdateShiftPreset={guardAction(
+                  'preset',
+                  'edit',
+                  handleUpdateShiftPreset,
+                  'mengubah preset shift',
+                )}
+                onDeleteShiftPreset={guardAction(
+                  'preset',
+                  'delete',
+                  handleDeleteShiftPreset,
+                  'menghapus preset shift',
+                )}
+                onAddTaskPreset={guardAction(
+                  'preset',
+                  'create',
+                  handleAddTaskPreset,
+                  'menambah preset pekerjaan',
+                )}
+                onUpdateTaskPreset={guardAction(
+                  'preset',
+                  'edit',
+                  handleUpdateTaskPreset,
+                  'mengubah preset pekerjaan',
+                )}
+                onDeleteTaskPreset={guardAction(
+                  'preset',
+                  'delete',
+                  handleDeleteTaskPreset,
+                  'menghapus preset pekerjaan',
+                )}
+                onRestoreDefaults={guardAction(
+                  'preset',
+                  'edit',
+                  handleRestoreDefaultPresets,
+                  'memulihkan preset default',
+                )}
               />
             )}
 
@@ -1335,6 +3326,70 @@ export default function App() {
                 employees={state.employees}
                 workTasks={state.workTasks}
                 toolsCatalog={state.toolsMaterialsCatalog}
+                canExport={canDo('laporan', 'export')}
+              />
+            )}
+
+            {activePage === 'lembur' && (
+              <OvertimeSwapView
+                role={accessProfile.role}
+                activeEmployeeId={accessProfile.employeeId}
+                divisions={state.divisions}
+                employees={state.employees}
+                schedules={state.schedules}
+                overtimeRequests={state.overtimeRequests}
+                shiftSwapRequests={state.shiftSwapRequests}
+                onAddOvertime={handleAddOvertime}
+                onUpdateOvertimeStatus={handleUpdateOvertimeStatus}
+                onDeleteOvertime={handleDeleteOvertime}
+                onAddShiftSwap={handleAddShiftSwap}
+                onUpdateShiftSwapStatus={handleUpdateShiftSwapStatus}
+                onDeleteShiftSwap={handleDeleteShiftSwap}
+                canCreateOverride={hasPermission(
+                  state.rolePermissions,
+                  accessProfile.role,
+                  'lembur',
+                  'create',
+                )}
+                canApproveOverride={hasPermission(
+                  state.rolePermissions,
+                  accessProfile.role,
+                  'lembur',
+                  'approve',
+                )}
+                canDeleteOverride={hasPermission(
+                  state.rolePermissions,
+                  accessProfile.role,
+                  'lembur',
+                  'delete',
+                )}
+              />
+            )}
+
+            {activePage === 'payroll' && (
+              <PayrollView
+                companyName={state.company.name}
+                divisions={state.divisions}
+                employees={state.employees}
+                attendance={state.attendance}
+                schedules={state.schedules}
+                settings={state.payrollSettings}
+                overrides={state.salaryOverrides}
+                overtimeRequests={state.overtimeRequests}
+                onUpdateSettings={guardAction(
+                  'payroll',
+                  'edit',
+                  handleUpdatePayrollSettings,
+                  'mengubah aturan payroll',
+                )}
+                onUpdateOverride={guardAction(
+                  'payroll',
+                  'edit',
+                  handleUpdateSalaryOverride,
+                  'mengubah tarif khusus karyawan',
+                )}
+                canEdit={canDo('payroll', 'edit')}
+                canExport={canDo('payroll', 'export')}
               />
             )}
 
@@ -1343,17 +3398,72 @@ export default function App() {
                 company={state.company}
                 divisions={state.divisions}
                 employees={state.employees}
-                onUpdateCompany={handleUpdateCompany}
-                onAddDivision={handleAddDivision}
-                onUpdateDivision={handleUpdateDivision}
-                onDeleteDivision={handleDeleteDivision}
-                onReorderDivision={handleReorderDivision}
-                onAddEmployee={handleAddEmployee}
-                onUpdateEmployee={handleUpdateEmployee}
-                onDeleteEmployee={handleDeleteEmployee}
-                onMoveEmployeeToDivision={handleMoveEmployeeToDivision}
-                onBulkMoveEmployeesToDivision={handleBulkMoveEmployeesToDivision}
-                onReorderEmployeeInDivision={handleReorderEmployeeInDivision}
+                onUpdateCompany={guardAction(
+                  'struktur',
+                  'edit',
+                  handleUpdateCompany,
+                  'mengubah profil perusahaan',
+                )}
+                onAddDivision={guardAction(
+                  'struktur',
+                  'create',
+                  handleAddDivision,
+                  'menambah divisi',
+                )}
+                onUpdateDivision={guardAction(
+                  'struktur',
+                  'edit',
+                  handleUpdateDivision,
+                  'mengubah divisi',
+                )}
+                onDeleteDivision={guardAction(
+                  'struktur',
+                  'delete',
+                  handleDeleteDivision,
+                  'menghapus divisi',
+                )}
+                onReorderDivision={guardAction(
+                  'struktur',
+                  'edit',
+                  handleReorderDivision,
+                  'mengurutkan divisi',
+                )}
+                onAddEmployee={guardAction(
+                  'karyawan',
+                  'create',
+                  handleAddEmployee,
+                  'menambah karyawan',
+                )}
+                onUpdateEmployee={guardAction(
+                  'karyawan',
+                  'edit',
+                  handleUpdateEmployee,
+                  'mengubah karyawan',
+                )}
+                onDeleteEmployee={guardAction(
+                  'karyawan',
+                  'delete',
+                  handleDeleteEmployee,
+                  'menghapus karyawan',
+                )}
+                onMoveEmployeeToDivision={guardAction(
+                  'struktur',
+                  'edit',
+                  handleMoveEmployeeToDivision,
+                  'memindahkan karyawan',
+                )}
+                onBulkMoveEmployeesToDivision={guardAction(
+                  'struktur',
+                  'edit',
+                  handleBulkMoveEmployeesToDivision,
+                  'memindahkan karyawan massal',
+                )}
+                onReorderEmployeeInDivision={guardAction(
+                  'struktur',
+                  'edit',
+                  handleReorderEmployeeInDivision,
+                  'mengurutkan anggota divisi',
+                )}
               />
             )}
 
@@ -1362,9 +3472,28 @@ export default function App() {
                 divisions={state.divisions}
                 employees={state.employees}
                 leaveRequests={state.leaveRequests}
-                onAddEmployee={handleAddEmployee}
-                onUpdateEmployee={handleUpdateEmployee}
-                onDeleteEmployee={handleDeleteEmployee}
+                onAddEmployee={guardAction(
+                  'karyawan',
+                  'create',
+                  handleAddEmployee,
+                  'menambah karyawan',
+                )}
+                onUpdateEmployee={guardAction(
+                  'karyawan',
+                  'edit',
+                  handleUpdateEmployee,
+                  'mengubah karyawan',
+                )}
+                onDeleteEmployee={guardAction(
+                  'karyawan',
+                  'delete',
+                  handleDeleteEmployee,
+                  'menghapus karyawan',
+                )}
+                canCreate={canDo('karyawan', 'create')}
+                canEdit={canDo('karyawan', 'edit')}
+                canDelete={canDo('karyawan', 'delete')}
+                canExport={canDo('karyawan', 'export')}
               />
             )}
 
@@ -1376,6 +3505,9 @@ export default function App() {
                 onAddLeave={handleAddLeave}
                 onUpdateLeaveStatus={handleUpdateLeaveStatus}
                 onDeleteLeave={handleDeleteLeave}
+                canCreate={canDo('cuti', 'create')}
+                canApprove={canDo('cuti', 'approve')}
+                canDelete={canDo('cuti', 'delete')}
               />
             )}
 
@@ -1384,16 +3516,111 @@ export default function App() {
                 divisions={state.divisions}
                 employees={state.employees}
                 schedules={state.schedules}
+                holidays={state.holidays}
                 attendance={state.attendance}
                 selectedDate={attendanceDate}
                 onChangeDate={setAttendanceDate}
-                onUpdateAttendance={handleUpdateAttendance}
-                onSyncFromSchedule={handleSyncAttendanceFromSchedule}
+                onUpdateAttendance={guardAction(
+                  'absensi',
+                  'edit',
+                  handleUpdateAttendance,
+                  'mengubah data absensi',
+                )}
+                onSyncFromSchedule={guardAction(
+                  'absensi',
+                  'edit',
+                  handleSyncAttendanceFromSchedule,
+                  'mengisi absensi dari jadwal',
+                )}
+                onSyncMonthFromSchedule={guardAction(
+                  'absensi',
+                  'edit',
+                  handleSyncAttendanceMonth,
+                  'mengisi absensi 1 bulan',
+                )}
+                onBulkUpdateAttendance={guardAction(
+                  'absensi',
+                  'edit',
+                  handleBulkUpdateAttendance,
+                  'memperbarui absensi massal',
+                )}
+                onClearDate={guardAction(
+                  'absensi',
+                  'delete',
+                  handleClearAttendanceDate,
+                  'membersihkan absensi harian',
+                )}
+                geofenceSettings={state.geofenceSettings}
+                onUpdateGeofenceSettings={handleUpdateGeofenceSettings}
+                attendanceCorrections={state.attendanceCorrections}
+                onUpdateCorrectionStatus={handleUpdateAttendanceCorrectionStatus}
+                onDeleteCorrection={handleDeleteAttendanceCorrection}
+                onImportAttendanceRecords={handleImportAttendanceRecords}
+                canEdit={canDo('absensi', 'edit')}
+                canApprove={canDo('absensi', 'approve')}
+                canDelete={canDo('absensi', 'delete')}
+                canExport={canDo('absensi', 'export')}
+              />
+            )}
+
+            {activePage === 'audit' && (
+              <AuditLogView
+                logs={state.auditLogs}
+                onClearLogs={handleClearAuditLogs}
+                canExport={hasPermission(
+                  state.rolePermissions,
+                  accessProfile.role,
+                  'audit',
+                  'export',
+                )}
+                canDelete={hasPermission(
+                  state.rolePermissions,
+                  accessProfile.role,
+                  'audit',
+                  'delete',
+                )}
+              />
+            )}
+
+            {activePage === 'rbac' && (
+              <RbacView
+                rolePermissions={state.rolePermissions}
+                divisions={state.divisions}
+                employees={state.employees}
+                userAccounts={state.userAccounts}
+                currentUserId={currentUserId}
+                activeRole={accessProfile.role}
+                activeEmployeeId={accessProfile.employeeId}
+                onTogglePermission={handleTogglePermission}
+                onSetRowPermissions={handleSetRowPermissions}
+                onRestoreDefaults={handleRestoreRbacDefaults}
+                onChangeEmployeeRole={handleChangeEmployeeRole}
+                onSimulateEmployee={handleSimulateEmployee}
+                onCreateAccount={handleCreateAccount}
+                onUpdateAccount={handleUpdateAccount}
+                onDeleteAccount={handleDeleteAccount}
               />
             )}
           </main>
         </div>
       </div>
+
+      {/* Global Search Command Palette (Ctrl+K) */}
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        navItems={allowedNavItems}
+        employees={state.employees}
+        customers={state.customersCatalog}
+        workTasks={state.workTasks}
+        tools={state.toolsMaterialsCatalog}
+        onNavigate={(page, hint) => {
+          setActivePage(page);
+          if (hint) {
+            showToast(`Membuka ${hint}`);
+          }
+        }}
+      />
 
       {/* Backup / Restore Modal */}
       <SettingsModal
@@ -1401,11 +3628,23 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         state={state}
         onImportState={(next) => {
-          setState(next);
+          setState({
+            ...next,
+            auditLogs: appendAudit(next, 'Sistem', 'Impor Backup JSON', 'Data aplikasi dipulihkan dari file backup.'),
+          });
+          if (!next.userAccounts.some((a) => a.id === currentUserId && a.status === 'Aktif')) {
+            setCurrentUserId(null);
+          }
           showToast('Data backup berhasil dimuat.');
         }}
         onResetState={() => {
-          setState(createInitialState());
+          const fresh = createInitialState();
+          setState({
+            ...fresh,
+            auditLogs: appendAudit(fresh, 'Sistem', 'Reset Data', 'Seluruh data aplikasi direset ke awal.'),
+          });
+          setCurrentUserId(null);
+          setSettingsOpen(false);
           setScheduleYear(2027);
           setScheduleMonthIndex(0);
           setAttendanceDate('2027-01-01');

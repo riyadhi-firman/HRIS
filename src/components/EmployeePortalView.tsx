@@ -1,0 +1,1112 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Briefcase,
+  CalendarDays,
+  CalendarOff,
+  Camera,
+  CheckCircle2,
+  ClipboardEdit,
+  Clock,
+  LogIn,
+  LogOut,
+  MapPin,
+  Megaphone,
+  MessageCircle,
+  Pin,
+  Play,
+  Printer,
+  Receipt,
+  UserCircle2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  Announcement,
+  AttendanceCorrectionRequest,
+  AttendanceMap,
+  AttendanceRecord,
+  AttendanceStatus,
+  CompanyProfile,
+  Division,
+  Employee,
+  EmployeeSalaryOverride,
+  GeofenceSettings,
+  Holiday,
+  LeaveRequest,
+  LeaveType,
+  OvertimeRequest,
+  PayrollSettings,
+  ScheduleMap,
+  ShiftCode,
+  ToolLoan,
+  WorkTask,
+  WorkTaskStatus,
+} from '../types';
+import {
+  MONTH_NAMES_TITLE_ID,
+  countDaysInclusive,
+  formatDateISO,
+  formatDisplayDateID,
+} from '../utils/date';
+import {
+  compressSelfieFile,
+  computeDistanceMeters,
+  formatDistanceMeters,
+  isSafeImageDataUrl,
+} from '../utils/attendance';
+import { computeMonthlyPayroll, formatRupiah } from '../utils/payroll';
+import { formatPayslipSummaryMessage } from '../utils/messaging';
+import { QuickMessageModal, QuickMessagePayload } from './QuickMessageModal';
+
+interface EmployeePortalViewProps {
+  employees: Employee[];
+  divisions: Division[];
+  selectedEmployeeId: string;
+  onSelectEmployee: (employeeId: string) => void;
+  lockProfileSelect?: boolean;
+  schedules: ScheduleMap;
+  holidays: Holiday[];
+  attendance: AttendanceMap;
+  workTasks: WorkTask[];
+  toolLoans: ToolLoan[];
+  leaveRequests: LeaveRequest[];
+  geofenceSettings?: GeofenceSettings;
+  announcements?: Announcement[];
+  attendanceCorrections?: AttendanceCorrectionRequest[];
+  payrollSettings?: PayrollSettings;
+  salaryOverrides?: Record<string, EmployeeSalaryOverride>;
+  overtimeRequests?: OvertimeRequest[];
+  company?: CompanyProfile;
+  onUpdateAttendance: (record: AttendanceRecord) => void;
+  onUpdateWorkTaskStatus: (taskId: string, status: WorkTaskStatus) => void;
+  onAddLeave: (req: Omit<LeaveRequest, 'id' | 'createdAt' | 'status'>) => void;
+  onAddAttendanceCorrection?: (
+    req: Omit<AttendanceCorrectionRequest, 'id' | 'createdAt' | 'status'>,
+  ) => void;
+}
+
+const SHIFT_LABEL: Record<ShiftCode, { text: string; tone: string }> = {
+  '': { text: 'Reguler', tone: 'bg-slate-100 text-slate-700 border-slate-200' },
+  '1': { text: 'Shift 1', tone: 'bg-sky-50 text-sky-800 border-sky-200' },
+  '2': { text: 'Shift 2', tone: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
+  '3': { text: 'Shift 3', tone: 'bg-violet-50 text-violet-800 border-violet-200' },
+  L: { text: 'Libur', tone: 'bg-rose-50 text-rose-700 border-rose-200' },
+  M: { text: 'Piket', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  C: { text: 'Cuti', tone: 'bg-amber-50 text-amber-800 border-amber-200' },
+  S: { text: 'Sakit', tone: 'bg-orange-50 text-orange-800 border-orange-200' },
+  I: { text: 'Izin', tone: 'bg-slate-200 text-slate-700 border-slate-300' },
+};
+
+function getNowHHMM(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+const DEFAULT_PORTAL_GEO: GeofenceSettings = {
+  enabled: false,
+  label: 'Kantor Pusat',
+  lat: -6.2,
+  lng: 106.816666,
+  radiusMeters: 200,
+};
+
+const ANNOUNCEMENT_TONE: Record<Announcement['category'], string> = {
+  Penting: 'border-rose-200 bg-rose-50 text-rose-700',
+  Operasional: 'border-blue-200 bg-blue-50 text-blue-800',
+  HR: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  Umum: 'border-slate-200 bg-slate-100 text-slate-700',
+};
+
+export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
+  employees,
+  divisions,
+  selectedEmployeeId,
+  onSelectEmployee,
+  lockProfileSelect = false,
+  schedules,
+  holidays,
+  attendance,
+  workTasks,
+  toolLoans,
+  leaveRequests,
+  geofenceSettings = DEFAULT_PORTAL_GEO,
+  announcements = [],
+  attendanceCorrections = [],
+  payrollSettings,
+  salaryOverrides = {},
+  overtimeRequests = [],
+  company,
+  onUpdateAttendance,
+  onUpdateWorkTaskStatus,
+  onAddLeave,
+  onAddAttendanceCorrection,
+}) => {
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => e.status === 'Aktif').sort((a, b) => a.name.localeCompare(b.name)),
+    [employees],
+  );
+
+  const employee = useMemo(
+    () =>
+      activeEmployees.find((e) => e.id === selectedEmployeeId) ?? activeEmployees[0] ?? null,
+    [activeEmployees, selectedEmployeeId],
+  );
+
+  const todayISO = useMemo(() => {
+    const now = new Date();
+    return formatDateISO(now.getFullYear(), now.getMonth(), now.getDate());
+  }, []);
+
+  const [leaveType, setLeaveType] = useState<LeaveType>('Cuti Tahunan');
+  const [leaveStart, setLeaveStart] = useState(todayISO);
+  const [leaveEnd, setLeaveEnd] = useState(todayISO);
+  const [leaveReason, setLeaveReason] = useState('');
+  const [leaveError, setLeaveError] = useState('');
+
+  // GPS & Selfie state
+  const selfieInputRef = useRef<HTMLInputElement>(null);
+  const [selfieDataUrl, setSelfieDataUrl] = useState('');
+  const [gpsCoords, setGpsCoords] = useState<{
+    lat: number;
+    lng: number;
+    accuracy: number;
+    distanceM?: number;
+  } | null>(null);
+  const [gpsStatus, setGpsStatus] = useState('');
+  const [checkMsg, setCheckMsg] = useState('');
+
+  // Correction request state
+  const [corrDate, setCorrDate] = useState(todayISO);
+  const [corrStatus, setCorrStatus] = useState<AttendanceStatus>('Hadir');
+  const [corrCheckIn, setCorrCheckIn] = useState('08:00');
+  const [corrCheckOut, setCorrCheckOut] = useState('17:00');
+  const [corrReason, setCorrReason] = useState('');
+  const [corrError, setCorrError] = useState('');
+  const [corrSuccess, setCorrSuccess] = useState('');
+
+  // Personal payslip state
+  const [payslipMonth, setPayslipMonth] = useState(todayISO.slice(0, 7));
+  const [msgPayload, setMsgPayload] = useState<QuickMessagePayload | null>(null);
+
+  const divisionMap = useMemo(() => {
+    const m = new Map<string, Division>();
+    divisions.forEach((d) => m.set(d.id, d));
+    return m;
+  }, [divisions]);
+
+  const holidayMap = useMemo(() => {
+    const m = new Map<string, string>();
+    holidays.forEach((h) => m.set(h.date, h.name));
+    return m;
+  }, [holidays]);
+
+  const upcoming7Days = useMemo(() => {
+    if (!employee) return [];
+    const now = new Date();
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+      const iso = formatDateISO(dt.getFullYear(), dt.getMonth(), dt.getDate());
+      const mk = iso.slice(0, 7);
+      const dayKey = String(dt.getDate());
+      const code: ShiftCode = schedules[mk]?.[employee.id]?.[dayKey] ?? '';
+      days.push({
+        iso,
+        dayName: dt.toLocaleDateString('id-ID', { weekday: 'short' }),
+        dateNum: dt.getDate(),
+        code,
+        holidayName: holidayMap.get(iso),
+      });
+    }
+    return days;
+  }, [employee, schedules, holidayMap]);
+
+  if (!employee) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+        <UserCircle2 className="mx-auto h-10 w-10 text-slate-300" />
+        <h3 className="mt-3 text-sm font-bold text-slate-800">Belum ada data karyawan aktif</h3>
+        <p className="mt-1 text-xs text-slate-500">
+          Tambahkan karyawan di menu Data Karyawan untuk menggunakan Portal Karyawan Mandiri.
+        </p>
+      </div>
+    );
+  }
+
+  const todayRecord = attendance[todayISO]?.[employee.id];
+  const myLeaves = leaveRequests
+    .filter((r) => r.employeeId === employee.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const usedAnnualLeaveDays = myLeaves
+    .filter((r) => r.type === 'Cuti Tahunan' && r.status === 'Disetujui')
+    .reduce((acc, r) => acc + r.days, 0);
+  const remainingLeave = Math.max(0, employee.annualLeaveQuota - usedAnnualLeaveDays);
+
+  const myTasks = workTasks
+    .filter((t) => t.assigneeIds.includes(employee.id))
+    .sort((a, b) => {
+      const doneA = a.status === 'Selesai' ? 1 : 0;
+      const doneB = b.status === 'Selesai' ? 1 : 0;
+      return doneA - doneB || a.date.localeCompare(b.date);
+    });
+
+  const myLoans = toolLoans.filter(
+    (l) => l.borrowerEmployeeId === employee.id && l.status === 'Dipinjam',
+  );
+
+  const myCorrections = attendanceCorrections
+    .filter((c) => c.employeeId === employee.id)
+    .slice()
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const sortedAnnouncements = announcements
+    .slice()
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.localeCompare(a.createdAt));
+
+  const myPayslip = useMemo(() => {
+    if (!payrollSettings) return null;
+    const rows = computeMonthlyPayroll(
+      payslipMonth,
+      [employee],
+      divisions,
+      attendance,
+      schedules,
+      payrollSettings,
+      salaryOverrides,
+      overtimeRequests,
+    );
+    return rows[0] ?? null;
+  }, [
+    payrollSettings,
+    payslipMonth,
+    employee,
+    divisions,
+    attendance,
+    schedules,
+    salaryOverrides,
+    overtimeRequests,
+  ]);
+
+  const handleCaptureGps = () => {
+    if (!navigator.geolocation) {
+      setGpsStatus('Browser tidak mendukung geolokasi.');
+      return;
+    }
+    setGpsStatus('Mengambil lokasi GPS...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const accuracy = Math.round(pos.coords.accuracy || 0);
+        const distanceM = geofenceSettings.enabled
+          ? computeDistanceMeters(lat, lng, geofenceSettings.lat, geofenceSettings.lng)
+          : undefined;
+        setGpsCoords({ lat, lng, accuracy, distanceM });
+        setGpsStatus(
+          distanceM !== undefined
+            ? `Lokasi terdeteksi · ${formatDistanceMeters(distanceM)} dari ${geofenceSettings.label}`
+            : `Lokasi terdeteksi (${lat}, ${lng})`,
+        );
+      },
+      () => {
+        setGpsStatus('Gagal mengambil lokasi. Pastikan izin GPS diaktifkan.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  };
+
+  const handleSelfieChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressSelfieFile(file);
+      setSelfieDataUrl(compressed);
+      setCheckMsg('');
+    } catch {
+      setCheckMsg('Gagal memproses foto selfie.');
+    }
+  };
+
+  const isOutsideGeofence =
+    geofenceSettings.enabled &&
+    gpsCoords?.distanceM !== undefined &&
+    gpsCoords.distanceM > geofenceSettings.radiusMeters;
+
+  const handleCheckIn = () => {
+    const nowTime = getNowHHMM();
+    const isLate = employee.shiftPattern === 'Reguler' && nowTime > '08:15';
+    onUpdateAttendance({
+      ...(todayRecord ?? {}),
+      employeeId: employee.id,
+      date: todayISO,
+      status: isLate ? 'Terlambat' : 'Hadir',
+      checkIn: nowTime,
+      checkOut: todayRecord?.checkOut ?? '',
+      note:
+        todayRecord?.note ||
+        (isOutsideGeofence
+          ? `Absen mandiri (di luar radius ${geofenceSettings.label})`
+          : 'Absen mandiri via Portal'),
+      checkInPhotoDataUrl: selfieDataUrl || todayRecord?.checkInPhotoDataUrl,
+      checkInLat: gpsCoords?.lat ?? todayRecord?.checkInLat,
+      checkInLng: gpsCoords?.lng ?? todayRecord?.checkInLng,
+      checkInAccuracy: gpsCoords?.accuracy ?? todayRecord?.checkInAccuracy,
+      checkInDistanceM: gpsCoords?.distanceM ?? todayRecord?.checkInDistanceM,
+    });
+    setSelfieDataUrl('');
+    setCheckMsg(`Check In berhasil dicatat pukul ${nowTime}.`);
+  };
+
+  const handleCheckOut = () => {
+    const nowTime = getNowHHMM();
+    onUpdateAttendance({
+      ...(todayRecord ?? {}),
+      employeeId: employee.id,
+      date: todayISO,
+      status: todayRecord?.status ?? 'Hadir',
+      checkIn: todayRecord?.checkIn || nowTime,
+      checkOut: nowTime,
+      note: todayRecord?.note ?? 'Absen mandiri via Portal',
+      checkOutPhotoDataUrl: selfieDataUrl || todayRecord?.checkOutPhotoDataUrl,
+      checkOutLat: gpsCoords?.lat ?? todayRecord?.checkOutLat,
+      checkOutLng: gpsCoords?.lng ?? todayRecord?.checkOutLng,
+      checkOutAccuracy: gpsCoords?.accuracy ?? todayRecord?.checkOutAccuracy,
+      checkOutDistanceM: gpsCoords?.distanceM ?? todayRecord?.checkOutDistanceM,
+    });
+    setSelfieDataUrl('');
+    setCheckMsg(`Check Out berhasil dicatat pukul ${nowTime}.`);
+  };
+
+  const handleSubmitCorrection = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCorrError('');
+    setCorrSuccess('');
+    if (!onAddAttendanceCorrection) return;
+    if (!corrDate) {
+      setCorrError('Tanggal wajib dipilih.');
+      return;
+    }
+    if (!corrReason.trim()) {
+      setCorrError('Alasan koreksi wajib diisi.');
+      return;
+    }
+    onAddAttendanceCorrection({
+      employeeId: employee.id,
+      date: corrDate,
+      requestedStatus: corrStatus,
+      requestedCheckIn: corrCheckIn,
+      requestedCheckOut: corrCheckOut,
+      reason: corrReason.trim(),
+    });
+    setCorrReason('');
+    setCorrSuccess('Pengajuan koreksi berhasil dikirim dan menunggu persetujuan.');
+  };
+
+  const handleSubmitLeave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const days = countDaysInclusive(leaveStart, leaveEnd);
+    if (days <= 0) {
+      setLeaveError('Tanggal selesai harus sama atau setelah tanggal mulai.');
+      return;
+    }
+    if (!leaveReason.trim()) {
+      setLeaveError('Alasan pengajuan wajib diisi.');
+      return;
+    }
+    onAddLeave({
+      employeeId: employee.id,
+      type: leaveType,
+      startDate: leaveStart,
+      endDate: leaveEnd,
+      days,
+      reason: leaveReason.trim(),
+    });
+    setLeaveReason('');
+    setLeaveError('');
+  };
+
+  const division = divisionMap.get(employee.divisionId);
+
+  return (
+    <div className="space-y-5">
+      {/* Personal Profile Banner */}
+      <section className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#163A6C] text-base font-extrabold text-white">
+            {employee.name.slice(0, 2).toUpperCase()}
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-extrabold text-slate-900">
+              {employee.name}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {employee.nik || '-'} · {employee.position}
+              {division ? ` · ${division.name}` : ''}
+            </p>
+            <p className="mt-0.5 text-[11px] font-medium text-slate-600">
+              Pola: {employee.shiftPattern} · Sisa cuti tahunan:{' '}
+              <strong className="font-mono text-[#163A6C]">{remainingLeave} hari</strong>
+            </p>
+          </div>
+        </div>
+
+        {!lockProfileSelect && (
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+              Profil:
+            </label>
+            <select
+              value={employee.id}
+              onChange={(e) => onSelectEmployee(e.target.value)}
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+            >
+              {activeEmployees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </section>
+
+      {/* Internal Announcements */}
+      {sortedAnnouncements.length > 0 && (
+        <section className="no-print overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-2.5">
+            <Megaphone className="h-4 w-4 text-[#163A6C]" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Pengumuman Internal ({sortedAnnouncements.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {sortedAnnouncements.slice(0, 4).map((ann) => (
+              <div key={ann.id} className="px-5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {ann.pinned && <Pin className="h-3.5 w-3.5 text-[#163A6C]" />}
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${ANNOUNCEMENT_TONE[ann.category]}`}
+                  >
+                    {ann.category}
+                  </span>
+                  <h4 className="text-xs font-bold text-slate-900">{ann.title}</h4>
+                  <span className="ml-auto text-[10px] text-slate-400">
+                    {formatDisplayDateID(ann.createdAt.slice(0, 10))} · {ann.authorName}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">{ann.body}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Top Row: Self Check-in + 7-day shift */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
+          <div className="mb-3 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-[#163A6C]" />
+            <h3 className="text-sm font-bold text-slate-900">Absen Mandiri Hari Ini</h3>
+          </div>
+          <p className="text-xs text-slate-500">{formatDisplayDateID(todayISO)}</p>
+
+          <div className="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3 text-center">
+            <div>
+              <p className="text-[10px] font-bold uppercase text-slate-500">Jam Masuk</p>
+              <p className="mt-0.5 font-mono text-lg font-extrabold tabular-nums text-slate-900">
+                {todayRecord?.checkIn || '--:--'}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase text-slate-500">Jam Pulang</p>
+              <p className="mt-0.5 font-mono text-lg font-extrabold tabular-nums text-slate-900">
+                {todayRecord?.checkOut || '--:--'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 space-y-2 rounded-lg border border-slate-100 bg-slate-50/70 p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={selfieInputRef}
+                type="file"
+                accept="image/*"
+                capture="user"
+                onChange={handleSelfieChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => selfieInputRef.current?.click()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Camera className="h-3.5 w-3.5 text-[#163A6C]" />
+                {selfieDataUrl ? 'Ganti Selfie' : 'Foto Selfie'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCaptureGps}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <MapPin className="h-3.5 w-3.5 text-[#163A6C]" />
+                Ambil GPS
+              </button>
+            </div>
+
+            {isSafeImageDataUrl(selfieDataUrl) && (
+              <div className="flex items-center gap-2 pt-1">
+                <img
+                  src={selfieDataUrl}
+                  alt="Preview selfie"
+                  className="h-12 w-12 rounded-lg border border-slate-200 object-cover"
+                />
+                <span className="text-[11px] font-medium text-emerald-700">Foto siap dikirim</span>
+                <button
+                  type="button"
+                  onClick={() => setSelfieDataUrl('')}
+                  className="ml-auto text-slate-400 hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {gpsStatus && (
+              <p
+                className={`text-[11px] font-medium ${
+                  isOutsideGeofence ? 'text-rose-600' : 'text-emerald-700'
+                }`}
+              >
+                {gpsStatus}
+                {isOutsideGeofence
+                  ? ` (di luar radius ${geofenceSettings.radiusMeters} m)`
+                  : ''}
+              </p>
+            )}
+            {geofenceSettings.enabled && !gpsCoords && (
+              <p className="text-[10px] text-slate-500">
+                Area kantor: {geofenceSettings.label} (radius {geofenceSettings.radiusMeters} m)
+              </p>
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={handleCheckIn}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              <LogIn className="h-4 w-4" />
+              Check In
+            </button>
+            <button
+              type="button"
+              onClick={handleCheckOut}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#163A6C] px-3 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+              Check Out
+            </button>
+          </div>
+          {checkMsg && (
+            <p className="mt-2 text-center text-[11px] font-semibold text-emerald-700">
+              {checkMsg}
+            </p>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-3">
+          <div className="mb-3 flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-[#163A6C]" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Jadwal Shift 7 Hari ke Depan
+            </h3>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
+            {upcoming7Days.map((d) => {
+              const meta = SHIFT_LABEL[d.code];
+              const isToday = d.iso === todayISO;
+              return (
+                <div
+                  key={d.iso}
+                  className={`flex flex-col items-center rounded-lg border p-2.5 text-center ${
+                    isToday ? 'border-[#163A6C] bg-[#163A6C]/5' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <span className="text-[10px] font-bold uppercase text-slate-500">
+                    {d.dayName}
+                  </span>
+                  <span className="mt-0.5 font-mono text-base font-extrabold text-slate-900">
+                    {d.dateNum}
+                  </span>
+                  <span
+                    className={`mt-1.5 rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.tone}`}
+                  >
+                    {meta.text}
+                  </span>
+                  {d.holidayName && (
+                    <span className="mt-1 line-clamp-1 text-[9px] font-semibold text-rose-600">
+                      {d.holidayName}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Middle: My Tasks & My Active Tool Loans */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm xl:col-span-2">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-4 py-3 text-white">
+            <div className="flex items-center gap-2">
+              <Briefcase className="h-4 w-4" />
+              <h3 className="text-sm font-bold">Daftar Tugas Saya ({myTasks.length})</h3>
+            </div>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {myTasks.length === 0 ? (
+              <p className="px-4 py-8 text-center text-xs text-slate-500">
+                Belum ada tugas yang ditugaskan kepada Anda.
+              </p>
+            ) : (
+              myTasks.slice(0, 10).map((t) => (
+                <div
+                  key={t.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-slate-900">{t.title}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {formatDisplayDateID(t.date)}
+                      {t.customerName ? ` · ${t.customerName}` : ''} · {t.status}
+                    </p>
+                  </div>
+                  {t.status !== 'Selesai' && (
+                    <div className="flex items-center gap-1.5">
+                      {t.status === 'Belum Mulai' && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateWorkTaskStatus(t.id, 'Berjalan')}
+                          className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                        >
+                          <Play className="h-3 w-3" />
+                          Mulai
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onUpdateWorkTaskStatus(t.id, 'Selesai')}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        Selesai
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-800 px-4 py-3 text-white">
+            <Wrench className="h-4 w-4" />
+            <h3 className="text-sm font-bold">Alat Sedang Dipinjam ({myLoans.length})</h3>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {myLoans.length === 0 ? (
+              <p className="px-4 py-8 text-center text-xs text-slate-500">
+                Tidak ada alat yang sedang Anda pinjam.
+              </p>
+            ) : (
+              myLoans.map((loan) => {
+                const isOverdue = loan.dueDate < todayISO;
+                return (
+                  <div key={loan.id} className="px-4 py-3">
+                    <p className="text-xs font-bold text-slate-900">
+                      {loan.itemName} ({loan.qty} {loan.unit})
+                    </p>
+                    <p
+                      className={`mt-0.5 text-[11px] font-medium ${
+                        isOverdue ? 'text-rose-600' : 'text-slate-500'
+                      }`}
+                    >
+                      Batas kembali: {formatDisplayDateID(loan.dueDate)}
+                      {isOverdue ? ' (Terlambat!)' : ''}
+                    </p>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Bottom: Quick Leave Request */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-center gap-2">
+            <CalendarOff className="h-4 w-4 text-[#163A6C]" />
+            <h3 className="text-sm font-bold text-slate-900">Ajukan Cuti / Izin Mandiri</h3>
+          </div>
+          <form onSubmit={handleSubmitLeave} className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">Jenis</span>
+                <select
+                  value={leaveType}
+                  onChange={(e) => setLeaveType(e.target.value as LeaveType)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+                >
+                  <option value="Cuti Tahunan">Cuti Tahunan</option>
+                  <option value="Sakit">Sakit</option>
+                  <option value="Izin Khusus">Izin Khusus</option>
+                  <option value="Cuti Penting">Cuti Penting</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">Mulai</span>
+                <input
+                  type="date"
+                  value={leaveStart}
+                  onChange={(e) => setLeaveStart(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-2.5 focus:border-[#163A6C] focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">Selesai</span>
+                <input
+                  type="date"
+                  value={leaveEnd}
+                  onChange={(e) => setLeaveEnd(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-2.5 focus:border-[#163A6C] focus:outline-none"
+                />
+              </label>
+            </div>
+            <label className="block">
+              <span className="mb-1 block font-semibold text-slate-700">Alasan</span>
+              <textarea
+                rows={2}
+                value={leaveReason}
+                onChange={(e) => setLeaveReason(e.target.value)}
+                placeholder="Tuliskan alasan singkat pengajuan..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-[#163A6C] focus:outline-none"
+              />
+            </label>
+            {leaveError && (
+              <p className="text-[11px] font-semibold text-rose-600">{leaveError}</p>
+            )}
+            <button
+              type="submit"
+              className="inline-flex h-9 items-center rounded-lg bg-[#163A6C] px-4 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+            >
+              Kirim Pengajuan
+            </button>
+          </form>
+        </section>
+
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
+            <h3 className="text-sm font-bold text-slate-900">Riwayat Pengajuan Saya</h3>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {myLeaves.length === 0 ? (
+              <p className="px-4 py-8 text-center text-xs text-slate-500">
+                Belum ada riwayat pengajuan cuti atau izin.
+              </p>
+            ) : (
+              myLeaves.slice(0, 6).map((lv) => (
+                <div key={lv.id} className="flex items-center justify-between gap-2 px-5 py-3 text-xs">
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {lv.type} ({lv.days} hari)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {formatDisplayDateID(lv.startDate)}
+                      {lv.endDate !== lv.startDate ? ` s/d ${formatDisplayDateID(lv.endDate)}` : ''}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                      lv.status === 'Disetujui'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : lv.status === 'Ditolak'
+                          ? 'border-rose-200 bg-rose-50 text-rose-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {lv.status}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Attendance Correction Request */}
+      {onAddAttendanceCorrection && (
+        <div className="no-print grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 flex items-center gap-2">
+              <ClipboardEdit className="h-4 w-4 text-[#163A6C]" />
+              <h3 className="text-sm font-bold text-slate-900">Ajukan Koreksi Absensi</h3>
+            </div>
+            <form onSubmit={handleSubmitCorrection} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <label className="col-span-2 block sm:col-span-2">
+                  <span className="mb-1 block font-semibold text-slate-700">Tanggal</span>
+                  <input
+                    type="date"
+                    value={corrDate}
+                    onChange={(e) => setCorrDate(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 focus:border-[#163A6C] focus:outline-none"
+                  />
+                </label>
+                <label className="col-span-2 block sm:col-span-2">
+                  <span className="mb-1 block font-semibold text-slate-700">Status Diajukan</span>
+                  <select
+                    value={corrStatus}
+                    onChange={(e) => setCorrStatus(e.target.value as AttendanceStatus)}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+                  >
+                    <option value="Hadir">Hadir</option>
+                    <option value="Terlambat">Terlambat</option>
+                    <option value="Sakit">Sakit</option>
+                    <option value="Izin">Izin</option>
+                    <option value="Cuti">Cuti</option>
+                    <option value="Libur">Libur</option>
+                  </select>
+                </label>
+                <label className="col-span-1 block sm:col-span-2">
+                  <span className="mb-1 block font-semibold text-slate-700">Jam Masuk</span>
+                  <input
+                    type="time"
+                    value={corrCheckIn}
+                    onChange={(e) => setCorrCheckIn(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                  />
+                </label>
+                <label className="col-span-1 block sm:col-span-2">
+                  <span className="mb-1 block font-semibold text-slate-700">Jam Pulang</span>
+                  <input
+                    type="time"
+                    value={corrCheckOut}
+                    onChange={(e) => setCorrCheckOut(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">Alasan Koreksi</span>
+                <input
+                  type="text"
+                  value={corrReason}
+                  onChange={(e) => setCorrReason(e.target.value)}
+                  placeholder="Misal: Lupa check out, kendala jaringan di site..."
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 focus:border-[#163A6C] focus:outline-none"
+                />
+              </label>
+              {corrError && <p className="text-[11px] font-semibold text-rose-600">{corrError}</p>}
+              {corrSuccess && (
+                <p className="text-[11px] font-semibold text-emerald-700">{corrSuccess}</p>
+              )}
+              <button
+                type="submit"
+                className="inline-flex h-9 items-center rounded-lg bg-[#163A6C] px-4 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+              >
+                Kirim Koreksi
+              </button>
+            </form>
+          </section>
+
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
+              <h3 className="text-sm font-bold text-slate-900">Riwayat Koreksi Absensi</h3>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {myCorrections.length === 0 ? (
+                <p className="px-4 py-8 text-center text-xs text-slate-500">
+                  Belum ada pengajuan koreksi absensi.
+                </p>
+              ) : (
+                myCorrections.slice(0, 6).map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between gap-2 px-5 py-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {formatDisplayDateID(c.date)} · {c.requestedStatus}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {c.requestedCheckIn || '--:--'}–{c.requestedCheckOut || '--:--'} · {c.reason}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-bold ${
+                        c.status === 'Disetujui'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : c.status === 'Ditolak'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Personal Payslip */}
+      {payrollSettings && myPayslip && (
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
+            <div className="flex items-center gap-2">
+              <Receipt className="h-4 w-4" />
+              <div>
+                <h3 className="text-sm font-bold">Slip Gaji Pribadi</h3>
+                <p className="text-[11px] text-blue-100">
+                  {company?.name || 'Perusahaan'} · Periode{' '}
+                  {MONTH_NAMES_TITLE_ID[(Number(payslipMonth.split('-')[1]) || 1) - 1]}{' '}
+                  {payslipMonth.split('-')[0]}
+                </p>
+              </div>
+            </div>
+            <div className="no-print flex items-center gap-2">
+              <input
+                type="month"
+                value={payslipMonth}
+                onChange={(e) => e.target.value && setPayslipMonth(e.target.value)}
+                aria-label="Pilih bulan slip gaji"
+                className="h-8 rounded-lg border border-white/25 bg-white/10 px-2 text-xs font-semibold text-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const periodLabel = `${MONTH_NAMES_TITLE_ID[(Number(payslipMonth.split('-')[1]) || 1) - 1]} ${payslipMonth.split('-')[0]}`;
+                  const msg = formatPayslipSummaryMessage(
+                    company?.name || 'Perusahaan',
+                    periodLabel,
+                    myPayslip,
+                  );
+                  setMsgPayload({
+                    title: 'Kirim Ringkasan Slip Gaji',
+                    recipientName: employee?.name,
+                    phone: employee?.phone,
+                    email: employee?.email,
+                    subject: msg.subject,
+                    body: msg.body,
+                  });
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-bold text-white hover:bg-emerald-600 cursor-pointer"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Kirim WA / Email
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-bold text-[#163A6C] hover:bg-blue-50 cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Cetak
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-3 text-xs">
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <p className="font-bold text-slate-900">Ringkasan Kehadiran</p>
+              <div className="flex justify-between text-slate-600">
+                <span>Hadir</span>
+                <span className="font-mono font-semibold">{myPayslip.presentDays} hari</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Terlambat</span>
+                <span className="font-mono font-semibold">{myPayslip.lateDays} hari</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Alpha</span>
+                <span className="font-mono font-semibold">{myPayslip.alphaDays} hari</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Jam Lembur</span>
+                <span className="font-mono font-semibold">{myPayslip.overtimeHours} jam</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Piket Libur (M)</span>
+                <span className="font-mono font-semibold">{myPayslip.holidayDutyDays} hari</span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-3.5">
+              <p className="font-bold text-slate-900">Pendapatan</p>
+              <div className="flex justify-between text-slate-600">
+                <span>Gaji Pokok</span>
+                <span className="font-mono font-semibold">{formatRupiah(myPayslip.baseSalary)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Uang Lembur</span>
+                <span className="font-mono font-semibold">{formatRupiah(myPayslip.overtimePay)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Bonus Piket Libur</span>
+                <span className="font-mono font-semibold">
+                  {formatRupiah(myPayslip.holidayDutyPay)}
+                </span>
+              </div>
+              <div className="border-t border-slate-100 pt-1.5 flex justify-between font-bold text-emerald-700">
+                <span>Total Kotor</span>
+                <span className="font-mono">
+                  {formatRupiah(
+                    myPayslip.baseSalary + myPayslip.overtimePay + myPayslip.holidayDutyPay,
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between space-y-2 rounded-lg border border-slate-200 bg-white p-3.5">
+              <div className="space-y-1.5">
+                <p className="font-bold text-slate-900">Potongan</p>
+                <div className="flex justify-between text-slate-600">
+                  <span>Pot. Terlambat</span>
+                  <span className="font-mono font-semibold text-rose-600">
+                    -{formatRupiah(myPayslip.lateDeduction)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Pot. Alpha</span>
+                  <span className="font-mono font-semibold text-rose-600">
+                    -{formatRupiah(myPayslip.alphaDeduction)}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#163A6C]/5 p-3 text-right">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Gaji Bersih (Net)</p>
+                <p className="font-mono text-lg font-extrabold text-[#163A6C]">
+                  {formatRupiah(myPayslip.netPay)}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <QuickMessageModal
+        open={Boolean(msgPayload)}
+        onClose={() => setMsgPayload(null)}
+        initial={msgPayload}
+      />
+    </div>
+  );
+};

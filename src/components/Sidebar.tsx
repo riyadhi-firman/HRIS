@@ -1,0 +1,699 @@
+import React, { useEffect } from 'react';
+import {
+  ArrowLeftRight,
+  Award,
+  BarChart3,
+  Briefcase,
+  Building2,
+  CalendarDays,
+  CalendarOff,
+  ClipboardCheck,
+  Database,
+  History,
+  LayoutDashboard,
+  LifeBuoy,
+  LogOut,
+  Network,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Repeat,
+  ShieldCheck,
+  UserCircle2,
+  Users,
+  Wallet,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { NavPage, RolePermissionMatrix, UserAccount, UserRole } from '../types';
+import { hasPermission } from '../utils/rbac';
+
+export interface NavItemConfig {
+  id: NavPage;
+  label: string;
+  title: string;
+  subtitle: string;
+  icon: React.FC<{ className?: string }>;
+  roles: UserRole[];
+}
+
+export interface NavGroupConfig {
+  label: string;
+  items: NavItemConfig[];
+}
+
+export const NAV_GROUPS: NavGroupConfig[] = [
+  {
+    label: 'Utama',
+    items: [
+      {
+        id: 'ringkasan',
+        label: 'Ringkasan',
+        title: 'Ringkasan Harian & Pengingat',
+        subtitle:
+          'Pantau pekerjaan terlambat, bentrok jadwal, stok menipis, alat dipinjam, dan cuti menunggu',
+        icon: LayoutDashboard,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'portal',
+        label: 'Portal Karyawan',
+        title: 'Portal Karyawan Mandiri',
+        subtitle:
+          'Absen check-in/out hari ini, jadwal shift pribadi, daftar tugas, alat dipinjam, dan pengajuan cuti',
+        icon: UserCircle2,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+    ],
+  },
+  {
+    label: 'Operasional',
+    items: [
+      {
+        id: 'jadwal',
+        label: 'Jadwal Kerja',
+        title: 'Jadwal Kerja Bulanan',
+        subtitle: 'Matriks shift, libur nasional, dan piket seluruh divisi',
+        icon: CalendarDays,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'pekerjaan',
+        label: 'Jadwal Pekerjaan',
+        title: 'Jadwal Pekerjaan',
+        subtitle:
+          'Penjadwalan tugas, pelanggan, tim, tool/material, deteksi bentrok, dan status kerja',
+        icon: Briefcase,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'tiket',
+        label: 'Tiket & SLA',
+        title: 'Tiket Gangguan & SLA Pelanggan',
+        subtitle:
+          'Catat insiden jaringan NOC & MS/EOS, pantau MTTR, eskalasi prioritas, dan rekap SLA pelanggan',
+        icon: LifeBuoy,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'laporan',
+        label: 'Laporan',
+        title: 'Laporan & Rekap Bulanan',
+        subtitle:
+          'Ringkasan pekerjaan per status, divisi, pelanggan, tim, dan pemakaian material',
+        icon: BarChart3,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'lembur',
+        label: 'Lembur & Tukar Shift',
+        title: 'Pengajuan Lembur & Tukar Shift',
+        subtitle:
+          'Ajukan dan setujui lembur (masuk otomatis ke Payroll) serta tukar shift (tersinkron ke Jadwal Kerja)',
+        icon: ArrowLeftRight,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'payroll',
+        label: 'Rekap Payroll',
+        title: 'Rekap Lembur & Estimasi Payroll',
+        subtitle:
+          'Hitung otomatis jam kerja, lembur, piket libur (M), potongan telat/alpha, dan slip gaji',
+        icon: Wallet,
+        roles: ['Admin'],
+      },
+    ],
+  },
+  {
+    label: 'Master Data',
+    items: [
+      {
+        id: 'pelanggan',
+        label: 'Data Pelanggan',
+        title: 'Master Data Pelanggan',
+        subtitle:
+          'Katalog pelanggan yang bisa langsung dipilih di Jadwal Pekerjaan beserta riwayatnya',
+        icon: Building2,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'tool',
+        label: 'Tool & Material',
+        title: 'Master Data Tool, Stok & Peminjaman',
+        subtitle:
+          'Katalog alat & bahan kerja, batas stok minimum, kartu stok, dan peminjaman alat',
+        icon: Wrench,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'preset',
+        label: 'Preset Jadwal Rutin',
+        title: 'Master Data Preset Jadwal Rutin',
+        subtitle:
+          'Kelola template pola rotasi shift (NOC, MS/EOS, dll.) dan template pekerjaan rutin harian/mingguan/bulanan',
+        icon: Repeat,
+        roles: ['Admin', 'Supervisor'],
+      },
+    ],
+  },
+  {
+    label: 'SDM & Organisasi',
+    items: [
+      {
+        id: 'struktur',
+        label: 'Struktur & Divisi',
+        title: 'Struktur Perusahaan & Divisi',
+        subtitle: 'Bagan organisasi, profil perusahaan, dan pengelompokan divisi',
+        icon: Network,
+        roles: ['Admin'],
+      },
+      {
+        id: 'karyawan',
+        label: 'Data Karyawan',
+        title: 'Direktori Karyawan',
+        subtitle: 'Kelola data personel, penempatan divisi, dan kuota cuti tahunan',
+        icon: Users,
+        roles: ['Admin'],
+      },
+      {
+        id: 'kpi',
+        label: 'KPI & Kontrak',
+        title: 'Kontrak, Sertifikasi & KPI Karyawan',
+        subtitle:
+          'Pantau masa berlaku PKWT, sertifikasi teknis (MTCNA/CCNA/K3), serta skor KPI otomatis',
+        icon: Award,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'cuti',
+        label: 'Manajemen Cuti',
+        title: 'Manajemen Cuti & Izin',
+        subtitle: 'Pengajuan, persetujuan otomatis ke jadwal, dan saldo cuti',
+        icon: CalendarOff,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'absensi',
+        label: 'Absensi',
+        title: 'Absensi & Rekap Kehadiran',
+        subtitle: 'Pencatatan kehadiran harian tersinkron jadwal dan laporan bulanan',
+        icon: ClipboardCheck,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'audit',
+        label: 'Log Audit',
+        title: 'Log Audit Aktivitas',
+        subtitle: 'Riwayat otomatis perubahan jadwal, pekerjaan, cuti, lembur, stok, dan pengaturan',
+        icon: History,
+        roles: ['Admin'],
+      },
+      {
+        id: 'rbac',
+        label: 'Hak Akses (RBAC)',
+        title: 'Manajemen Hak Akses (RBAC)',
+        subtitle: 'Atur matriks izin per peran (Admin, Supervisor, Karyawan) dan penetapan peran karyawan',
+        icon: ShieldCheck,
+        roles: ['Admin'],
+      },
+    ],
+  },
+];
+
+export const NAV_ITEMS: NavItemConfig[] = NAV_GROUPS.flatMap((g) => g.items);
+
+export function getAllowedNavItems(
+  role: UserRole,
+  rolePermissions?: RolePermissionMatrix,
+): NavItemConfig[] {
+  return NAV_ITEMS.filter((item) =>
+    rolePermissions
+      ? hasPermission(rolePermissions, role, item.id, 'view')
+      : item.roles.includes(role),
+  );
+}
+
+interface SidebarProps {
+  activePage: NavPage;
+  onSelectPage: (page: NavPage) => void;
+  companyName: string;
+  divisionCount: number;
+  activeEmployeeCount: number;
+  overdueTaskCount: number;
+  pendingLeaveCount: number;
+  pendingOvertimeSwapCount: number;
+  overdueLoanCount: number;
+  openTicketCount?: number;
+  expiringContractCount?: number;
+  role: UserRole;
+  rolePermissions: RolePermissionMatrix;
+  currentUser: UserAccount;
+  canSwitchRole: boolean;
+  onChangeRole: (role: UserRole) => void;
+  onLogout: () => void;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  onOpenSettings: () => void;
+}
+
+interface SidebarContentProps {
+  isCollapsed: boolean;
+  isMobile: boolean;
+  activePage: NavPage;
+  companyName: string;
+  divisionCount: number;
+  activeEmployeeCount: number;
+  overdueTaskCount: number;
+  pendingLeaveCount: number;
+  pendingOvertimeSwapCount: number;
+  overdueLoanCount: number;
+  openTicketCount?: number;
+  expiringContractCount?: number;
+  role: UserRole;
+  rolePermissions: RolePermissionMatrix;
+  currentUser: UserAccount;
+  canSwitchRole: boolean;
+  onChangeRole: (role: UserRole) => void;
+  onLogout: () => void;
+  onSelect: (page: NavPage) => void;
+  onToggleCollapse: () => void;
+  onCloseMobile: () => void;
+  onOpenSettings: () => void;
+}
+
+const ROLE_OPTIONS: UserRole[] = ['Admin', 'Supervisor', 'Karyawan'];
+
+const SidebarContent: React.FC<SidebarContentProps> = ({
+  isCollapsed,
+  isMobile,
+  activePage,
+  companyName,
+  divisionCount,
+  activeEmployeeCount,
+  overdueTaskCount,
+  pendingLeaveCount,
+  pendingOvertimeSwapCount,
+  overdueLoanCount,
+  openTicketCount = 0,
+  expiringContractCount = 0,
+  role,
+  rolePermissions,
+  currentUser,
+  canSwitchRole,
+  onChangeRole,
+  onLogout,
+  onSelect,
+  onToggleCollapse,
+  onCloseMobile,
+  onOpenSettings,
+}) => {
+  const getBadge = (id: NavPage): { count: number; tone: 'rose' | 'amber' } | null => {
+    if (id === 'ringkasan' && overdueTaskCount > 0) {
+      return { count: overdueTaskCount, tone: 'rose' };
+    }
+    if (id === 'tiket' && openTicketCount > 0) {
+      return { count: openTicketCount, tone: 'rose' };
+    }
+    if (id === 'kpi' && expiringContractCount > 0) {
+      return { count: expiringContractCount, tone: 'amber' };
+    }
+    if (id === 'cuti' && pendingLeaveCount > 0) {
+      return { count: pendingLeaveCount, tone: 'amber' };
+    }
+    if (id === 'lembur' && pendingOvertimeSwapCount > 0) {
+      return { count: pendingOvertimeSwapCount, tone: 'amber' };
+    }
+    if (id === 'tool' && overdueLoanCount > 0) {
+      return { count: overdueLoanCount, tone: 'rose' };
+    }
+    return null;
+  };
+
+  const visibleGroups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((it) => hasPermission(rolePermissions, role, it.id, 'view')),
+  })).filter((g) => g.items.length > 0);
+
+  return (
+    <>
+      {/* Brand Header */}
+      <div
+        className={`flex h-16 shrink-0 items-center border-b border-slate-200 ${
+          isCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+        }`}
+      >
+        {!isCollapsed && (
+          <span className="truncate text-lg font-extrabold tracking-tight text-[#163A6C]">
+            KelolaKerja
+          </span>
+        )}
+        {isMobile ? (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Tutup menu navigasi"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label={isCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+            title={isCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+          >
+            {isCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* Company Info */}
+      {!isCollapsed && (
+        <div className="shrink-0 border-b border-slate-100 px-4 py-3">
+          <p
+            className="truncate text-xs font-bold leading-snug text-slate-900"
+            title={companyName}
+          >
+            {companyName}
+          </p>
+          <p className="mt-0.5 truncate text-[11px] leading-snug text-slate-500">
+            {divisionCount} divisi · {activeEmployeeCount} karyawan
+          </p>
+        </div>
+      )}
+
+      {/* Scrollable Navigation */}
+      <nav
+        aria-label="Navigasi utama"
+        className={`roster-scroll flex-1 overflow-y-auto overflow-x-hidden ${
+          isCollapsed ? 'px-2 py-3' : 'px-3 py-3'
+        }`}
+      >
+        <div className="space-y-4">
+          {visibleGroups.map((group, groupIndex) => (
+            <div key={group.label}>
+              {isCollapsed ? (
+                groupIndex > 0 && <div className="mx-1 mb-2 border-t border-slate-200/80" />
+              ) : (
+                <p className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {group.label}
+                </p>
+              )}
+
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activePage === item.id;
+                  const badge = getBadge(item.id);
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelect(item.id)}
+                      aria-current={isActive ? 'page' : undefined}
+                      title={isCollapsed ? item.label : undefined}
+                      className={`group relative flex w-full items-center rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                        isCollapsed
+                          ? 'justify-center px-2 py-2.5'
+                          : 'justify-between gap-2 px-2.5 py-2 text-left'
+                      } ${
+                        isActive
+                          ? 'bg-[#163A6C] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span
+                        className={`flex min-w-0 items-center ${
+                          isCollapsed ? 'justify-center' : 'gap-2.5'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {!isCollapsed && <span className="truncate">{item.label}</span>}
+                      </span>
+
+                      {badge && !isCollapsed && (
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums ${
+                            isActive
+                              ? badge.tone === 'rose'
+                                ? 'bg-rose-500/25 text-rose-100'
+                                : 'bg-white/20 text-white'
+                              : badge.tone === 'rose'
+                                ? 'bg-rose-50 text-rose-600'
+                                : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {badge.count}
+                        </span>
+                      )}
+
+                      {badge && isCollapsed && (
+                        <span
+                          className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ${
+                            isActive ? 'ring-[#163A6C]' : 'ring-white'
+                          } ${badge.tone === 'rose' ? 'bg-rose-500' : 'bg-amber-500'}`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </nav>
+
+      {/* Pinned Footer: Active User + Admin Role Preview + Backup + Logout */}
+      <div
+        className={`shrink-0 space-y-2 border-t border-slate-200 ${
+          isCollapsed ? 'p-2' : 'p-3'
+        }`}
+      >
+        {!isCollapsed ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-slate-900">
+                  {currentUser.displayName}
+                </p>
+                <p className="truncate font-mono text-[10px] text-slate-500">
+                  @{currentUser.username} · {currentUser.role}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Keluar dari akun"
+                aria-label="Keluar dari akun"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {canSwitchRole && (
+              <div className="mt-2 border-t border-slate-200/80 pt-2">
+                <div className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <ShieldCheck className="h-3 w-3 text-[#163A6C]" />
+                  <span>Pratinjau Peran</span>
+                </div>
+                <select
+                  value={role}
+                  onChange={(e) => onChangeRole(e.target.value as UserRole)}
+                  aria-label="Pilih pratinjau peran"
+                  className="h-7 w-full rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+                >
+                  {ROLE_OPTIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {canSwitchRole && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextIdx = (ROLE_OPTIONS.indexOf(role) + 1) % ROLE_OPTIONS.length;
+                  onChangeRole(ROLE_OPTIONS[nextIdx]);
+                }}
+                title={`Pratinjau Peran: ${role} (klik untuk ganti)`}
+                className="flex w-full items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-2 text-[#163A6C] hover:bg-slate-100 cursor-pointer"
+              >
+                <ShieldCheck className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onLogout}
+              title={`Keluar (@${currentUser.username})`}
+              aria-label="Keluar dari akun"
+              className="flex w-full items-center justify-center rounded-lg border border-slate-200 bg-white px-2 py-2 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {role === 'Admin' && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title={isCollapsed ? 'Cadangan & Reset Data' : undefined}
+            className={`flex w-full items-center rounded-lg text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer ${
+              isCollapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-2.5 py-2'
+            }`}
+          >
+            <Database className="h-4 w-4 shrink-0" />
+            {!isCollapsed && <span className="truncate">Cadangan & Reset Data</span>}
+          </button>
+        )}
+      </div>
+    </>
+  );
+};
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  activePage,
+  onSelectPage,
+  companyName,
+  divisionCount,
+  activeEmployeeCount,
+  overdueTaskCount,
+  pendingLeaveCount,
+  pendingOvertimeSwapCount,
+  overdueLoanCount,
+  openTicketCount = 0,
+  expiringContractCount = 0,
+  role,
+  rolePermissions,
+  currentUser,
+  canSwitchRole,
+  onChangeRole,
+  onLogout,
+  collapsed,
+  onToggleCollapse,
+  mobileOpen,
+  onCloseMobile,
+  onOpenSettings,
+}) => {
+  useEffect(() => {
+    if (!mobileOpen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseMobile();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileOpen, onCloseMobile]);
+
+  const handleDesktopSelect = (page: NavPage) => {
+    onSelectPage(page);
+  };
+
+  const handleMobileSelect = (page: NavPage) => {
+    onSelectPage(page);
+    onCloseMobile();
+  };
+
+  const handleMobileSettings = () => {
+    onCloseMobile();
+    onOpenSettings();
+  };
+
+  return (
+    <>
+      <aside
+        className={`no-print sticky top-0 hidden h-screen shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200 ease-out lg:flex ${
+          collapsed ? 'w-[72px]' : 'w-64'
+        }`}
+      >
+        <SidebarContent
+          isCollapsed={collapsed}
+          isMobile={false}
+          activePage={activePage}
+          companyName={companyName}
+          divisionCount={divisionCount}
+          activeEmployeeCount={activeEmployeeCount}
+          overdueTaskCount={overdueTaskCount}
+          pendingLeaveCount={pendingLeaveCount}
+          pendingOvertimeSwapCount={pendingOvertimeSwapCount}
+          overdueLoanCount={overdueLoanCount}
+          openTicketCount={openTicketCount}
+          expiringContractCount={expiringContractCount}
+          role={role}
+          rolePermissions={rolePermissions}
+          currentUser={currentUser}
+          canSwitchRole={canSwitchRole}
+          onChangeRole={onChangeRole}
+          onLogout={onLogout}
+          onSelect={handleDesktopSelect}
+          onToggleCollapse={onToggleCollapse}
+          onCloseMobile={onCloseMobile}
+          onOpenSettings={onOpenSettings}
+        />
+      </aside>
+
+      {mobileOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu navigasi"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]"
+            onClick={onCloseMobile}
+          />
+          <aside className="relative z-10 flex h-dvh w-72 max-w-[85vw] flex-col bg-white shadow-xl">
+            <SidebarContent
+              isCollapsed={false}
+              isMobile={true}
+              activePage={activePage}
+              companyName={companyName}
+              divisionCount={divisionCount}
+              activeEmployeeCount={activeEmployeeCount}
+              overdueTaskCount={overdueTaskCount}
+              pendingLeaveCount={pendingLeaveCount}
+              pendingOvertimeSwapCount={pendingOvertimeSwapCount}
+              overdueLoanCount={overdueLoanCount}
+              openTicketCount={openTicketCount}
+              expiringContractCount={expiringContractCount}
+              role={role}
+              rolePermissions={rolePermissions}
+              currentUser={currentUser}
+              canSwitchRole={canSwitchRole}
+              onChangeRole={onChangeRole}
+              onLogout={onLogout}
+              onSelect={handleMobileSelect}
+              onToggleCollapse={onToggleCollapse}
+              onCloseMobile={onCloseMobile}
+              onOpenSettings={handleMobileSettings}
+            />
+          </aside>
+        </div>
+      )}
+    </>
+  );
+};
