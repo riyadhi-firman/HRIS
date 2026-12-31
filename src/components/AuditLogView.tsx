@@ -21,6 +21,10 @@ const CATEGORIES: AuditCategory[] = [
   'Pelanggan',
   'Tiket & SLA',
   'KPI & Kontrak',
+  'PM & BAST',
+  'Reimbursement',
+  'Onboarding',
+  'Dokumen',
   'Payroll',
   'Sistem',
 ];
@@ -36,6 +40,10 @@ const CATEGORY_STYLE: Record<AuditCategory, string> = {
   Pelanggan: 'bg-teal-50 text-teal-800 border-teal-200',
   'Tiket & SLA': 'bg-rose-50 text-rose-700 border-rose-200',
   'KPI & Kontrak': 'bg-cyan-50 text-cyan-800 border-cyan-200',
+  'PM & BAST': 'bg-blue-50 text-blue-900 border-blue-200',
+  Reimbursement: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  Onboarding: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  Dokumen: 'bg-slate-100 text-slate-800 border-slate-300',
   Payroll: 'bg-rose-50 text-rose-800 border-rose-200',
   Sistem: 'bg-slate-100 text-slate-700 border-slate-300',
 };

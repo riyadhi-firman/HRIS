@@ -16,9 +16,13 @@ import {
   CompanyProfile,
   CustomerItem,
   Division,
+  DocumentRecord,
   Employee,
   EmployeeCertification,
+  EmployeeLifecyclePlan,
   EmployeeSalaryOverride,
+  ExpenseClaim,
+  ExpenseClaimStatus,
   GeofenceSettings,
   Holiday,
   IncidentTicket,
@@ -29,6 +33,8 @@ import {
   OvertimeRequest,
   PayrollSettings,
   PermissionAction,
+  PmBastRecord,
+  PmChecklistTemplate,
   RequestApprovalStatus,
   ShiftCode,
   ShiftRosterPreset,
@@ -100,6 +106,10 @@ import { LeaveView } from './components/LeaveView';
 import { AttendanceView } from './components/AttendanceView';
 import { KpiContractView } from './components/KpiContractView';
 import { TicketsSlaView } from './components/TicketsSlaView';
+import { PmBastView } from './components/PmBastView';
+import { ReimbursementView } from './components/ReimbursementView';
+import { OnboardingView } from './components/OnboardingView';
+import { DocumentsView } from './components/DocumentsView';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
 import { NotificationBell, NotificationItem } from './components/NotificationBell';
@@ -695,6 +705,19 @@ export default function App() {
     ).length;
     return empExpiring + certExpiring;
   }, [state.employees, state.employeeCertifications]);
+
+  const pendingReimburseCount = useMemo(
+    () => state.expenseClaims.filter((c) => c.status === 'Menunggu').length,
+    [state.expenseClaims],
+  );
+
+  const activeOnboardingCount = useMemo(
+    () =>
+      state.lifecyclePlans.filter(
+        (p) => p.items.length > 0 && p.items.some((i) => !i.done),
+      ).length,
+    [state.lifecyclePlans],
+  );
 
   const notifications = useMemo<NotificationItem[]>(() => {
     if (accessProfile.role === 'Karyawan') return [];
@@ -2083,6 +2106,249 @@ export default function App() {
     showToast('Tiket gangguan dihapus.');
   };
 
+  // PM & BAST Digital handlers
+  const handleAddPmTemplate = (tpl: Omit<PmChecklistTemplate, 'id'>) => {
+    const id = `pmt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    setState((prev) => ({
+      ...prev,
+      pmTemplates: [...prev.pmTemplates, { ...tpl, id }],
+      auditLogs: appendAudit(prev, 'PM & BAST', 'Tambah Template PM', tpl.name),
+    }));
+    showToast(`Template "${tpl.name}" ditambahkan.`);
+  };
+
+  const handleUpdatePmTemplate = (tpl: PmChecklistTemplate) => {
+    setState((prev) => ({
+      ...prev,
+      pmTemplates: prev.pmTemplates.map((t) => (t.id === tpl.id ? tpl : t)),
+      auditLogs: appendAudit(prev, 'PM & BAST', 'Ubah Template PM', tpl.name),
+    }));
+    showToast(`Template "${tpl.name}" diperbarui.`);
+  };
+
+  const handleDeletePmTemplate = (id: string) => {
+    setState((prev) => {
+      const target = prev.pmTemplates.find((t) => t.id === id);
+      return {
+        ...prev,
+        pmTemplates: prev.pmTemplates.filter((t) => t.id !== id),
+        auditLogs: appendAudit(prev, 'PM & BAST', 'Hapus Template PM', target?.name ?? id),
+      };
+    });
+    showToast('Template PM dihapus.');
+  };
+
+  const handleAddPmRecord = (rec: Omit<PmBastRecord, 'id' | 'docNumber' | 'createdAt'>) => {
+    const createdAt = new Date().toISOString();
+    const monthTag = todayISO.slice(0, 7).replace('-', '');
+    setState((prev) => {
+      const seq =
+        prev.pmRecords.filter((r) => r.docNumber.startsWith(`BAST-${monthTag}-`)).length + 1;
+      const docNumber = `BAST-${monthTag}-${String(seq).padStart(3, '0')}`;
+      const nextRec: PmBastRecord = {
+        ...rec,
+        id: `bast-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        docNumber,
+        createdAt,
+      };
+      return {
+        ...prev,
+        pmRecords: [nextRec, ...prev.pmRecords],
+        auditLogs: appendAudit(
+          prev,
+          'PM & BAST',
+          'Buat BAST Digital',
+          `${docNumber} — ${rec.customerName || rec.assetType}`,
+        ),
+      };
+    });
+    showToast('Dokumen PM / BAST Digital berhasil disimpan.');
+  };
+
+  const handleUpdatePmRecord = (rec: PmBastRecord) => {
+    setState((prev) => ({
+      ...prev,
+      pmRecords: prev.pmRecords.map((r) => (r.id === rec.id ? rec : r)),
+      auditLogs: appendAudit(
+        prev,
+        'PM & BAST',
+        'Perbarui BAST Digital',
+        `${rec.docNumber} — ${rec.status}`,
+      ),
+    }));
+    showToast(`Dokumen ${rec.docNumber} diperbarui.`);
+  };
+
+  const handleDeletePmRecord = (id: string) => {
+    setState((prev) => {
+      const target = prev.pmRecords.find((r) => r.id === id);
+      return {
+        ...prev,
+        pmRecords: prev.pmRecords.filter((r) => r.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'PM & BAST',
+          'Hapus BAST Digital',
+          target ? `${target.docNumber} — ${target.customerName || target.assetType}` : id,
+        ),
+      };
+    });
+    showToast('Dokumen PM / BAST dihapus.');
+  };
+
+  // Reimbursement & Kasbon handlers
+  const handleAddExpenseClaim = (claim: Omit<ExpenseClaim, 'id' | 'status' | 'createdAt'>) => {
+    const id = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const createdAt = new Date().toISOString();
+    setState((prev) => {
+      const emp = prev.employees.find((e) => e.id === claim.employeeId);
+      return {
+        ...prev,
+        expenseClaims: [{ ...claim, id, status: 'Menunggu', createdAt }, ...prev.expenseClaims],
+        auditLogs: appendAudit(
+          prev,
+          'Reimbursement',
+          'Ajukan Klaim',
+          `${emp?.name ?? claim.employeeId} — ${claim.type} Rp${claim.amount.toLocaleString('id-ID')}`,
+        ),
+      };
+    });
+    showToast('Pengajuan klaim berhasil dikirim.');
+  };
+
+  const handleUpdateExpenseClaimStatus = (
+    id: string,
+    status: ExpenseClaimStatus,
+    reviewerNote?: string,
+  ) => {
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const target = prev.expenseClaims.find((c) => c.id === id);
+      const emp = target ? prev.employees.find((e) => e.id === target.employeeId) : undefined;
+      return {
+        ...prev,
+        expenseClaims: prev.expenseClaims.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                status,
+                reviewerNote: reviewerNote ?? c.reviewerNote,
+                reviewedAt: status === 'Disetujui' || status === 'Ditolak' ? now : c.reviewedAt,
+                paidAt: status === 'Dibayar' ? now : c.paidAt,
+              }
+            : c,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Reimbursement',
+          `Status Klaim: ${status}`,
+          `${emp?.name ?? id} — ${target?.type ?? ''}`,
+        ),
+      };
+    });
+    showToast(`Status klaim diubah menjadi ${status}.`);
+  };
+
+  const handleDeleteExpenseClaim = (id: string) => {
+    setState((prev) => {
+      const target = prev.expenseClaims.find((c) => c.id === id);
+      return {
+        ...prev,
+        expenseClaims: prev.expenseClaims.filter((c) => c.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Reimbursement',
+          'Hapus Klaim',
+          target ? `${target.type} — ${target.description}` : id,
+        ),
+      };
+    });
+    showToast('Pengajuan klaim dihapus.');
+  };
+
+  // Onboarding & Offboarding handlers
+  const handleAddLifecyclePlan = (plan: Omit<EmployeeLifecyclePlan, 'id' | 'createdAt'>) => {
+    const id = `lc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const createdAt = new Date().toISOString();
+    setState((prev) => {
+      const emp = prev.employees.find((e) => e.id === plan.employeeId);
+      return {
+        ...prev,
+        lifecyclePlans: [{ ...plan, id, createdAt }, ...prev.lifecyclePlans],
+        auditLogs: appendAudit(
+          prev,
+          'Onboarding',
+          `Buat Checklist ${plan.type}`,
+          emp?.name ?? plan.employeeId,
+        ),
+      };
+    });
+    showToast(`Checklist ${plan.type} berhasil dibuat.`);
+  };
+
+  const handleUpdateLifecyclePlan = (plan: EmployeeLifecyclePlan) => {
+    setState((prev) => ({
+      ...prev,
+      lifecyclePlans: prev.lifecyclePlans.map((p) => (p.id === plan.id ? plan : p)),
+    }));
+  };
+
+  const handleDeleteLifecyclePlan = (id: string) => {
+    setState((prev) => {
+      const target = prev.lifecyclePlans.find((p) => p.id === id);
+      const emp = target ? prev.employees.find((e) => e.id === target.employeeId) : undefined;
+      return {
+        ...prev,
+        lifecyclePlans: prev.lifecyclePlans.filter((p) => p.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Onboarding',
+          'Hapus Checklist',
+          `${target?.type ?? ''} — ${emp?.name ?? id}`,
+        ),
+      };
+    });
+    showToast('Checklist dihapus.');
+  };
+
+  // Documents & SOP handlers
+  const handleAddDocument = (doc: Omit<DocumentRecord, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const now = new Date().toISOString();
+    const id = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    setState((prev) => ({
+      ...prev,
+      documents: [{ ...doc, id, createdAt: now, updatedAt: now }, ...prev.documents],
+      auditLogs: appendAudit(prev, 'Dokumen', 'Tambah Dokumen', `${doc.code} — ${doc.title}`),
+    }));
+    showToast(`Dokumen "${doc.title}" ditambahkan.`);
+  };
+
+  const handleUpdateDocument = (doc: DocumentRecord) => {
+    setState((prev) => ({
+      ...prev,
+      documents: prev.documents.map((d) => (d.id === doc.id ? doc : d)),
+      auditLogs: appendAudit(prev, 'Dokumen', 'Perbarui Dokumen', `${doc.code} — ${doc.title}`),
+    }));
+    showToast(`Dokumen "${doc.title}" diperbarui.`);
+  };
+
+  const handleDeleteDocument = (id: string) => {
+    setState((prev) => {
+      const target = prev.documents.find((d) => d.id === id);
+      return {
+        ...prev,
+        documents: prev.documents.filter((d) => d.id !== id),
+        auditLogs: appendAudit(
+          prev,
+          'Dokumen',
+          'Hapus Dokumen',
+          target ? `${target.code} — ${target.title}` : id,
+        ),
+      };
+    });
+    showToast('Dokumen dihapus.');
+  };
+
   // Work task / job schedule handlers (with automatic tool/material stock + movement card sync)
   const handleAddWorkTask = (task: Omit<WorkTask, 'id' | 'createdAt'>) => {
     const id = `task-${Date.now()}`;
@@ -2816,6 +3082,8 @@ export default function App() {
           overdueLoanCount={overdueLoanCount}
           openTicketCount={openTicketCount}
           expiringContractCount={expiringContractCount}
+          pendingReimburseCount={pendingReimburseCount}
+          activeOnboardingCount={activeOnboardingCount}
           role={accessProfile.role}
           rolePermissions={state.rolePermissions}
           currentUser={currentUser}
@@ -3267,6 +3535,154 @@ export default function App() {
                 canEdit={canDo('kpi', 'edit')}
                 canDelete={canDo('kpi', 'delete')}
                 canExport={canDo('kpi', 'export')}
+              />
+            )}
+
+            {activePage === 'pm' && (
+              <PmBastView
+                company={state.company}
+                divisions={state.divisions}
+                employees={state.employees}
+                customersCatalog={state.customersCatalog}
+                workTasks={state.workTasks}
+                templates={state.pmTemplates}
+                records={state.pmRecords}
+                onAddTemplate={guardAction(
+                  'pm',
+                  'create',
+                  handleAddPmTemplate,
+                  'menambah template PM',
+                )}
+                onUpdateTemplate={guardAction(
+                  'pm',
+                  'edit',
+                  handleUpdatePmTemplate,
+                  'mengubah template PM',
+                )}
+                onDeleteTemplate={guardAction(
+                  'pm',
+                  'delete',
+                  handleDeletePmTemplate,
+                  'menghapus template PM',
+                )}
+                onAddRecord={guardAction(
+                  'pm',
+                  'create',
+                  handleAddPmRecord,
+                  'membuat dokumen PM/BAST',
+                )}
+                onUpdateRecord={guardAction(
+                  'pm',
+                  'edit',
+                  handleUpdatePmRecord,
+                  'mengubah dokumen PM/BAST',
+                )}
+                onDeleteRecord={guardAction(
+                  'pm',
+                  'delete',
+                  handleDeletePmRecord,
+                  'menghapus dokumen PM/BAST',
+                )}
+                canCreate={canDo('pm', 'create')}
+                canEdit={canDo('pm', 'edit')}
+                canDelete={canDo('pm', 'delete')}
+                canExport={canDo('pm', 'export')}
+              />
+            )}
+
+            {activePage === 'reimburse' && (
+              <ReimbursementView
+                role={accessProfile.role}
+                activeEmployeeId={
+                  currentUser.role === 'Karyawan' && currentUser.employeeId
+                    ? currentUser.employeeId
+                    : accessProfile.employeeId
+                }
+                employees={state.employees}
+                customersCatalog={state.customersCatalog}
+                workTasks={state.workTasks}
+                claims={state.expenseClaims}
+                onAddClaim={guardAction(
+                  'reimburse',
+                  'create',
+                  handleAddExpenseClaim,
+                  'mengajukan reimbursement',
+                )}
+                onUpdateStatus={guardAction(
+                  'reimburse',
+                  'approve',
+                  handleUpdateExpenseClaimStatus,
+                  'memproses persetujuan reimbursement',
+                )}
+                onDeleteClaim={guardAction(
+                  'reimburse',
+                  'delete',
+                  handleDeleteExpenseClaim,
+                  'menghapus pengajuan reimbursement',
+                )}
+                canCreate={canDo('reimburse', 'create')}
+                canApprove={canDo('reimburse', 'approve')}
+                canDelete={canDo('reimburse', 'delete')}
+                canExport={canDo('reimburse', 'export')}
+              />
+            )}
+
+            {activePage === 'onboarding' && (
+              <OnboardingView
+                companyName={state.company.name}
+                divisions={state.divisions}
+                employees={state.employees}
+                plans={state.lifecyclePlans}
+                onAddPlan={guardAction(
+                  'onboarding',
+                  'create',
+                  handleAddLifecyclePlan,
+                  'membuat checklist onboarding/offboarding',
+                )}
+                onUpdatePlan={guardAction(
+                  'onboarding',
+                  'edit',
+                  handleUpdateLifecyclePlan,
+                  'memperbarui checklist onboarding/offboarding',
+                )}
+                onDeletePlan={guardAction(
+                  'onboarding',
+                  'delete',
+                  handleDeleteLifecyclePlan,
+                  'menghapus checklist onboarding/offboarding',
+                )}
+                canCreate={canDo('onboarding', 'create')}
+                canEdit={canDo('onboarding', 'edit')}
+                canDelete={canDo('onboarding', 'delete')}
+              />
+            )}
+
+            {activePage === 'dokumen' && (
+              <DocumentsView
+                customersCatalog={state.customersCatalog}
+                documents={state.documents}
+                actorName={currentUser.displayName}
+                onAddDocument={guardAction(
+                  'dokumen',
+                  'create',
+                  handleAddDocument,
+                  'menambah dokumen/SOP',
+                )}
+                onUpdateDocument={guardAction(
+                  'dokumen',
+                  'edit',
+                  handleUpdateDocument,
+                  'mengubah dokumen/SOP',
+                )}
+                onDeleteDocument={guardAction(
+                  'dokumen',
+                  'delete',
+                  handleDeleteDocument,
+                  'menghapus dokumen/SOP',
+                )}
+                canCreate={canDo('dokumen', 'create')}
+                canEdit={canDo('dokumen', 'edit')}
+                canDelete={canDo('dokumen', 'delete')}
               />
             )}
 

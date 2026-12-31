@@ -15,6 +15,10 @@ export type NavPage =
   | 'absensi'
   | 'tiket'
   | 'kpi'
+  | 'pm'
+  | 'reimburse'
+  | 'onboarding'
+  | 'dokumen'
   | 'audit'
   | 'rbac';
 
@@ -418,6 +422,10 @@ export type AuditCategory =
   | 'Payroll'
   | 'Tiket & SLA'
   | 'KPI & Kontrak'
+  | 'PM & BAST'
+  | 'Reimbursement'
+  | 'Onboarding'
+  | 'Dokumen'
   | 'Sistem';
 
 export interface AuditLogEntry {
@@ -470,6 +478,121 @@ export interface PagePermission {
 
 export type RolePermissionMatrix = Record<UserRole, Record<NavPage, PagePermission>>;
 
+export type PmCheckResult = 'Baik' | 'Perlu Perhatian' | 'Tidak Ada';
+
+export interface PmChecklistTemplate {
+  id: string;
+  name: string;
+  assetType: string; // e.g., POP / Node, ODP / FO, Router Pelanggan, AC Ruang Server
+  description: string;
+  items: string[];
+}
+
+export interface PmChecklistEntry {
+  id: string;
+  label: string;
+  result: PmCheckResult;
+  note: string;
+}
+
+export interface PmBastRecord {
+  id: string;
+  docNumber: string; // BAST-YYYYMM-NNN
+  date: string; // YYYY-MM-DD
+  templateId?: string;
+  templateName: string;
+  assetType: string;
+  taskId?: string;
+  customerName: string;
+  customerPic: string;
+  location: string;
+  divisionId: string;
+  technicianIds: string[];
+  summary: string;
+  checklist: PmChecklistEntry[];
+  status: 'Draft' | 'Selesai';
+  techSignatureDataUrl?: string;
+  customerSignatureDataUrl?: string;
+  signedAt?: string;
+  createdAt: string;
+}
+
+export type ExpenseClaimType =
+  | 'BBM'
+  | 'Tol & Parkir'
+  | 'Makan Lembur'
+  | 'Akomodasi'
+  | 'Material Darurat'
+  | 'Kasbon'
+  | 'Lainnya';
+
+export type ExpenseClaimStatus = 'Menunggu' | 'Disetujui' | 'Ditolak' | 'Dibayar';
+
+export interface ExpenseClaim {
+  id: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD
+  type: ExpenseClaimType;
+  amount: number;
+  description: string;
+  taskId?: string;
+  customerName?: string;
+  receiptDataUrl?: string;
+  status: ExpenseClaimStatus;
+  reviewerNote?: string;
+  createdAt: string;
+  reviewedAt?: string;
+  paidAt?: string;
+}
+
+export type LifecycleType = 'Onboarding' | 'Offboarding';
+
+export interface LifecycleChecklistItem {
+  id: string;
+  category: string;
+  label: string;
+  pic: string;
+  done: boolean;
+  doneDate?: string;
+}
+
+export interface EmployeeLifecyclePlan {
+  id: string;
+  employeeId: string;
+  type: LifecycleType;
+  effectiveDate: string; // YYYY-MM-DD
+  note: string;
+  items: LifecycleChecklistItem[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type DocumentCategory =
+  | 'SOP NOC'
+  | 'SOP Lapangan'
+  | 'Form K3'
+  | 'Topologi Jaringan'
+  | 'Panduan Perangkat'
+  | 'Kontrak & SLA Pelanggan'
+  | 'Lainnya';
+
+export interface DocumentRecord {
+  id: string;
+  code: string;
+  title: string;
+  category: DocumentCategory;
+  version: string;
+  customerName?: string;
+  summary: string;
+  content: string;
+  externalUrl?: string;
+  attachmentName?: string;
+  attachmentDataUrl?: string;
+  updatedBy: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
 export interface AppState {
   version: number;
   company: CompanyProfile;
@@ -499,4 +622,9 @@ export interface AppState {
   employeeCertifications: EmployeeCertification[];
   kpiEvaluations: KpiEvaluation[];
   incidentTickets: IncidentTicket[];
+  pmTemplates: PmChecklistTemplate[];
+  pmRecords: PmBastRecord[];
+  expenseClaims: ExpenseClaim[];
+  lifecyclePlans: EmployeeLifecyclePlan[];
+  documents: DocumentRecord[];
 }

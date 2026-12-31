@@ -1,6 +1,7 @@
 import { AccessProfile, AppState, Division, WorkTask } from '../types';
 import {
   ACCESS_PROFILE_KEY,
+  cloneDefaultPmTemplates,
   cloneDefaultShiftRosterPresets,
   cloneDefaultTaskRoutinePresets,
   createInitialState,
@@ -131,6 +132,14 @@ export function loadAppState(): AppState {
         : [],
       kpiEvaluations: Array.isArray(parsed.kpiEvaluations) ? parsed.kpiEvaluations : [],
       incidentTickets: Array.isArray(parsed.incidentTickets) ? parsed.incidentTickets : [],
+      pmTemplates:
+        Array.isArray(parsed.pmTemplates) && parsed.pmTemplates.length > 0
+          ? parsed.pmTemplates
+          : cloneDefaultPmTemplates(),
+      pmRecords: Array.isArray(parsed.pmRecords) ? parsed.pmRecords : [],
+      expenseClaims: Array.isArray(parsed.expenseClaims) ? parsed.expenseClaims : [],
+      lifecyclePlans: Array.isArray(parsed.lifecyclePlans) ? parsed.lifecyclePlans : [],
+      documents: Array.isArray(parsed.documents) ? parsed.documents : [],
     };
   } catch {
     return createInitialState();
@@ -225,6 +234,14 @@ export function parseBackupFile(text: string): AppState | null {
         : [],
       kpiEvaluations: Array.isArray(parsed.kpiEvaluations) ? parsed.kpiEvaluations : [],
       incidentTickets: Array.isArray(parsed.incidentTickets) ? parsed.incidentTickets : [],
+      pmTemplates:
+        Array.isArray(parsed.pmTemplates) && parsed.pmTemplates.length > 0
+          ? parsed.pmTemplates
+          : cloneDefaultPmTemplates(),
+      pmRecords: Array.isArray(parsed.pmRecords) ? parsed.pmRecords : [],
+      expenseClaims: Array.isArray(parsed.expenseClaims) ? parsed.expenseClaims : [],
+      lifecyclePlans: Array.isArray(parsed.lifecyclePlans) ? parsed.lifecyclePlans : [],
+      documents: Array.isArray(parsed.documents) ? parsed.documents : [],
     };
   } catch {
     return null;

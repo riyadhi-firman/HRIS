@@ -5,6 +5,7 @@ import {
   GeofenceSettings,
   Holiday,
   PayrollSettings,
+  PmChecklistTemplate,
   ShiftRosterPreset,
   TaskRoutinePreset,
 } from '../types';
@@ -13,7 +14,7 @@ import { cloneDefaultRolePermissions } from '../utils/rbac';
 export const LEGACY_STORAGE_KEY = 'kelolakerja_hr_roster_v1';
 export const STORAGE_KEY = 'kelolakerja_hr_roster_clean_v1';
 export const ACCESS_PROFILE_KEY = 'kelolakerja_access_profile_v1';
-export const CURRENT_DATA_VERSION = 10;
+export const CURRENT_DATA_VERSION = 11;
 
 export const DEFAULT_GEOFENCE_SETTINGS: GeofenceSettings = {
   enabled: false,
@@ -255,6 +256,66 @@ export const INITIAL_EMPLOYEES: Employee[] = [];
 
 export const INITIAL_HOLIDAYS: Holiday[] = [];
 
+export const DEFAULT_PM_TEMPLATES: PmChecklistTemplate[] = [
+  {
+    id: 'pmt-pop',
+    name: 'Preventive Maintenance POP / Node',
+    assetType: 'POP / Node',
+    description: 'Pemeriksaan rutin perangkat core, daya, grounding, dan kebersihan rack di POP/Node.',
+    items: [
+      'Cek kondisi fisik rack, pintu terkunci, dan kerapian kabel patchcord',
+      'Cek tegangan listrik PLN & status UPS / baterai backup',
+      'Cek suhu ruang server dan fungsi exhaust / pendingin',
+      'Cek lampu indikator OLT / Switch Core / Router tidak ada alarm',
+      'Cek grounding panel dan kebersihan filter debu perangkat',
+      'Dokumentasi foto sebelum & sesudah pemeriksaan',
+    ],
+  },
+  {
+    id: 'pmt-odp',
+    name: 'Preventive Maintenance ODP / Kabel FO',
+    assetType: 'ODP / FO',
+    description: 'Inspeksi redaman optik, kebersihan konektor, dan keamanan box ODP lapangan.',
+    items: [
+      'Cek kondisi fisik box ODP, segel, dan kekencangan bracket tiang',
+      'Ukur redaman optik (dBm) pada port distribusi menggunakan OPM',
+      'Bersihkan konektor SC/UPC/APC dan rapikan dropcore pelanggan',
+      'Pastikan tidak ada tekukan tajam (macro bending) pada kabel FO',
+      'Cek label pelanggan & port masih terbaca jelas',
+    ],
+  },
+  {
+    id: 'pmt-cpe',
+    name: 'PM Router / Perangkat Pelanggan (CPE)',
+    assetType: 'Router Pelanggan',
+    description: 'Pengecekan performa koneksi, adaptor, dan konfigurasi backup router di lokasi pelanggan.',
+    items: [
+      'Cek sinyal optik ONT / status link WAN dan interface LAN',
+      'Cek suhu perangkat, adaptor daya, dan kestabilan kelistrikan',
+      'Uji kecepatan (speedtest), ping gateway, dan DNS resolusi',
+      'Backup konfigurasi terbaru dan verifikasi firmware perangkat',
+      'Konfirmasi layanan normal bersama PIC pelanggan',
+    ],
+  },
+  {
+    id: 'pmt-ac',
+    name: 'PM AC Ruang Server / Shelter',
+    assetType: 'AC Ruang Server',
+    description: 'Perawatan unit pendingin ruang server untuk menjaga suhu operasional optimal.',
+    items: [
+      'Cek suhu aktual ruang server (standar 18°C – 24°C)',
+      'Bersihkan filter udara unit indoor dan saluran pembuangan air',
+      'Cek kondisi unit outdoor, kipas kondensor, dan tekanan freon',
+      'Cek fungsi pergantian otomatis AC utama & AC backup (jika ada)',
+      'Pastikan tidak ada kebocoran air di dekat rack perangkat',
+    ],
+  },
+];
+
+export function cloneDefaultPmTemplates(): PmChecklistTemplate[] {
+  return DEFAULT_PM_TEMPLATES.map((t) => ({ ...t, items: [...t.items] }));
+}
+
 export function createInitialState(): AppState {
   return {
     version: CURRENT_DATA_VERSION,
@@ -302,5 +363,10 @@ export function createInitialState(): AppState {
     employeeCertifications: [],
     kpiEvaluations: [],
     incidentTickets: [],
+    pmTemplates: cloneDefaultPmTemplates(),
+    pmRecords: [],
+    expenseClaims: [],
+    lifecyclePlans: [],
+    documents: [],
   };
 }

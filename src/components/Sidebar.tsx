@@ -8,7 +8,9 @@ import {
   CalendarDays,
   CalendarOff,
   ClipboardCheck,
+  ClipboardList,
   Database,
+  FolderOpen,
   History,
   LayoutDashboard,
   LifeBuoy,
@@ -16,8 +18,10 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  Receipt,
   Repeat,
   ShieldCheck,
+  UserCheck,
   UserCircle2,
   Users,
   Wallet,
@@ -113,6 +117,24 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         roles: ['Admin', 'Supervisor', 'Karyawan'],
       },
       {
+        id: 'pm',
+        label: 'PM & BAST Digital',
+        title: 'Preventive Maintenance & BAST Digital',
+        subtitle:
+          'Checklist pemeliharaan POP/ODP/CPE/AC, tanda tangan digital teknisi & pelanggan, serta cetak berita acara',
+        icon: ClipboardList,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'reimburse',
+        label: 'Reimbursement',
+        title: 'Reimbursement, Kasbon & Biaya Lapangan',
+        subtitle:
+          'Ajukan dan setujui klaim BBM, tol, makan lembur, material darurat, dan kasbon dengan foto struk',
+        icon: Receipt,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
         id: 'payroll',
         label: 'Rekap Payroll',
         title: 'Rekap Lembur & Estimasi Payroll',
@@ -153,6 +175,15 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         icon: Repeat,
         roles: ['Admin', 'Supervisor'],
       },
+      {
+        id: 'dokumen',
+        label: 'Dokumen & SOP',
+        title: 'Manajemen Dokumen, SOP & Topologi',
+        subtitle:
+          'Pustaka terpusat SOP NOC/lapangan, form K3, panduan perangkat, topologi, dan arsip kontrak pelanggan',
+        icon: FolderOpen,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
     ],
   },
   {
@@ -173,6 +204,15 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle: 'Kelola data personel, penempatan divisi, dan kuota cuti tahunan',
         icon: Users,
         roles: ['Admin'],
+      },
+      {
+        id: 'onboarding',
+        label: 'Onboarding',
+        title: 'Onboarding & Offboarding Karyawan',
+        subtitle:
+          'Checklist terstruktur karyawan masuk & keluar: seragam, akun, alat kerja, K3, dan arsip kontrak',
+        icon: UserCheck,
+        roles: ['Admin', 'Supervisor'],
       },
       {
         id: 'kpi',
@@ -244,6 +284,8 @@ interface SidebarProps {
   overdueLoanCount: number;
   openTicketCount?: number;
   expiringContractCount?: number;
+  pendingReimburseCount?: number;
+  activeOnboardingCount?: number;
   role: UserRole;
   rolePermissions: RolePermissionMatrix;
   currentUser: UserAccount;
@@ -270,6 +312,8 @@ interface SidebarContentProps {
   overdueLoanCount: number;
   openTicketCount?: number;
   expiringContractCount?: number;
+  pendingReimburseCount?: number;
+  activeOnboardingCount?: number;
   role: UserRole;
   rolePermissions: RolePermissionMatrix;
   currentUser: UserAccount;
@@ -297,6 +341,8 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   overdueLoanCount,
   openTicketCount = 0,
   expiringContractCount = 0,
+  pendingReimburseCount = 0,
+  activeOnboardingCount = 0,
   role,
   rolePermissions,
   currentUser,
@@ -314,6 +360,12 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     }
     if (id === 'tiket' && openTicketCount > 0) {
       return { count: openTicketCount, tone: 'rose' };
+    }
+    if (id === 'reimburse' && pendingReimburseCount > 0) {
+      return { count: pendingReimburseCount, tone: 'amber' };
+    }
+    if (id === 'onboarding' && activeOnboardingCount > 0) {
+      return { count: activeOnboardingCount, tone: 'amber' };
     }
     if (id === 'kpi' && expiringContractCount > 0) {
       return { count: expiringContractCount, tone: 'amber' };
@@ -577,6 +629,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   overdueLoanCount,
   openTicketCount = 0,
   expiringContractCount = 0,
+  pendingReimburseCount = 0,
+  activeOnboardingCount = 0,
   role,
   rolePermissions,
   currentUser,
@@ -642,6 +696,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           overdueLoanCount={overdueLoanCount}
           openTicketCount={openTicketCount}
           expiringContractCount={expiringContractCount}
+          pendingReimburseCount={pendingReimburseCount}
+          activeOnboardingCount={activeOnboardingCount}
           role={role}
           rolePermissions={rolePermissions}
           currentUser={currentUser}
@@ -680,6 +736,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               overdueLoanCount={overdueLoanCount}
               openTicketCount={openTicketCount}
               expiringContractCount={expiringContractCount}
+              pendingReimburseCount={pendingReimburseCount}
+              activeOnboardingCount={activeOnboardingCount}
               role={role}
               rolePermissions={rolePermissions}
               currentUser={currentUser}
