@@ -1,0 +1,266 @@
+import type { ApprovalStepRecord, RequestApprovalStatus, UserRole } from './core';
+
+/**
+ * Shift / schedule cell codes matching the spreadsheet matrix:
+ * ''  = Masuk Reguler (blank white cell)
+ * '1' = Shift 1 (Pagi)
+ * '2' = Shift 2 (Siang)
+ * '3' = Shift 3 (Malam)
+ * 'L' = Libur
+ * 'M' = Masuk / Piket Hari Libur
+ * 'C' = Cuti (auto-synced from approved LeaveRequest)
+ * 'S' = Sakit
+ * 'I' = Izin
+ */
+export type ShiftCode = '' | '1' | '2' | '3' | 'L' | 'M' | 'C' | 'S' | 'I';
+
+export type LeaveType = 'Cuti Tahunan' | 'Sakit' | 'Izin Khusus' | 'Cuti Penting';
+export type LeaveStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
+
+export type AttendanceStatus =
+  | 'Hadir'
+  | 'Terlambat'
+  | 'Sakit'
+  | 'Izin'
+  | 'Cuti'
+  | 'Alpha'
+  | 'Libur';
+
+export interface Division {
+  id: string;
+  code: string;
+  name: string;
+  level: 1 | 2 | 3; // 1 = Divisi Utama, 2 = Sub-Divisi / Departemen, 3 = Tim / Seksi / Unit
+  parentId: string | null; // null untuk Level 1
+  headEmployeeId: string;
+  color: string;
+  order: number;
+  description: string;
+}
+
+export interface Employee {
+  id: string;
+  nik: string;
+  name: string;
+  divisionId: string;
+  position: string;
+  phone: string;
+  email: string;
+  joinDate: string;
+  shiftPattern: 'Reguler' | 'Shift 1-2-3' | 'Shift 2 Tetap';
+  annualLeaveQuota: number;
+  status: 'Aktif' | 'Nonaktif';
+  highlighted: boolean; // Green cell highlight matching screenshot rows 7, 8, 12
+  order: number;
+  appRole?: UserRole;
+  contractType?: 'PKWTT' | 'PKWT' | 'Magang' | 'Freelance';
+  contractStartDate?: string; // YYYY-MM-DD
+  contractEndDate?: string; // YYYY-MM-DD
+}
+
+export interface EmployeeCertification {
+  id: string;
+  employeeId: string;
+  name: string;
+  issuer: string;
+  certNumber: string;
+  issueDate: string; // YYYY-MM-DD
+  expiryDate: string; // YYYY-MM-DD
+  note?: string;
+}
+
+export interface KpiEvaluation {
+  id: string;
+  employeeId: string;
+  monthKey: string; // YYYY-MM
+  manualScoreAdjustment: number; // -30 to +20
+  note: string;
+  recognitionType?: 'Apresiasi' | 'Catatan' | 'SP1' | 'SP2' | 'SP3';
+  updatedAt: string;
+}
+
+export interface Holiday {
+  date: string; // YYYY-MM-DD
+  name: string;
+}
+
+export interface LeaveRequest {
+  id: string;
+  employeeId: string;
+  type: LeaveType;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  days: number;
+  reason: string;
+  status: LeaveStatus;
+  createdAt: string;
+  reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
+}
+
+export interface AttendanceRecord {
+  employeeId: string;
+  date: string; // YYYY-MM-DD
+  status: AttendanceStatus;
+  checkIn: string; // HH:mm or ''
+  checkOut: string; // HH:mm or ''
+  note: string;
+  checkInPhotoDataUrl?: string;
+  checkOutPhotoDataUrl?: string;
+  checkInLat?: number;
+  checkInLng?: number;
+  checkInAccuracy?: number;
+  checkInDistanceM?: number;
+  checkOutLat?: number;
+  checkOutLng?: number;
+  checkOutAccuracy?: number;
+  checkOutDistanceM?: number;
+  checkInLocationLabel?: string;
+  checkOutLocationLabel?: string;
+}
+
+export interface GeofenceLocation {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  /** Empty or undefined means all employees are allowed to check in here. */
+  allowedEmployeeIds?: string[];
+}
+
+export interface GeofenceSettings {
+  enabled: boolean;
+  label: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  locations?: GeofenceLocation[];
+}
+
+export interface WorkHourSlot {
+  label?: string; // custom display name
+  start: string; // HH:mm
+  end: string; // HH:mm
+}
+
+export interface WorkHourSettings {
+  lateToleranceMinutes: number;
+  reguler: WorkHourSlot;
+  shift1: WorkHourSlot;
+  shift2: WorkHourSlot;
+  shift3: WorkHourSlot;
+  piket: WorkHourSlot;
+}
+
+export interface AttendanceCorrectionRequest {
+  id: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD
+  requestedStatus: AttendanceStatus;
+  requestedCheckIn: string; // HH:mm or ''
+  requestedCheckOut: string; // HH:mm or ''
+  reason: string;
+  status: RequestApprovalStatus;
+  createdAt: string;
+  reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
+}
+
+/**
+ * Schedules stored as:
+ * schedules["YYYY-MM"][employeeId][dayNumberString] = ShiftCode
+ */
+export type ScheduleMap = Record<string, Record<string, Record<string, ShiftCode>>>;
+
+/**
+ * Attendance stored as:
+ * attendance["YYYY-MM-DD"][employeeId] = AttendanceRecord
+ */
+export type AttendanceMap = Record<string, Record<string, AttendanceRecord>>;
+
+export interface PayrollSettings {
+  defaultBaseSalary: number;
+  dailyWorkHours: number;
+  overtimeHourlyRate: number;
+  holidayDutyBonus: number;
+  latePenaltyPerDay: number;
+  alphaPenaltyPerDay: number;
+}
+
+export interface EmployeeSalaryOverride {
+  baseSalary?: number;
+  overtimeHourlyRate?: number;
+  holidayDutyBonus?: number;
+}
+
+export interface OvertimeRequest {
+  id: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD
+  hours: number;
+  reason: string;
+  customerPoId?: string;
+  status: RequestApprovalStatus;
+  createdAt: string;
+  reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
+}
+
+export interface ShiftSwapRequest {
+  id: string;
+  requesterId: string;
+  targetEmployeeId: string;
+  date: string; // YYYY-MM-DD
+  requesterShift: ShiftCode;
+  targetShift: ShiftCode;
+  reason: string;
+  status: RequestApprovalStatus;
+  createdAt: string;
+  reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
+}
+
+export type ShiftRosterPresetMode = 'sequence' | 'weekday-fixed' | 'weekday-piket';
+export type ShiftRosterCoverageMode = 'none' | '2shift' | '3shift' | 'weekend-piket';
+
+export interface ShiftRosterPreset {
+  id: string;
+  name: string;
+  divisionGroup: string;
+  description: string;
+  mode: ShiftRosterPresetMode;
+  sequence: ShiftCode[];
+  staggerStep: number;
+  coverageMode: ShiftRosterCoverageMode;
+}
+
+export type LifecycleType = 'Onboarding' | 'Offboarding';
+
+export interface LifecycleChecklistItem {
+  id: string;
+  category: string;
+  label: string;
+  pic: string;
+  done: boolean;
+  doneDate?: string;
+}
+
+export interface EmployeeLifecyclePlan {
+  id: string;
+  employeeId: string;
+  type: LifecycleType;
+  effectiveDate: string; // YYYY-MM-DD
+  note: string;
+  items: LifecycleChecklistItem[];
+  createdAt: string;
+  updatedAt?: string;
+}

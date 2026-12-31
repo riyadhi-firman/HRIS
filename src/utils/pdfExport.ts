@@ -4,6 +4,8 @@ import {
   Division,
   Employee,
   Holiday,
+  IncidentTicket,
+  PmBastRecord,
   PurchaseOrder,
   ShiftCode,
   StockOpnameRecord,
@@ -897,4 +899,182 @@ export function exportStockOpnamePdf(params: {
 
   doc.save(`${sanitizeFilenamePart(record.opnameNumber)}.pdf`);
 }
+
+export function exportCustomerMonthlySlaPmPdf(params: {
+  companyName: string;
+  customerName: string;
+  monthKey: string; // YYYY-MM or 'all'
+  tickets: IncidentTicket[];
+  pmRecords: PmBastRecord[];
+}): void {
+  const { companyName, customerName, monthKey, tickets, pmRecords } = params;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 14;
+
+  const targetKey = customerName.trim().toLowerCase();
+  const custTickets = tickets.filter(
+    (t) =>
+      t.customerName.trim().toLowerCase() === targetKey &&
+      (monthKey === 'all' || t.reportedAt.startsWith(monthKey)),
+  );
+  const custPm = pmRecords.filter(
+    (p) =>
+      p.customerName.trim().toLowerCase() === targetKey &&
+      (monthKey === 'all' || p.date.startsWith(monthKey)),
+  );
+
+  // Header
+  doc.setFillColor(...NAVY);
+  doc.rect(0, 0, pageWidth, 28, 'F');
+  doc.setTextColor(...WHITE);
+  doc.setFontSize(14);
+  doc.setFont('helvetica', 'bold');
+  doc.text('LAPORAN SLA & PREVENTIVE MAINTENANCE', marginX, 12);
+  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'normal');
+  const periodLabel =
+    monthKey === 'all'
+      ? 'Seluruh Periode'
+      : (() => {
+          const [y, m] = monthKey.split('-').map(Number);
+          return `${MONTH_NAMES_TITLE_ID[(m || 1) - 1] ?? ''} ${y}`;
+        })();
+  doc.text(`${companyName}  |  Periode: ${periodLabel}`, marginX, 19);
+  doc.text(`Pelanggan: ${customerName}`, marginX, 24);
+
+  // KPI Calculation
+  let totalDowntimeMin = 0;
+  let resolvedCount = 0;
+  let metSlaCount = 0;
+  custTickets.forEach((t) => {
+    if (t.resolvedAt && t.reportedAt) {
+      const s = new Date(t.reportedAt).getTime();
+      const e = new Date(t.resolvedAt).getTime();
+      if (Number.isFinite(s) && Number.isFinite(e) && e >= s) {
+        const diff = Math.round((e - s) / 60000);
+        totalDowntimeMin += diff;
+        resolvedCount++;
+        if (diff <= t.slaTargetMinutes) metSlaCount++;
+      }
+    }
+  });
+  const avgMttr = resolvedCount > 0 ? Math.round(totalDowntimeMin / resolvedCount) : null;
+  const slaPct = resolvedCount > 0 ? Math.round((metSlaCount / resolvedCount) * 100) : null;
+  const uptimePct = Math.max(0, Math.min(100, ((43200 - totalDowntimeMin) / 43200) * 100)).toFixed(2);
+  const fmtDur = (m: number | null) => {
+    if (m === null) return '-';
+    if (m < 60) return `${m} mnt`;
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem === 0 ? `${h} jam` : `${h}j ${rem}m`;
+  };
+
+  // Summary boxes
+  const yStart = 35;
+  const boxW = (pageWidth - marginX * 2 - 9) / 4;
+  const cards = [
+    { label: 'TOTAL INSIDEN', value: String(custTickets.length) },
+    { label: 'EST. UPTIME (30 HARI)', value: `${uptimePct}%` },
+    { label: 'RATA-RATA MTTR', value: fmtDur(avgMttr) },
+    { label: 'KEPATUHAN SLA', value: slaPct === null ? '-' : `${slaPct}%` },
+  ];
+  cards.forEach((c, idx) => {
+    const x = marginX + idx * (boxW + 3);
+    doc.setFillColor(...SLATE_BG);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, yStart, boxW, 18, 2, 2, 'FD');
+    doc.setFontSize(6.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...MUTED);
+    doc.text(c.label, x + 3.5, yStart + 6);
+    doc.setFontSize(12);
+    doc.setTextColor(...NAVY);
+    doc.text(c.value, x + 3.5, yStart + 14);
+  });
+
+  // Ticket table
+  let currentY = yStart + 26;
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(...BLACK);
+  doc.text(`1. Riwayat Insiden & Tiket Gangguan (${custTickets.length})`, marginX, currentY);
+
+  autoTable(doc, {
+    startY: currentY + 3,
+    margin: { left: marginX, right: marginX },
+    head: [['No. Tiket', 'Waktu Lapor', 'Severity', 'Judul Gangguan', 'Status', 'MTTR']],
+    body:
+      custTickets.length === 0
+        ? [['-', '-', '-', 'Tidak ada tiket gangguan pada periode ini.', '-', '-']]
+        : custTickets.map((t) => {
+            const mttr =
+              t.resolvedAt && t.reportedAt
+                ? Math.max(
+                    0,
+                    Math.round(
+                      (new Date(t.resolvedAt).getTime() - new Date(t.reportedAt).getTime()) /
+                        60000,
+                    ),
+                  )
+                : null;
+            return [
+              t.ticketNumber,
+              t.reportedAt.replace('T', ' ').slice(0, 16),
+              t.severity,
+              t.title,
+              t.status,
+              fmtDur(mttr),
+            ];
+          }),
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 7.5 },
+    bodyStyles: { fontSize: 7.5, textColor: BLACK },
+    alternateRowStyles: { fillColor: SLATE_BG },
+  });
+
+  currentY = getDocMeta(doc).finalY + 10;
+  if (currentY > 235) {
+    doc.addPage();
+    currentY = 20;
+  }
+
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(...BLACK);
+  doc.text(`2. Riwayat Preventive Maintenance & BAST (${custPm.length})`, marginX, currentY);
+
+  autoTable(doc, {
+    startY: currentY + 3,
+    margin: { left: marginX, right: marginX },
+    head: [['No. BAST', 'Tanggal', 'Tipe Aset / Lokasi', 'Ringkasan', 'Status']],
+    body:
+      custPm.length === 0
+        ? [['-', '-', '-', 'Belum ada catatan PM / BAST pada periode ini.', '-']]
+        : custPm.map((p) => [
+            p.docNumber,
+            formatDisplayDateID(p.date),
+            `${p.assetType}${p.location ? ` · ${p.location}` : ''}`,
+            p.summary || p.templateName,
+            p.status,
+          ]),
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 7.5 },
+    bodyStyles: { fontSize: 7.5, textColor: BLACK },
+    alternateRowStyles: { fillColor: SLATE_BG },
+  });
+
+  const footerY = doc.internal.pageSize.getHeight() - 10;
+  doc.setFontSize(7);
+  doc.setFont('helvetica', 'italic');
+  doc.setTextColor(...MUTED);
+  doc.text(
+    `Dicetak oleh ${companyName} pada ${new Date().toLocaleDateString('id-ID')} · Laporan SLA & PM Pelanggan`,
+    marginX,
+    footerY,
+  );
+
+  doc.save(
+    `laporan-sla-pm-${sanitizeFilenamePart(customerName)}-${monthKey}.pdf`,
+  );
+}
+
 

@@ -159,6 +159,8 @@ function normalizeWorkTasks(tasks: unknown): WorkTask[] {
       customerSignatureDataUrl:
         typeof t.customerSignatureDataUrl === 'string' ? t.customerSignatureDataUrl : undefined,
       signedAt: typeof t.signedAt === 'string' ? t.signedAt : undefined,
+      nocRequestId: typeof t.nocRequestId === 'string' ? t.nocRequestId : undefined,
+      nocRequestNumber: typeof t.nocRequestNumber === 'string' ? t.nocRequestNumber : undefined,
       createdAt: typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString(),
       updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : undefined,
     };
@@ -200,6 +202,7 @@ export function loadAppState(): AppState {
       shiftSwapRequests: Array.isArray(parsed.shiftSwapRequests) ? parsed.shiftSwapRequests : [],
       attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
       workTasks: normalizeWorkTasks(parsed.workTasks),
+      nocJobRequests: Array.isArray(parsed.nocJobRequests) ? parsed.nocJobRequests : [],
       toolsMaterialsCatalog: Array.isArray(parsed.toolsMaterialsCatalog)
         ? parsed.toolsMaterialsCatalog
         : [],
@@ -221,6 +224,20 @@ export function loadAppState(): AppState {
       customersCatalog: Array.isArray(parsed.customersCatalog)
         ? parsed.customersCatalog
         : [],
+      customerAssets: Array.isArray(parsed.customerAssets)
+        ? parsed.customerAssets
+        : [],
+      fleetVehicles: Array.isArray(parsed.fleetVehicles) ? parsed.fleetVehicles : [],
+      fleetLogs: Array.isArray(parsed.fleetLogs) ? parsed.fleetLogs : [],
+      networkNodes: Array.isArray(parsed.networkNodes) ? parsed.networkNodes : [],
+      ipSubnets: Array.isArray(parsed.ipSubnets) ? parsed.ipSubnets : [],
+      ipAllocations: Array.isArray(parsed.ipAllocations) ? parsed.ipAllocations : [],
+      rmaClaims: Array.isArray(parsed.rmaClaims) ? parsed.rmaClaims : [],
+      cashTransactions: Array.isArray(parsed.cashTransactions) ? parsed.cashTransactions : [],
+      upstreamVendors: Array.isArray(parsed.upstreamVendors) ? parsed.upstreamVendors : [],
+      upstreamOutages: Array.isArray(parsed.upstreamOutages) ? parsed.upstreamOutages : [],
+      hsePermits: Array.isArray(parsed.hsePermits) ? parsed.hsePermits : [],
+      hseIncidents: Array.isArray(parsed.hseIncidents) ? parsed.hseIncidents : [],
       boqRecords: Array.isArray(parsed.boqRecords) ? parsed.boqRecords : [],
       quotations: Array.isArray(parsed.quotations) ? parsed.quotations : [],
       customerPos: Array.isArray(parsed.customerPos) ? parsed.customerPos : [],
@@ -320,6 +337,7 @@ export function parseBackupFile(text: string): AppState | null {
       shiftSwapRequests: Array.isArray(parsed.shiftSwapRequests) ? parsed.shiftSwapRequests : [],
       attendance: parsed.attendance && typeof parsed.attendance === 'object' ? parsed.attendance : {},
       workTasks: normalizeWorkTasks(parsed.workTasks),
+      nocJobRequests: Array.isArray(parsed.nocJobRequests) ? parsed.nocJobRequests : [],
       toolsMaterialsCatalog: Array.isArray(parsed.toolsMaterialsCatalog)
         ? parsed.toolsMaterialsCatalog
         : [],
@@ -341,6 +359,20 @@ export function parseBackupFile(text: string): AppState | null {
       customersCatalog: Array.isArray(parsed.customersCatalog)
         ? parsed.customersCatalog
         : [],
+      customerAssets: Array.isArray(parsed.customerAssets)
+        ? parsed.customerAssets
+        : [],
+      fleetVehicles: Array.isArray(parsed.fleetVehicles) ? parsed.fleetVehicles : [],
+      fleetLogs: Array.isArray(parsed.fleetLogs) ? parsed.fleetLogs : [],
+      networkNodes: Array.isArray(parsed.networkNodes) ? parsed.networkNodes : [],
+      ipSubnets: Array.isArray(parsed.ipSubnets) ? parsed.ipSubnets : [],
+      ipAllocations: Array.isArray(parsed.ipAllocations) ? parsed.ipAllocations : [],
+      rmaClaims: Array.isArray(parsed.rmaClaims) ? parsed.rmaClaims : [],
+      cashTransactions: Array.isArray(parsed.cashTransactions) ? parsed.cashTransactions : [],
+      upstreamVendors: Array.isArray(parsed.upstreamVendors) ? parsed.upstreamVendors : [],
+      upstreamOutages: Array.isArray(parsed.upstreamOutages) ? parsed.upstreamOutages : [],
+      hsePermits: Array.isArray(parsed.hsePermits) ? parsed.hsePermits : [],
+      hseIncidents: Array.isArray(parsed.hseIncidents) ? parsed.hseIncidents : [],
       boqRecords: Array.isArray(parsed.boqRecords) ? parsed.boqRecords : [],
       quotations: Array.isArray(parsed.quotations) ? parsed.quotations : [],
       customerPos: Array.isArray(parsed.customerPos) ? parsed.customerPos : [],

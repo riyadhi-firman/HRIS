@@ -4,9 +4,11 @@ import {
   CalendarClock,
   Check,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
   Eye,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Hash,
@@ -24,14 +26,17 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CustomerInstalledAsset,
   CustomerItem,
   CustomerPoRecord,
   CustomerSegment,
   CustomerStatus,
   Division,
   Employee,
+  IncidentTicket,
   PmBastRecord,
   ProjectInvoiceRecord,
+  ToolMaterialItem,
   WorkTask,
 } from '../types';
 import { downloadCSV, formatDisplayDateID } from '../utils/date';
@@ -43,12 +48,18 @@ import {
 } from '../utils/masterExcel';
 import { buildMailtoUrl, buildWhatsAppUrl } from '../utils/messaging';
 import { formatRupiah } from '../utils/payroll';
+import { exportCustomerMonthlySlaPmPdf } from '../utils/pdfExport';
 import { computeEffectiveInvoiceStatus, diffDaysISO } from '../utils/sales';
+import { CustomerAssetsPanel } from './CustomerAssetsPanel';
 
 interface CustomersViewProps {
+  companyName?: string;
   customersCatalog: CustomerItem[];
   workTasks: WorkTask[];
   pmRecords?: PmBastRecord[];
+  incidentTickets?: IncidentTicket[];
+  customerAssets?: CustomerInstalledAsset[];
+  toolsCatalog?: ToolMaterialItem[];
   customerPos?: CustomerPoRecord[];
   projectInvoices?: ProjectInvoiceRecord[];
   divisions: Division[];
@@ -73,149 +84,32 @@ interface CustomersViewProps {
       profile?: Omit<CustomerItem, 'id' | 'name' | 'pic' | 'address' | 'service'>;
     },
   ) => void;
+  onAddCustomerAsset?: (asset: Omit<CustomerInstalledAsset, 'id' | 'createdAt'>) => void;
+  onUpdateCustomerAsset?: (asset: CustomerInstalledAsset) => void;
+  onDeleteCustomerAsset?: (assetId: string) => void;
 }
 
-const CUSTOMER_SEGMENTS: CustomerSegment[] = [
-  'Corporate',
-  'ISP / Reseller',
-  'Pemerintahan',
-  'Pendidikan',
-  'UMKM',
-  'Residensial',
-];
-
-const CUSTOMER_STATUSES: CustomerStatus[] = [
-  'Aktif',
-  'Prospek',
-  'Suspend',
-  'Nonaktif',
-];
-
-const STATUS_BADGE_STYLE: Record<CustomerStatus, string> = {
-  Aktif: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  Prospek: 'border-blue-200 bg-blue-50 text-blue-700',
-  Suspend: 'border-amber-200 bg-amber-50 text-amber-800',
-  Nonaktif: 'border-slate-200 bg-slate-100 text-slate-600',
-};
-
-const PAYMENT_TERMS_SUGGESTIONS = ['Pra-bayar', 'COD', 'NET 7', 'NET 14', 'NET 30', 'NET 45'];
-
-interface UnifiedCustomer {
-  key: string;
-  catalogItem: CustomerItem | null;
-  code: string;
-  name: string;
-  segment?: CustomerSegment;
-  status: CustomerStatus;
-  primaryPic: string;
-  pics: string[];
-  phone: string;
-  email: string;
-  picFinance: string;
-  primaryAddress: string;
-  addresses: string[];
-  city: string;
-  mapsUrl: string;
-  services: string[];
-  bandwidth: string;
-  contractNumber: string;
-  contractEndDate: string;
-  daysUntilContractEnd: number | null;
-  monthlyFee: number | null;
-  paymentTerms: string;
-  npwp: string;
-  billingAddress: string;
-  notes: string;
-  isIncomplete: boolean;
-  tasks: WorkTask[];
-  pos: CustomerPoRecord[];
-  invoices: ProjectInvoiceRecord[];
-  totalPoValue: number;
-  unpaidInvoiceAmount: number;
-  installedSerials: Array<{ serialNumber: string; source: string; date: string; itemName?: string }>;
-  latestDate: string;
-  latestTitle: string;
-  completedCount: number;
-  activeCount: number;
-}
-
-interface CustomerFormState {
-  code: string;
-  name: string;
-  segment: CustomerSegment | '';
-  status: CustomerStatus;
-  pic: string;
-  phone: string;
-  email: string;
-  picFinance: string;
-  address: string;
-  city: string;
-  mapsUrl: string;
-  service: string;
-  bandwidth: string;
-  contractNumber: string;
-  contractEndDate: string;
-  monthlyFee: string;
-  paymentTerms: string;
-  npwp: string;
-  billingAddress: string;
-  notes: string;
-}
-
-const EMPTY_FORM: CustomerFormState = {
-  code: '',
-  name: '',
-  segment: '',
-  status: 'Aktif',
-  pic: '',
-  phone: '',
-  email: '',
-  picFinance: '',
-  address: '',
-  city: '',
-  mapsUrl: '',
-  service: '',
-  bandwidth: '',
-  contractNumber: '',
-  contractEndDate: '',
-  monthlyFee: '',
-  paymentTerms: '',
-  npwp: '',
-  billingAddress: '',
-  notes: '',
-};
-
-function getTodayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function splitVerticalValues(raw: string): string[] {
-  return raw
-    .split(/[\r\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function suggestNextCustomerCode(existing: CustomerItem[]): string {
-  let maxNum = 0;
-  for (const c of existing) {
-    const m = (c.code ?? '').match(/(\d+)$/);
-    if (m) {
-      const n = Number(m[1]);
-      if (Number.isFinite(n) && n > maxNum) maxNum = n;
-    }
-  }
-  return `CUST-${String(maxNum + 1).padStart(3, '0')}`;
-}
+import {
+  CUSTOMER_SEGMENTS,
+  CUSTOMER_STATUSES,
+  CustomerFormState,
+  EMPTY_CUSTOMER_FORM as EMPTY_FORM,
+  PAYMENT_TERMS_SUGGESTIONS,
+  splitVerticalValues,
+  STATUS_BADGE_STYLE,
+  suggestNextCustomerCode,
+  UnifiedCustomer,
+} from '../modules/customers/customerHelpers';
+import { getLocalTodayISO as getTodayISO } from '../modules/shared';
 
 export const CustomersView: React.FC<CustomersViewProps> = ({
+  companyName = 'NetKerja',
   customersCatalog,
   workTasks,
   pmRecords = [],
+  incidentTickets = [],
+  customerAssets = [],
+  toolsCatalog = [],
   customerPos = [],
   projectInvoices = [],
   divisions,
@@ -225,8 +119,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   onDeleteCustomer,
   onImportCustomers,
   onUpdateCustomerAcrossTasks,
+  onAddCustomerAsset,
+  onUpdateCustomerAsset,
+  onDeleteCustomerAsset,
 }) => {
   const todayISO = useMemo(() => getTodayISO(), []);
+  const [subTab, setSubTab] = useState<'customers' | 'assets'>('customers');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<CustomerStatus | 'all'>('all');
   const [filterSegment, setFilterSegment] = useState<CustomerSegment | 'all'>('all');
@@ -750,6 +648,59 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Sub-tab Switcher */}
+      <div className="no-print flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 w-fit">
+        <button
+          type="button"
+          onClick={() => setSubTab('customers')}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+            subTab === 'customers'
+              ? 'bg-[#163A6C] text-white'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Building2 className="h-3.5 w-3.5" />
+          Daftar Pelanggan
+          <span
+            className={`rounded px-1.5 py-0.2 font-mono text-[10px] ${
+              subTab === 'customers' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {customers.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('assets')}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+            subTab === 'assets'
+              ? 'bg-[#163A6C] text-white'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Cpu className="h-3.5 w-3.5" />
+          Perangkat Terpasang (CMDB)
+          <span
+            className={`rounded px-1.5 py-0.2 font-mono text-[10px] ${
+              subTab === 'assets' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {customerAssets.length}
+          </span>
+        </button>
+      </div>
+
+      {subTab === 'assets' ? (
+        <CustomerAssetsPanel
+          assets={customerAssets}
+          customersCatalog={customersCatalog}
+          toolsCatalog={toolsCatalog}
+          onAddAsset={onAddCustomerAsset ?? (() => {})}
+          onUpdateAsset={onUpdateCustomerAsset ?? (() => {})}
+          onDeleteAsset={onDeleteCustomerAsset ?? (() => {})}
+        />
+      ) : (
+        <>
       {/* Compact Summary Strip */}
       <div className="no-print flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-xs text-slate-600">
         <span>
@@ -1315,6 +1266,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           </div>
         </form>
       </section>
+        </>
+      )}
 
       {/* Add / Edit Customer Modal (Complete 4-Section Form) */}
       {modalOpen && (
@@ -1729,6 +1682,23 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCustomerMonthlySlaPmPdf({
+                      companyName,
+                      customerName: selectedDetailCustomer.name,
+                      monthKey: todayISO.slice(0, 7),
+                      tickets: incidentTickets,
+                      pmRecords,
+                    })
+                  }
+                  title="Unduh Laporan SLA & PM bulan ini (PDF)"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <FileDown className="h-3.5 w-3.5 text-[#163A6C]" />
+                  PDF SLA &amp; PM
+                </button>
                 <button
                   type="button"
                   onClick={() => {

@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  CalendarPlus,
   CheckCircle2,
   Clock,
+  FileDown,
   FileSpreadsheet,
   LifeBuoy,
   MessageCircle,
@@ -18,10 +20,12 @@ import {
   Division,
   Employee,
   IncidentTicket,
+  PmBastRecord,
   TicketSeverity,
   TicketStatus,
 } from '../types';
 import { formatTicketMessage } from '../utils/messaging';
+import { exportCustomerMonthlySlaPmPdf } from '../utils/pdfExport';
 import { QuickMessageModal, QuickMessagePayload } from './QuickMessageModal';
 
 interface TicketsSlaViewProps {
@@ -30,9 +34,11 @@ interface TicketsSlaViewProps {
   divisions: Division[];
   employees: Employee[];
   customersCatalog: CustomerItem[];
+  pmRecords?: PmBastRecord[];
   onAddTicket: (ticket: Omit<IncidentTicket, 'id' | 'ticketNumber' | 'createdAt'>) => void;
   onUpdateTicket: (ticket: IncidentTicket) => void;
   onDeleteTicket: (id: string) => void;
+  onEscalateToSchedule?: (ticket: IncidentTicket) => void;
   canCreate?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
@@ -91,14 +97,17 @@ export const TicketsSlaView: React.FC<TicketsSlaViewProps> = ({
   divisions,
   employees,
   customersCatalog,
+  pmRecords = [],
   onAddTicket,
   onUpdateTicket,
   onDeleteTicket,
+  onEscalateToSchedule,
   canCreate = true,
   canEdit = true,
   canDelete = true,
   canExport = true,
 }) => {
+  const [slaReportMonth, setSlaReportMonth] = useState('all');
   const [subTab, setSubTab] = useState<'list' | 'sla'>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | TicketStatus>('all');
@@ -537,6 +546,17 @@ export const TicketsSlaView: React.FC<TicketsSlaViewProps> = ({
                                 Selesai
                               </button>
                             )}
+                            {onEscalateToSchedule && t.status !== 'Selesai' && (
+                              <button
+                                type="button"
+                                onClick={() => onEscalateToSchedule(t)}
+                                title="Ajukan penjadwalan pekerjaan ke leader divisi dari tiket ini"
+                                className="inline-flex h-7 items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 text-[10px] font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                              >
+                                <CalendarPlus className="h-3 w-3" />
+                                Jadwalkan
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -585,14 +605,34 @@ export const TicketsSlaView: React.FC<TicketsSlaViewProps> = ({
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h3 className="text-sm font-bold text-slate-900">Rekap SLA &amp; MTTR per Pelanggan</h3>
-            <p className="text-[11px] text-slate-500">
-              Estimasi uptime dihitung berdasarkan basis 30 hari (43.200 menit).
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Rekap SLA &amp; MTTR per Pelanggan</h3>
+              <p className="text-[11px] text-slate-500">
+                Estimasi uptime dihitung berdasarkan basis 30 hari (43.200 menit). Ekspor PDF SLA &amp; PM siap kirim per pelanggan.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <label className="font-semibold text-slate-600">Periode PDF:</label>
+              <input
+                type="month"
+                value={slaReportMonth === 'all' ? '' : slaReportMonth}
+                onChange={(e) => setSlaReportMonth(e.target.value || 'all')}
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#163A6C] focus:outline-none"
+              />
+              {slaReportMonth !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSlaReportMonth('all')}
+                  className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Semua
+                </button>
+              )}
+            </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[780px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                   <th className="px-4 py-3">Pelanggan</th>
@@ -601,13 +641,14 @@ export const TicketsSlaView: React.FC<TicketsSlaViewProps> = ({
                   <th className="px-3 py-3 text-right">Selesai</th>
                   <th className="px-3 py-3 text-right">Rata-rata MTTR</th>
                   <th className="px-3 py-3 text-right">SLA Terpenuhi</th>
-                  <th className="px-4 py-3 text-right">Est. Uptime</th>
+                  <th className="px-3 py-3 text-right">Est. Uptime</th>
+                  {canExport && <th className="px-4 py-3 text-right">Laporan</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {customerSlaRecap.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                    <td colSpan={canExport ? 8 : 7} className="px-4 py-10 text-center text-slate-500">
                       Belum ada data tiket untuk diringkas.
                     </td>
                   </tr>
@@ -626,9 +667,29 @@ export const TicketsSlaView: React.FC<TicketsSlaViewProps> = ({
                       <td className="px-3 py-2.5 text-right font-mono font-bold text-[#163A6C]">
                         {r.slaPct === null ? '—' : `${r.slaPct}%`}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono font-bold text-emerald-700">
+                      <td className="px-3 py-2.5 text-right font-mono font-bold text-emerald-700">
                         {r.uptimePct}%
                       </td>
+                      {canExport && (
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportCustomerMonthlySlaPmPdf({
+                                companyName,
+                                customerName: r.customer,
+                                monthKey: slaReportMonth,
+                                tickets,
+                                pmRecords,
+                              })
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded border border-[#163A6C]/30 bg-[#163A6C]/5 px-2.5 text-[11px] font-semibold text-[#163A6C] hover:bg-[#163A6C] hover:text-white cursor-pointer"
+                          >
+                            <FileDown className="h-3 w-3" />
+                            PDF SLA &amp; PM
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}

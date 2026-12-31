@@ -7,18 +7,23 @@ import {
   Building2,
   CalendarDays,
   CalendarOff,
+  Car,
   ClipboardCheck,
   ClipboardList,
   Database,
   FileSpreadsheet,
   FolderOpen,
+  Globe,
+  HardHat,
   History,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
   Network,
+  PackageX,
   PanelLeftClose,
   PanelLeftOpen,
+  RadioTower,
   Receipt,
   Repeat,
   ShieldCheck,
@@ -172,6 +177,42 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         icon: Wallet,
         roles: ['Admin'],
       },
+      {
+        id: 'armada',
+        label: 'Armada & BBM',
+        title: 'Manajemen Armada & Logbook BBM',
+        subtitle:
+          'Pantau kendaraan operasional, jatuh tempo STNK/KIR/servis, odometer, serta konsumsi BBM',
+        icon: Car,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'rma',
+        label: 'RMA & Garansi',
+        title: 'RMA & Klaim Garansi Vendor',
+        subtitle:
+          'Lacak perangkat rusak ke vendor, nomor RMA, unit pengganti sementara (loaner), dan SN baru',
+        icon: PackageX,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'kas',
+        label: 'Kas Operasional',
+        title: 'Buku Kas Kecil & Arus Kas Operasional',
+        subtitle:
+          'Catat kas masuk/keluar non-proyek (utilitas, upstream, BBM, reimbursement) beserta saldo',
+        icon: Wallet,
+        roles: ['Admin'],
+      },
+      {
+        id: 'k3',
+        label: 'K3 & Izin Kerja',
+        title: 'K3, Work Permit & Log Insiden (HSE)',
+        subtitle:
+          'Izin kerja berisiko tinggi (tower, listrik, galian FO), checklist APD, dan laporan near-miss',
+        icon: HardHat,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
     ],
   },
   {
@@ -212,6 +253,33 @@ export const NAV_GROUPS: NavGroupConfig[] = [
           'Pustaka terpusat SOP NOC/lapangan, form K3, panduan perangkat, topologi, dan arsip kontrak pelanggan',
         icon: FolderOpen,
         roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'infrastruktur',
+        label: 'Aset POP / ODP',
+        title: 'Aset Infrastruktur Jaringan (POP / ODC / ODP / Tower)',
+        subtitle:
+          'Pantau kapasitas port terpakai, sumber daya listrik, masa sewa lokasi, dan jadwal PM node',
+        icon: RadioTower,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'ipam',
+        label: 'IPAM & VLAN',
+        title: 'Alokasi IP & VLAN (IPAM Ringan)',
+        subtitle:
+          'Kelola blok subnet IP publik/privat, VLAN, gateway, dan deteksi konflik alamat IP',
+        icon: Network,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'upstream',
+        label: 'Vendor Upstream',
+        title: 'Manajemen Vendor & Sewa Link Upstream',
+        subtitle:
+          'Kontrak bandwidth transit/IIX/colocation, SLA vendor, jatuh tempo sewa, dan log gangguan',
+        icon: Globe,
+        roles: ['Admin', 'Supervisor'],
       },
     ],
   },
@@ -308,6 +376,7 @@ interface SidebarProps {
   divisionCount: number;
   activeEmployeeCount: number;
   overdueTaskCount: number;
+  pendingNocRequestCount?: number;
   pendingLeaveCount: number;
   pendingOvertimeSwapCount: number;
   overdueLoanCount: number;
@@ -339,6 +408,7 @@ interface SidebarContentProps {
   divisionCount: number;
   activeEmployeeCount: number;
   overdueTaskCount: number;
+  pendingNocRequestCount?: number;
   pendingLeaveCount: number;
   pendingOvertimeSwapCount: number;
   overdueLoanCount: number;
@@ -371,6 +441,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   divisionCount,
   activeEmployeeCount,
   overdueTaskCount,
+  pendingNocRequestCount = 0,
   pendingLeaveCount,
   pendingOvertimeSwapCount,
   overdueLoanCount,
@@ -395,6 +466,9 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const getBadge = (id: NavPage): { count: number; tone: 'rose' | 'amber' } | null => {
     if (id === 'ringkasan' && overdueTaskCount > 0) {
       return { count: overdueTaskCount, tone: 'rose' };
+    }
+    if (id === 'pekerjaan' && pendingNocRequestCount > 0) {
+      return { count: pendingNocRequestCount, tone: 'amber' };
     }
     if (id === 'approval' && pendingApprovalCount > 0) {
       return { count: pendingApprovalCount, tone: 'amber' };
@@ -671,6 +745,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   divisionCount,
   activeEmployeeCount,
   overdueTaskCount,
+  pendingNocRequestCount = 0,
   pendingLeaveCount,
   pendingOvertimeSwapCount,
   overdueLoanCount,
@@ -741,6 +816,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           divisionCount={divisionCount}
           activeEmployeeCount={activeEmployeeCount}
           overdueTaskCount={overdueTaskCount}
+          pendingNocRequestCount={pendingNocRequestCount}
           pendingLeaveCount={pendingLeaveCount}
           pendingOvertimeSwapCount={pendingOvertimeSwapCount}
           overdueLoanCount={overdueLoanCount}
@@ -784,6 +860,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               divisionCount={divisionCount}
               activeEmployeeCount={activeEmployeeCount}
               overdueTaskCount={overdueTaskCount}
+              pendingNocRequestCount={pendingNocRequestCount}
               pendingLeaveCount={pendingLeaveCount}
               pendingOvertimeSwapCount={pendingOvertimeSwapCount}
               overdueLoanCount={overdueLoanCount}

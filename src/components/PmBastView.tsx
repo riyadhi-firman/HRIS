@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   CheckCircle2,
@@ -49,6 +49,8 @@ interface PmBastViewProps {
   canEdit?: boolean;
   canDelete?: boolean;
   canExport?: boolean;
+  prefillTask?: WorkTask | null;
+  onClearPrefillTask?: () => void;
 }
 
 const CHECK_RESULTS: PmCheckResult[] = ['Baik', 'Perlu Perhatian', 'Tidak Ada'];
@@ -78,6 +80,8 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
   canEdit = true,
   canDelete = true,
   canExport = true,
+  prefillTask = null,
+  onClearPrefillTask,
 }) => {
   const todayISO = useMemo(() => {
     const now = new Date();
@@ -281,6 +285,26 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
     if (task.divisionId) setRecDivisionId(task.divisionId);
     if (task.assigneeIds?.length) setRecTechIds([...task.assigneeIds]);
   };
+
+  useEffect(() => {
+    if (!prefillTask) return;
+    setTab('records');
+    openCreateRecord();
+    setRecTaskId(prefillTask.id);
+    if (prefillTask.date) setRecDate(prefillTask.date);
+    if (prefillTask.customerName) setRecCustomerName(prefillTask.customerName);
+    if (prefillTask.customerPic) setRecCustomerPic(prefillTask.customerPic);
+    if (prefillTask.customerAddress) setRecLocation(prefillTask.customerAddress);
+    if (prefillTask.divisionId) setRecDivisionId(prefillTask.divisionId);
+    if (prefillTask.assigneeIds?.length) setRecTechIds([...prefillTask.assigneeIds]);
+    if (prefillTask.usedSerialNumbers?.length) {
+      setRecDeviceSerials(prefillTask.usedSerialNumbers.join(', '));
+    }
+    setRecSummary(
+      `Tindak lanjut pekerjaan: ${prefillTask.title}${prefillTask.description ? ` — ${prefillTask.description}` : ''}`,
+    );
+    onClearPrefillTask?.();
+  }, [prefillTask]);
 
   const handlePickCustomer = (name: string) => {
     setRecCustomerName(name);

@@ -28,6 +28,13 @@ const CATEGORIES: AuditCategory[] = [
   'Onboarding',
   'Dokumen',
   'Payroll',
+  'Armada & BBM',
+  'Infrastruktur',
+  'IPAM',
+  'RMA & Garansi',
+  'Kas Operasional',
+  'Vendor Upstream',
+  'K3 & HSE',
   'Sistem',
 ];
 
@@ -49,6 +56,13 @@ const CATEGORY_STYLE: Record<AuditCategory, string> = {
   Onboarding: 'bg-indigo-50 text-indigo-800 border-indigo-200',
   Dokumen: 'bg-slate-100 text-slate-800 border-slate-300',
   Payroll: 'bg-rose-50 text-rose-800 border-rose-200',
+  'Armada & BBM': 'bg-amber-50 text-amber-800 border-amber-200',
+  Infrastruktur: 'bg-blue-50 text-blue-800 border-blue-200',
+  IPAM: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+  'RMA & Garansi': 'bg-rose-50 text-rose-800 border-rose-200',
+  'Kas Operasional': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  'Vendor Upstream': 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  'K3 & HSE': 'bg-amber-50 text-amber-900 border-amber-300',
   Sistem: 'bg-slate-100 text-slate-700 border-slate-300',
 };
 

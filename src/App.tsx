@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Database,
   Menu,
@@ -36,6 +36,7 @@ import {
   LeaveRequest,
   LeaveStatus,
   NavPage,
+  NocJobRequest,
   OvertimeRequest,
   PayrollSettings,
   PermissionAction,
@@ -154,35 +155,102 @@ import {
   verifyPassword,
 } from './utils/auth';
 import { LoginView } from './components/LoginView';
-import { DashboardView } from './components/DashboardView';
-import { ScheduleView } from './components/ScheduleView';
-import { WorkScheduleView } from './components/WorkScheduleView';
-import { CustomersView } from './components/CustomersView';
-import { SalesProjectsView } from './components/SalesProjectsView';
-import { ToolsMaterialsView } from './components/ToolsMaterialsView';
-import { RoutinePresetsView } from './components/RoutinePresetsView';
-import { ReportsView } from './components/ReportsView';
-import { PayrollView } from './components/PayrollView';
-import { OvertimeSwapView } from './components/OvertimeSwapView';
-import { AuditLogView } from './components/AuditLogView';
-import { RbacView } from './components/RbacView';
-import { EmployeePortalView } from './components/EmployeePortalView';
-import { OrgStructureView } from './components/OrgStructureView';
-import { EmployeesView } from './components/EmployeesView';
-import { LeaveView } from './components/LeaveView';
-import { AttendanceView } from './components/AttendanceView';
-import { KpiContractView } from './components/KpiContractView';
-import { TicketsSlaView } from './components/TicketsSlaView';
-import { PmBastView } from './components/PmBastView';
-import { ReimbursementView } from './components/ReimbursementView';
-import { PurchaseRequestsView } from './components/PurchaseRequestsView';
-import { OnboardingView } from './components/OnboardingView';
-import { DocumentsView } from './components/DocumentsView';
-import { ApprovalCenterView } from './components/ApprovalCenterView';
+import {
+  NocRequestFormPayload,
+  ScheduleNocRequestPayload,
+} from './components/NocJobRequestsPanel';
+import { countPendingNocRequests } from './utils/nocRequest';
+import type { SalesTab } from './components/SalesProjectsView';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
 import { NotificationBell, NotificationItem } from './components/NotificationBell';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAStatus';
 import { getAllowedNavItems, NAV_ITEMS, Sidebar } from './components/Sidebar';
+import { IspOpsModulePages, useIspOpsActions } from './modules/isp-ops';
+import { useCustomerAssetActions } from './modules/customers';
+import { useDailyTelegramDigests } from './modules/notifications';
+import { useServiceActions } from './modules/service';
+import { useHrExtraActions } from './modules/hr';
+import { ModuleLoadingFallback, useAnnouncementActions } from './modules/system';
+import { useInventoryMetaActions } from './modules/inventory';
+import { useSalesActions } from './modules/sales';
+import { useNocRequestActions } from './modules/work';
+
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const ScheduleView = lazy(() =>
+  import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })),
+);
+const WorkScheduleView = lazy(() =>
+  import('./components/WorkScheduleView').then((m) => ({ default: m.WorkScheduleView })),
+);
+const CustomersView = lazy(() =>
+  import('./components/CustomersView').then((m) => ({ default: m.CustomersView })),
+);
+const SalesProjectsView = lazy(() =>
+  import('./components/SalesProjectsView').then((m) => ({ default: m.SalesProjectsView })),
+);
+const ToolsMaterialsView = lazy(() =>
+  import('./components/ToolsMaterialsView').then((m) => ({ default: m.ToolsMaterialsView })),
+);
+const RoutinePresetsView = lazy(() =>
+  import('./components/RoutinePresetsView').then((m) => ({ default: m.RoutinePresetsView })),
+);
+const ReportsView = lazy(() =>
+  import('./components/ReportsView').then((m) => ({ default: m.ReportsView })),
+);
+const PayrollView = lazy(() =>
+  import('./components/PayrollView').then((m) => ({ default: m.PayrollView })),
+);
+const OvertimeSwapView = lazy(() =>
+  import('./components/OvertimeSwapView').then((m) => ({ default: m.OvertimeSwapView })),
+);
+const AuditLogView = lazy(() =>
+  import('./components/AuditLogView').then((m) => ({ default: m.AuditLogView })),
+);
+const RbacView = lazy(() =>
+  import('./components/RbacView').then((m) => ({ default: m.RbacView })),
+);
+const EmployeePortalView = lazy(() =>
+  import('./components/EmployeePortalView').then((m) => ({ default: m.EmployeePortalView })),
+);
+const OrgStructureView = lazy(() =>
+  import('./components/OrgStructureView').then((m) => ({ default: m.OrgStructureView })),
+);
+const EmployeesView = lazy(() =>
+  import('./components/EmployeesView').then((m) => ({ default: m.EmployeesView })),
+);
+const LeaveView = lazy(() =>
+  import('./components/LeaveView').then((m) => ({ default: m.LeaveView })),
+);
+const AttendanceView = lazy(() =>
+  import('./components/AttendanceView').then((m) => ({ default: m.AttendanceView })),
+);
+const KpiContractView = lazy(() =>
+  import('./components/KpiContractView').then((m) => ({ default: m.KpiContractView })),
+);
+const TicketsSlaView = lazy(() =>
+  import('./components/TicketsSlaView').then((m) => ({ default: m.TicketsSlaView })),
+);
+const PmBastView = lazy(() =>
+  import('./components/PmBastView').then((m) => ({ default: m.PmBastView })),
+);
+const ReimbursementView = lazy(() =>
+  import('./components/ReimbursementView').then((m) => ({ default: m.ReimbursementView })),
+);
+const PurchaseRequestsView = lazy(() =>
+  import('./components/PurchaseRequestsView').then((m) => ({ default: m.PurchaseRequestsView })),
+);
+const OnboardingView = lazy(() =>
+  import('./components/OnboardingView').then((m) => ({ default: m.OnboardingView })),
+);
+const DocumentsView = lazy(() =>
+  import('./components/DocumentsView').then((m) => ({ default: m.DocumentsView })),
+);
+const ApprovalCenterView = lazy(() =>
+  import('./components/ApprovalCenterView').then((m) => ({ default: m.ApprovalCenterView })),
+);
 
 function leaveTypeToShiftCode(type: LeaveRequest['type']): ShiftCode {
   if (type === 'Sakit') return 'S';
@@ -214,11 +282,37 @@ export default function App() {
     tab: 'catalog' | 'requests' | 'warehouses' | 'po' | 'opname' | 'loans' | 'assets' | 'hpp' | 'restock';
     key: number;
   } | null>(null);
+  const [workTabRequest, setWorkTabRequest] = useState<{
+    tab: 'table' | 'matrix' | 'board' | 'calendar' | 'noc_requests' | 'ops_map' | 'workload';
+    key: number;
+  } | null>(null);
+  const [salesTabRequest, setSalesTabRequest] = useState<{
+    tab: SalesTab;
+    key: number;
+  } | null>(null);
+  const [prefillNocTicket, setPrefillNocTicket] = useState<IncidentTicket | null>(null);
+  const [prefillPmTask, setPrefillPmTask] = useState<WorkTask | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const openWarehouseRequestsTab = () => {
     setToolsTabRequest((prev) => ({ tab: 'requests', key: (prev?.key ?? 0) + 1 }));
     setActivePage('tool');
+  };
+
+  const handleEscalateTicketToNocSchedule = (ticket: IncidentTicket) => {
+    setPrefillNocTicket(ticket);
+    setWorkTabRequest((prev) => ({ tab: 'noc_requests', key: (prev?.key ?? 0) + 1 }));
+    setActivePage('pekerjaan');
+  };
+
+  const handleCreatePmFromTask = (task: WorkTask) => {
+    setPrefillPmTask(task);
+    setActivePage('pm');
+  };
+
+  const handleOpenPoInvoice = (_customerPoId: string) => {
+    setSalesTabRequest((prev) => ({ tab: 'invoice', key: (prev?.key ?? 0) + 1 }));
+    setActivePage('penjualan');
   };
 
   const currentUser = useMemo(
@@ -277,50 +371,6 @@ export default function App() {
     const t = window.setTimeout(() => setToast(null), 3000);
     return () => window.clearTimeout(t);
   }, [toast]);
-
-  const autoInvoiceReminderRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!currentUser) return;
-    const todayISO = new Date().toISOString().slice(0, 10);
-    const tg = resolveTelegramSettings(state.telegramSettings);
-    if (!tg.enabled || !tg.events.invoiceReminder) return;
-    if (tg.lastInvoiceReminderDate === todayISO) return;
-    if (autoInvoiceReminderRef.current === todayISO) return;
-    const daysBefore = tg.invoiceReminderDaysBefore ?? 7;
-    const items = getInvoicesNeedingReminder(state.projectInvoices ?? [], daysBefore, todayISO);
-    if (items.length === 0) return;
-    autoInvoiceReminderRef.current = todayISO;
-    const message = buildInvoiceReminderDigestMessage(state.company.name, items);
-    void sendTelegramMessage({
-      chatId: tg.defaultChatId || undefined,
-      message,
-    }).then((res) => {
-      if (!res.ok) return;
-      const sentAt = new Date().toISOString();
-      const matchedIds = new Set(items.map((i) => i.invoice.id));
-      setState((prev) => ({
-        ...prev,
-        telegramSettings: {
-          ...resolveTelegramSettings(prev.telegramSettings),
-          lastInvoiceReminderDate: todayISO,
-        },
-        projectInvoices: (prev.projectInvoices ?? []).map((inv) =>
-          matchedIds.has(inv.id) ? { ...inv, lastReminderSentAt: sentAt } : inv,
-        ),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Pengingat Invoice Otomatis (Telegram)',
-          `${items.length} invoice mendekati/melewati jatuh tempo`,
-        ),
-      }));
-    });
-  }, [
-    currentUser,
-    state.telegramSettings,
-    state.projectInvoices,
-    state.company.name,
-  ]);
 
   const showToast = (msg: string) => setToast(msg);
 
@@ -438,6 +488,22 @@ export default function App() {
     [state.purchaseRequests, scopedEmployeeIds],
   );
 
+  const scopedNocJobRequests = useMemo(() => {
+    const all = state.nocJobRequests ?? [];
+    if (!supervisorScopeDivisionIds) return all;
+    const actorEmpId = currentUser?.employeeId || accessProfile.employeeId || '';
+    return all.filter(
+      (r) =>
+        supervisorScopeDivisionIds.has(r.targetDivisionId) ||
+        Boolean(actorEmpId && r.requestedByEmployeeId === actorEmpId),
+    );
+  }, [
+    state.nocJobRequests,
+    supervisorScopeDivisionIds,
+    currentUser?.employeeId,
+    accessProfile.employeeId,
+  ]);
+
   const activeApprovalWorkflows = useMemo(
     () => resolveApprovalWorkflows(state.approvalWorkflows),
     [state.approvalWorkflows],
@@ -489,6 +555,88 @@ export default function App() {
     };
     return [entry, ...(prev.auditLogs ?? [])].slice(0, 400);
   };
+
+  const getCurrentActorName = (prev?: AppState) =>
+    currentUser?.displayName ||
+    prev?.employees.find((e) => e.id === accessProfile.employeeId)?.name ||
+    accessProfile.role;
+
+  useDailyTelegramDigests({ currentUser, state, setState, appendAudit });
+
+  const {
+    handleAddCustomerAsset,
+    handleUpdateCustomerAsset,
+    handleDeleteCustomerAsset,
+  } = useCustomerAssetActions({ setState, appendAudit, showToast });
+
+  const ispOpsActions = useIspOpsActions({
+    state,
+    setState,
+    appendAudit,
+    showToast,
+  });
+
+  const {
+    handleAddAnnouncement,
+    handleTogglePinAnnouncement,
+    handleDeleteAnnouncement,
+  } = useAnnouncementActions({
+    setState,
+    appendAudit,
+    showToast,
+    actorRole: accessProfile.role,
+    currentUser,
+  });
+
+  const {
+    handleAddCertification,
+    handleDeleteCertification,
+    handleSaveKpiEvaluation,
+    handleAddLifecyclePlan,
+    handleUpdateLifecyclePlan,
+    handleDeleteLifecyclePlan,
+    handleUpdatePayrollSettings,
+    handleUpdateSalaryOverride,
+  } = useHrExtraActions({ setState, appendAudit, showToast });
+
+  const {
+    handleAddBoq,
+    handleUpdateBoq,
+    handleDeleteBoq,
+    handleConvertBoqToQuotation,
+    handleUpdateQuotation,
+    handleDeleteQuotation,
+    handleConvertQuotationToPo,
+    handleAddCustomerPo,
+    handleUpdateCustomerPo,
+    handleDeleteCustomerPo,
+    handleCreateTaskFromPo,
+    handleAddProjectInvoice,
+    handleUpdateProjectInvoice,
+    handleDeleteProjectInvoice,
+  } = useSalesActions({
+    state,
+    setState,
+    appendAudit,
+    showToast,
+    getCurrentActorName,
+  });
+
+  const {
+    handleAddNocJobRequest,
+    handleUpdateNocJobRequest,
+    handleDeleteNocJobRequest,
+    handleScheduleNocJobRequest,
+    handleRejectNocJobRequest,
+  } = useNocRequestActions({
+    state,
+    setState,
+    appendAudit,
+    showToast,
+    currentUser,
+    fallbackEmployeeId: accessProfile.employeeId,
+    getCurrentActorName,
+  });
 
   const handleChangeRole = (role: UserRole) => {
     if (currentUser && currentUser.role !== 'Admin') return;
@@ -905,6 +1053,34 @@ export default function App() {
     return formatDateISO(now.getFullYear(), now.getMonth(), now.getDate());
   }, []);
 
+  const {
+    handleAddTicket,
+    handleUpdateTicket,
+    handleDeleteTicket,
+    handleAddPmTemplate,
+    handleUpdatePmTemplate,
+    handleDeletePmTemplate,
+    handleAddPmRecord,
+    handleUpdatePmRecord,
+    handleDeletePmRecord,
+    handleAddExpenseClaim,
+    handleUpdateExpenseClaimStatus,
+    handleDeleteExpenseClaim,
+    handleAddDocument,
+    handleUpdateDocument,
+    handleDeleteDocument,
+  } = useServiceActions({
+    state,
+    setState,
+    appendAudit,
+    showToast,
+    todayISO,
+    currentUser,
+    actorRole: accessProfile.role,
+    activeActorEmployeeId,
+    getEmployeeWorkflow,
+  });
+
   const pendingLeaveCount = useMemo(
     () => state.leaveRequests.filter((r) => r.status === 'Menunggu').length,
     [state.leaveRequests],
@@ -923,6 +1099,20 @@ export default function App() {
         (t) => t.date < todayISO && t.status !== 'Selesai' && t.status !== 'Ditunda',
       ).length,
     [state.workTasks, todayISO],
+  );
+
+  const incomingPendingNocRequests = useMemo(() => {
+    const all = state.nocJobRequests ?? [];
+    return all.filter((r) => {
+      if (r.status !== 'Menunggu Jadwal') return false;
+      if (!supervisorScopeDivisionIds) return true;
+      return supervisorScopeDivisionIds.has(r.targetDivisionId);
+    });
+  }, [state.nocJobRequests, supervisorScopeDivisionIds]);
+
+  const pendingNocRequestCount = useMemo(
+    () => countPendingNocRequests(incomingPendingNocRequests),
+    [incomingPendingNocRequests],
   );
 
   const overdueLoanCount = useMemo(
@@ -1056,6 +1246,17 @@ export default function App() {
   const notifications = useMemo<NotificationItem[]>(() => {
     if (accessProfile.role === 'Karyawan') return [];
     const list: NotificationItem[] = [];
+
+    incomingPendingNocRequests.slice(0, 6).forEach((r) => {
+      const divName = state.divisions.find((d) => d.id === r.targetDivisionId)?.name ?? 'Divisi';
+      list.push({
+        id: `noc-${r.id}`,
+        category: 'noc_request',
+        title: `Pengajuan NOC: ${r.title}`,
+        detail: `${r.requestNumber} → ${divName} · Target ${formatDisplayDateID(r.requestedDate)}`,
+        page: 'pekerjaan',
+      });
+    });
 
     state.workTasks
       .filter(
@@ -1218,6 +1419,8 @@ export default function App() {
     state.leaveRequests,
     state.overtimeRequests,
     state.shiftSwapRequests,
+    incomingPendingNocRequests,
+    state.divisions,
     todayISO,
   ]);
 
@@ -2593,515 +2796,7 @@ export default function App() {
     showToast('Pengajuan koreksi dihapus.');
   };
 
-  const handleAddAnnouncement = (
-    item: Omit<Announcement, 'id' | 'createdAt' | 'authorName'>,
-  ) => {
-    if (accessProfile.role === 'Karyawan') {
-      showToast('Akses ditolak: hanya Admin atau Supervisor yang dapat membuat pengumuman.');
-      return;
-    }
-    const newAnn: Announcement = {
-      ...item,
-      id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      authorName: currentUser?.displayName || accessProfile.role,
-      createdAt: new Date().toISOString(),
-    };
-    setState((prev) => ({
-      ...prev,
-      announcements: [newAnn, ...prev.announcements],
-      auditLogs: appendAudit(prev, 'Sistem', 'Buat Pengumuman', newAnn.title),
-    }));
-    showToast('Pengumuman internal berhasil dipublikasikan.');
-  };
-
-  const handleTogglePinAnnouncement = (id: string) => {
-    if (accessProfile.role === 'Karyawan') return;
-    setState((prev) => ({
-      ...prev,
-      announcements: prev.announcements.map((a) =>
-        a.id === id ? { ...a, pinned: !a.pinned } : a,
-      ),
-    }));
-  };
-
-  const handleDeleteAnnouncement = (id: string) => {
-    if (accessProfile.role === 'Karyawan') {
-      showToast('Akses ditolak: hanya Admin atau Supervisor yang dapat menghapus pengumuman.');
-      return;
-    }
-    setState((prev) => {
-      const target = prev.announcements.find((a) => a.id === id);
-      return {
-        ...prev,
-        announcements: prev.announcements.filter((a) => a.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Sistem',
-          'Hapus Pengumuman',
-          target?.title ?? id,
-        ),
-      };
-    });
-    showToast('Pengumuman dihapus.');
-  };
-
-  // KPI, Contracts & Certifications handlers
-  const handleAddCertification = (cert: Omit<EmployeeCertification, 'id'>) => {
-    const id = `cert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setState((prev) => {
-      const emp = prev.employees.find((e) => e.id === cert.employeeId);
-      return {
-        ...prev,
-        employeeCertifications: [{ ...cert, id }, ...prev.employeeCertifications],
-        auditLogs: appendAudit(
-          prev,
-          'KPI & Kontrak',
-          'Tambah Sertifikasi',
-          `${emp?.name ?? cert.employeeId} — ${cert.name}`,
-        ),
-      };
-    });
-    showToast(`Sertifikasi "${cert.name}" ditambahkan.`);
-  };
-
-  const handleDeleteCertification = (id: string) => {
-    setState((prev) => {
-      const target = prev.employeeCertifications.find((c) => c.id === id);
-      return {
-        ...prev,
-        employeeCertifications: prev.employeeCertifications.filter((c) => c.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'KPI & Kontrak',
-          'Hapus Sertifikasi',
-          target?.name ?? id,
-        ),
-      };
-    });
-    showToast('Sertifikasi dihapus.');
-  };
-
-  const handleSaveKpiEvaluation = (evalItem: Omit<KpiEvaluation, 'id' | 'updatedAt'>) => {
-    const updatedAt = new Date().toISOString();
-    setState((prev) => {
-      const emp = prev.employees.find((e) => e.id === evalItem.employeeId);
-      const existingIdx = prev.kpiEvaluations.findIndex(
-        (k) => k.employeeId === evalItem.employeeId && k.monthKey === evalItem.monthKey,
-      );
-      const nextList = prev.kpiEvaluations.slice();
-      if (existingIdx >= 0) {
-        nextList[existingIdx] = {
-          ...nextList[existingIdx],
-          ...evalItem,
-          updatedAt,
-        };
-      } else {
-        nextList.unshift({
-          ...evalItem,
-          id: `kpi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          updatedAt,
-        });
-      }
-      return {
-        ...prev,
-        kpiEvaluations: nextList,
-        auditLogs: appendAudit(
-          prev,
-          'KPI & Kontrak',
-          'Simpan Evaluasi KPI',
-          `${emp?.name ?? evalItem.employeeId} (${evalItem.monthKey})`,
-        ),
-      };
-    });
-    showToast('Evaluasi KPI berhasil disimpan.');
-  };
-
-  // Incident Tickets & SLA handlers
-  const handleAddTicket = (ticket: Omit<IncidentTicket, 'id' | 'ticketNumber' | 'createdAt'>) => {
-    const createdAt = new Date().toISOString();
-    const monthTag = todayISO.slice(0, 7).replace('-', '');
-    setState((prev) => {
-      const seq = prev.incidentTickets.filter((t) =>
-        t.ticketNumber.startsWith(`TKT-${monthTag}-`),
-      ).length + 1;
-      const ticketNumber = `TKT-${monthTag}-${String(seq).padStart(3, '0')}`;
-      const newTicket: IncidentTicket = {
-        ...ticket,
-        id: `tkt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        ticketNumber,
-        createdAt,
-      };
-      return {
-        ...prev,
-        incidentTickets: [newTicket, ...prev.incidentTickets],
-        auditLogs: appendAudit(
-          prev,
-          'Tiket & SLA',
-          'Buat Tiket',
-          `${ticketNumber} — ${ticket.title} (${ticket.severity})`,
-        ),
-      };
-    });
-    showToast('Tiket gangguan baru berhasil dibuat.');
-    const ticketDivName = state.divisions.find((d) => d.id === ticket.divisionId)?.name;
-    notifyTelegramEvent(
-      state.telegramSettings,
-      'ticketCreated',
-      `[${state.company.name}] Tiket Gangguan Baru (${ticket.severity})\n• Judul: ${ticket.title}${ticketDivName ? `\n• Divisi: ${ticketDivName}` : ''}\n• Pelanggan: ${ticket.customerName || '-'}\n• Target SLA: ${ticket.slaTargetMinutes} menit`,
-      { divisionId: ticket.divisionId, divisions: state.divisions },
-    );
-  };
-
-  const handleUpdateTicket = (ticket: IncidentTicket) => {
-    setState((prev) => ({
-      ...prev,
-      incidentTickets: prev.incidentTickets.map((t) =>
-        t.id === ticket.id ? ticket : t,
-      ),
-      auditLogs: appendAudit(
-        prev,
-        'Tiket & SLA',
-        'Perbarui Tiket',
-        `${ticket.ticketNumber} — ${ticket.status}`,
-      ),
-    }));
-    showToast(`Tiket ${ticket.ticketNumber} diperbarui (${ticket.status}).`);
-  };
-
-  const handleDeleteTicket = (id: string) => {
-    setState((prev) => {
-      const target = prev.incidentTickets.find((t) => t.id === id);
-      return {
-        ...prev,
-        incidentTickets: prev.incidentTickets.filter((t) => t.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Tiket & SLA',
-          'Hapus Tiket',
-          target ? `${target.ticketNumber} — ${target.title}` : id,
-        ),
-      };
-    });
-    showToast('Tiket gangguan dihapus.');
-  };
-
-  // PM & BAST Digital handlers
-  const handleAddPmTemplate = (tpl: Omit<PmChecklistTemplate, 'id'>) => {
-    const id = `pmt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    setState((prev) => ({
-      ...prev,
-      pmTemplates: [...prev.pmTemplates, { ...tpl, id }],
-      auditLogs: appendAudit(prev, 'PM & BAST', 'Tambah Template PM', tpl.name),
-    }));
-    showToast(`Template "${tpl.name}" ditambahkan.`);
-  };
-
-  const handleUpdatePmTemplate = (tpl: PmChecklistTemplate) => {
-    setState((prev) => ({
-      ...prev,
-      pmTemplates: prev.pmTemplates.map((t) => (t.id === tpl.id ? tpl : t)),
-      auditLogs: appendAudit(prev, 'PM & BAST', 'Ubah Template PM', tpl.name),
-    }));
-    showToast(`Template "${tpl.name}" diperbarui.`);
-  };
-
-  const handleDeletePmTemplate = (id: string) => {
-    setState((prev) => {
-      const target = prev.pmTemplates.find((t) => t.id === id);
-      return {
-        ...prev,
-        pmTemplates: prev.pmTemplates.filter((t) => t.id !== id),
-        auditLogs: appendAudit(prev, 'PM & BAST', 'Hapus Template PM', target?.name ?? id),
-      };
-    });
-    showToast('Template PM dihapus.');
-  };
-
-  const handleAddPmRecord = (rec: Omit<PmBastRecord, 'id' | 'docNumber' | 'createdAt'>) => {
-    const createdAt = new Date().toISOString();
-    const monthTag = todayISO.slice(0, 7).replace('-', '');
-    setState((prev) => {
-      const seq =
-        prev.pmRecords.filter((r) => r.docNumber.startsWith(`BAST-${monthTag}-`)).length + 1;
-      const docNumber = `BAST-${monthTag}-${String(seq).padStart(3, '0')}`;
-      const nextRec: PmBastRecord = {
-        ...rec,
-        id: `bast-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        docNumber,
-        createdAt,
-      };
-      return {
-        ...prev,
-        pmRecords: [nextRec, ...prev.pmRecords],
-        auditLogs: appendAudit(
-          prev,
-          'PM & BAST',
-          'Buat BAST Digital',
-          `${docNumber} — ${rec.customerName || rec.assetType}`,
-        ),
-      };
-    });
-    showToast('Dokumen PM / BAST Digital berhasil disimpan.');
-  };
-
-  const handleUpdatePmRecord = (rec: PmBastRecord) => {
-    setState((prev) => ({
-      ...prev,
-      pmRecords: prev.pmRecords.map((r) => (r.id === rec.id ? rec : r)),
-      auditLogs: appendAudit(
-        prev,
-        'PM & BAST',
-        'Perbarui BAST Digital',
-        `${rec.docNumber} — ${rec.status}`,
-      ),
-    }));
-    showToast(`Dokumen ${rec.docNumber} diperbarui.`);
-  };
-
-  const handleDeletePmRecord = (id: string) => {
-    setState((prev) => {
-      const target = prev.pmRecords.find((r) => r.id === id);
-      return {
-        ...prev,
-        pmRecords: prev.pmRecords.filter((r) => r.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'PM & BAST',
-          'Hapus BAST Digital',
-          target ? `${target.docNumber} — ${target.customerName || target.assetType}` : id,
-        ),
-      };
-    });
-    showToast('Dokumen PM / BAST dihapus.');
-  };
-
-  // Reimbursement & Kasbon handlers
-  const handleAddExpenseClaim = (claim: Omit<ExpenseClaim, 'id' | 'status' | 'createdAt'>) => {
-    const id = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    const createdAt = new Date().toISOString();
-    const wf = getEmployeeWorkflow('reimburse', claim.employeeId);
-    const steps = createInitialApprovalSteps(wf);
-    setState((prev) => {
-      const emp = prev.employees.find((e) => e.id === claim.employeeId);
-      return {
-        ...prev,
-        expenseClaims: [
-          {
-            ...claim,
-            id,
-            status: 'Menunggu',
-            createdAt,
-            approvalSteps: steps.length > 0 ? steps : undefined,
-            currentApprovalLevel: steps.length > 0 ? 1 : undefined,
-          },
-          ...prev.expenseClaims,
-        ],
-        auditLogs: appendAudit(
-          prev,
-          'Reimbursement',
-          'Ajukan Klaim',
-          `${emp?.name ?? claim.employeeId} — ${claim.type} Rp${claim.amount.toLocaleString('id-ID')}`,
-        ),
-      };
-    });
-    showToast('Pengajuan klaim berhasil dikirim.');
-  };
-
-  const handleUpdateExpenseClaimStatus = (
-    id: string,
-    status: ExpenseClaimStatus,
-    reviewerNote?: string,
-  ) => {
-    const now = new Date().toISOString();
-    if (status === 'Disetujui' || status === 'Ditolak') {
-      const current = state.expenseClaims.find((c) => c.id === id);
-      if (!current) return;
-      const wf = getEmployeeWorkflow('reimburse', current.employeeId);
-      const actorName = currentUser?.displayName || accessProfile.role;
-      const res = advanceApprovalSteps({
-        existingSteps: current.approvalSteps,
-        workflow: wf,
-        actorRole: accessProfile.role,
-        actorName,
-        actorEmployeeId: activeActorEmployeeId,
-        decision: status,
-        note: reviewerNote,
-        timestamp: now,
-      });
-      if (!res.allowed) {
-        showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan ini.');
-        return;
-      }
-
-      setState((prev) => {
-        const target = prev.expenseClaims.find((c) => c.id === id);
-        const emp = target ? prev.employees.find((e) => e.id === target.employeeId) : undefined;
-        const auditAction =
-          res.finalStatus === 'Menunggu'
-            ? `Setujui Klaim Tahap ${res.actedLevel}/${res.totalLevels}`
-            : `Status Klaim: ${res.finalStatus}${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`;
-        return {
-          ...prev,
-          expenseClaims: prev.expenseClaims.map((c) =>
-            c.id === id
-              ? {
-                  ...c,
-                  status: res.finalStatus,
-                  approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : c.approvalSteps,
-                  currentApprovalLevel: res.nextLevel || c.currentApprovalLevel,
-                  rejectionReason: res.rejectionReason ?? c.rejectionReason,
-                  reviewerNote: reviewerNote ?? c.reviewerNote,
-                  reviewedAt: res.finalStatus !== 'Menunggu' ? now : c.reviewedAt,
-                }
-              : c,
-          ),
-          auditLogs: appendAudit(
-            prev,
-            'Reimbursement',
-            auditAction,
-            `${emp?.name ?? id} — ${target?.type ?? ''}${reviewerNote ? ` · ${reviewerNote}` : ''}`,
-          ),
-        };
-      });
-      if (res.finalStatus === 'Menunggu') {
-        showToast(`Klaim disetujui Tahap ${res.actedLevel}/${res.totalLevels} — menunggu tahap berikutnya.`);
-      } else {
-        showToast(`Status klaim diubah menjadi ${res.finalStatus}.`);
-      }
-      return;
-    }
-
-    setState((prev) => {
-      const target = prev.expenseClaims.find((c) => c.id === id);
-      const emp = target ? prev.employees.find((e) => e.id === target.employeeId) : undefined;
-      return {
-        ...prev,
-        expenseClaims: prev.expenseClaims.map((c) =>
-          c.id === id
-            ? {
-                ...c,
-                status,
-                reviewerNote: reviewerNote ?? c.reviewerNote,
-                paidAt: status === 'Dibayar' ? now : c.paidAt,
-              }
-            : c,
-        ),
-        auditLogs: appendAudit(
-          prev,
-          'Reimbursement',
-          `Status Klaim: ${status}`,
-          `${emp?.name ?? id} — ${target?.type ?? ''}`,
-        ),
-      };
-    });
-    showToast(`Status klaim diubah menjadi ${status}.`);
-  };
-
-  const handleDeleteExpenseClaim = (id: string) => {
-    setState((prev) => {
-      const target = prev.expenseClaims.find((c) => c.id === id);
-      return {
-        ...prev,
-        expenseClaims: prev.expenseClaims.filter((c) => c.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Reimbursement',
-          'Hapus Klaim',
-          target ? `${target.type} — ${target.description}` : id,
-        ),
-      };
-    });
-    showToast('Pengajuan klaim dihapus.');
-  };
-
-  // Onboarding & Offboarding handlers
-  const handleAddLifecyclePlan = (plan: Omit<EmployeeLifecyclePlan, 'id' | 'createdAt'>) => {
-    const id = `lc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    const createdAt = new Date().toISOString();
-    setState((prev) => {
-      const emp = prev.employees.find((e) => e.id === plan.employeeId);
-      return {
-        ...prev,
-        lifecyclePlans: [{ ...plan, id, createdAt }, ...prev.lifecyclePlans],
-        auditLogs: appendAudit(
-          prev,
-          'Onboarding',
-          `Buat Checklist ${plan.type}`,
-          emp?.name ?? plan.employeeId,
-        ),
-      };
-    });
-    showToast(`Checklist ${plan.type} berhasil dibuat.`);
-  };
-
-  const handleUpdateLifecyclePlan = (plan: EmployeeLifecyclePlan) => {
-    setState((prev) => ({
-      ...prev,
-      lifecyclePlans: prev.lifecyclePlans.map((p) => (p.id === plan.id ? plan : p)),
-    }));
-  };
-
-  const handleDeleteLifecyclePlan = (id: string) => {
-    setState((prev) => {
-      const target = prev.lifecyclePlans.find((p) => p.id === id);
-      const emp = target ? prev.employees.find((e) => e.id === target.employeeId) : undefined;
-      return {
-        ...prev,
-        lifecyclePlans: prev.lifecyclePlans.filter((p) => p.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Onboarding',
-          'Hapus Checklist',
-          `${target?.type ?? ''} — ${emp?.name ?? id}`,
-        ),
-      };
-    });
-    showToast('Checklist dihapus.');
-  };
-
-  // Documents & SOP handlers
-  const handleAddDocument = (doc: Omit<DocumentRecord, 'id' | 'createdAt' | 'updatedAt'>) => {
-    const now = new Date().toISOString();
-    const id = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    setState((prev) => ({
-      ...prev,
-      documents: [{ ...doc, id, createdAt: now, updatedAt: now }, ...prev.documents],
-      auditLogs: appendAudit(prev, 'Dokumen', 'Tambah Dokumen', `${doc.code} — ${doc.title}`),
-    }));
-    showToast(`Dokumen "${doc.title}" ditambahkan.`);
-  };
-
-  const handleUpdateDocument = (doc: DocumentRecord) => {
-    setState((prev) => ({
-      ...prev,
-      documents: prev.documents.map((d) => (d.id === doc.id ? doc : d)),
-      auditLogs: appendAudit(prev, 'Dokumen', 'Perbarui Dokumen', `${doc.code} — ${doc.title}`),
-    }));
-    showToast(`Dokumen "${doc.title}" diperbarui.`);
-  };
-
-  const handleDeleteDocument = (id: string) => {
-    setState((prev) => {
-      const target = prev.documents.find((d) => d.id === id);
-      return {
-        ...prev,
-        documents: prev.documents.filter((d) => d.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Dokumen',
-          'Hapus Dokumen',
-          target ? `${target.code} — ${target.title}` : id,
-        ),
-      };
-    });
-    showToast('Dokumen dihapus.');
-  };
-
   // Work task / job schedule handlers (tool/material requests route to Admin Gudang instead of blind auto-deduct)
-  const getCurrentActorName = (prev?: AppState) =>
-    currentUser?.displayName ||
-    prev?.employees.find((e) => e.id === accessProfile.employeeId)?.name ||
-    accessProfile.role;
 
   const handleAddWorkTask = (task: Omit<WorkTask, 'id' | 'createdAt'>) => {
     const id = `task-${Date.now()}`;
@@ -3171,508 +2866,6 @@ export default function App() {
         { divisionId: task.divisionId, divisions: state.divisions },
       );
     }
-  };
-
-  // --- Penjualan & Proyek (BoQ, Penawaran, PO Pelanggan, Invoice) ---
-  const handleAddBoq = (
-    payload: Omit<BoqRecord, 'id' | 'boqNumber' | 'createdAt' | 'createdBy'>,
-  ) => {
-    const id = `boq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const existing = prev.boqRecords ?? [];
-      const boqNumber = generateBoqNumber(existing, payload.createdDate);
-      const record: BoqRecord = {
-        ...payload,
-        id,
-        boqNumber,
-        createdBy: getCurrentActorName(prev),
-        createdAt: now,
-      };
-      return {
-        ...prev,
-        boqRecords: [record, ...existing],
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Tambah BoQ',
-          `${boqNumber} — ${record.title} (${record.customerName})`,
-        ),
-      };
-    });
-  };
-
-  const handleUpdateBoq = (id: string, patch: Partial<BoqRecord>) => {
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const list = prev.boqRecords ?? [];
-      const target = list.find((b) => b.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        boqRecords: list.map((b) => (b.id === id ? { ...b, ...patch, updatedAt: now } : b)),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Ubah BoQ',
-          `${target.boqNumber} — ${patch.title ?? target.title}`,
-        ),
-      };
-    });
-  };
-
-  const handleDeleteBoq = (id: string) => {
-    setState((prev) => {
-      const list = prev.boqRecords ?? [];
-      const target = list.find((b) => b.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        boqRecords: list.filter((b) => b.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Hapus BoQ',
-          `${target.boqNumber} — ${target.title}`,
-        ),
-      };
-    });
-  };
-
-  const handleConvertBoqToQuotation = (boqId: string) => {
-    const now = new Date().toISOString();
-    const issueDate = now.slice(0, 10);
-    setState((prev) => {
-      const boqs = prev.boqRecords ?? [];
-      const boq = boqs.find((b) => b.id === boqId);
-      if (!boq) return prev;
-      const existingQuos = prev.quotations ?? [];
-      const quotationNumber = generateQuotationNumber(existingQuos, issueDate);
-      const quo: QuotationRecord = {
-        id: `quo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        quotationNumber,
-        boqId: boq.id,
-        boqNumber: boq.boqNumber,
-        title: boq.title,
-        customerId: boq.customerId,
-        customerName: boq.customerName,
-        customerPic: boq.customerPic,
-        customerAddress: boq.customerAddress,
-        customerPhone: boq.customerPhone,
-        customerMapsUrl: boq.customerMapsUrl,
-        issueDate,
-        validUntil: addDaysISO(issueDate, 14),
-        status: 'Draft',
-        lines: boq.lines.map((l) => ({ ...l })),
-        marginPercent: boq.marginPercent,
-        discountAmount: boq.discountAmount,
-        ppnPercent: boq.ppnPercent,
-        paymentTerms: 'DP 50% saat PO terbit, Pelunasan 50% setelah BAST',
-        notes: boq.notes,
-        createdBy: getCurrentActorName(prev),
-        createdAt: now,
-      };
-      return {
-        ...prev,
-        boqRecords: boqs.map((b) =>
-          b.id === boq.id ? { ...b, status: 'Dikonversi', updatedAt: now } : b,
-        ),
-        quotations: [quo, ...existingQuos],
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Konversi BoQ ke Penawaran',
-          `${boq.boqNumber} → ${quotationNumber} (${boq.customerName})`,
-        ),
-      };
-    });
-  };
-
-  const handleUpdateQuotation = (id: string, patch: Partial<QuotationRecord>) => {
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const list = prev.quotations ?? [];
-      const target = list.find((q) => q.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        quotations: list.map((q) => (q.id === id ? { ...q, ...patch, updatedAt: now } : q)),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Ubah Penawaran',
-          `${target.quotationNumber} (${patch.status ?? target.status})`,
-        ),
-      };
-    });
-  };
-
-  const handleDeleteQuotation = (id: string) => {
-    setState((prev) => {
-      const list = prev.quotations ?? [];
-      const target = list.find((q) => q.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        quotations: list.filter((q) => q.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Hapus Penawaran',
-          `${target.quotationNumber} — ${target.title}`,
-        ),
-      };
-    });
-  };
-
-  const handleConvertQuotationToPo = (
-    quotationId: string,
-    poNumber: string,
-    poDate: string,
-    targetDate?: string,
-  ) => {
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const quos = prev.quotations ?? [];
-      const quo = quos.find((q) => q.id === quotationId);
-      if (!quo) return prev;
-      const existingPos = prev.customerPos ?? [];
-      const totals = computeBoqTotals(quo.lines, quo.discountAmount, quo.ppnPercent);
-      const internalRef = generateCustomerPoInternalRef(existingPos, poDate);
-      const po: CustomerPoRecord = {
-        id: `cpo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        poNumber,
-        internalRef,
-        quotationId: quo.id,
-        quotationNumber: quo.quotationNumber,
-        boqId: quo.boqId,
-        boqNumber: quo.boqNumber,
-        title: quo.title,
-        customerId: quo.customerId,
-        customerName: quo.customerName,
-        customerPic: quo.customerPic,
-        customerAddress: quo.customerAddress,
-        customerPhone: quo.customerPhone,
-        customerMapsUrl: quo.customerMapsUrl,
-        poDate,
-        targetDate,
-        status: 'Aktif',
-        subtotal: totals.sellSubtotal,
-        discountAmount: totals.discountAmount,
-        ppnPercent: totals.ppnPercent,
-        ppnAmount: totals.ppnAmount,
-        grandTotal: totals.grandTotal,
-        estimatedCost: totals.costSubtotal,
-        paymentTerms: quo.paymentTerms,
-        lines: quo.lines.map((l) => ({ ...l })),
-        linkedTaskIds: [],
-        notes: quo.notes,
-        createdBy: getCurrentActorName(prev),
-        createdAt: now,
-      };
-      return {
-        ...prev,
-        quotations: quos.map((q) =>
-          q.id === quo.id ? { ...q, status: 'Deal', updatedAt: now } : q,
-        ),
-        customerPos: [po, ...existingPos],
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Catat PO Pelanggan',
-          `${poNumber} dari ${quo.quotationNumber} (${quo.customerName})`,
-        ),
-      };
-    });
-  };
-
-  const handleAddCustomerPo = (payload: {
-    poNumber: string;
-    title: string;
-    customerId?: string;
-    customerName: string;
-    customerPic: string;
-    customerAddress: string;
-    customerPhone?: string;
-    customerMapsUrl?: string;
-    poDate: string;
-    targetDate?: string;
-    status: CustomerPoStatus;
-    subtotal: number;
-    discountAmount: number;
-    ppnPercent: number;
-    estimatedCost: number;
-    paymentTerms: string;
-    referenceDocNote?: string;
-    attachmentName?: string;
-    attachmentDataUrl?: string;
-    attachmentType?: string;
-    lines: BoqLineItem[];
-    notes: string;
-  }) => {
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const existingPos = prev.customerPos ?? [];
-      const dpp = Math.max(0, payload.subtotal - payload.discountAmount);
-      const ppnAmount = Math.round((dpp * payload.ppnPercent) / 100);
-      const po: CustomerPoRecord = {
-        ...payload,
-        id: `cpo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        internalRef: generateCustomerPoInternalRef(existingPos, payload.poDate),
-        ppnAmount,
-        grandTotal: dpp + ppnAmount,
-        linkedTaskIds: [],
-        createdBy: getCurrentActorName(prev),
-        createdAt: now,
-      };
-      return {
-        ...prev,
-        customerPos: [po, ...existingPos],
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Tambah PO Pelanggan',
-          `${po.poNumber} — ${po.title} (${po.customerName})`,
-        ),
-      };
-    });
-  };
-
-  const handleUpdateCustomerPo = (id: string, patch: Partial<CustomerPoRecord>) => {
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const list = prev.customerPos ?? [];
-      const target = list.find((p) => p.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        customerPos: list.map((p) => (p.id === id ? { ...p, ...patch, updatedAt: now } : p)),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Ubah PO Pelanggan',
-          `${target.poNumber} (${patch.status ?? target.status})`,
-        ),
-      };
-    });
-  };
-
-  const handleDeleteCustomerPo = (id: string) => {
-    setState((prev) => {
-      const list = prev.customerPos ?? [];
-      const target = list.find((p) => p.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        customerPos: list.filter((p) => p.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Hapus PO Pelanggan',
-          `${target.poNumber} — ${target.title}`,
-        ),
-      };
-    });
-  };
-
-  const handleCreateTaskFromPo = (
-    poId: string,
-    payload: {
-      date: string;
-      title: string;
-      divisionId: string;
-      assigneeIds: string[];
-      priority: WorkTaskPriority;
-      toolsMaterials: string;
-      notes: string;
-    },
-  ) => {
-    const now = new Date().toISOString();
-    const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const hasTools = Boolean(payload.toolsMaterials.trim());
-    let customerNameForTg = '';
-    setState((prev) => {
-      const pos = prev.customerPos ?? [];
-      const po = pos.find((p) => p.id === poId);
-      if (!po) return prev;
-      customerNameForTg = po.customerName;
-      const existingReqs = prev.taskToolRequests ?? [];
-      const newReq: TaskToolRequest | null = hasTools
-        ? {
-            id: `ttr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            requestNumber: generateTaskToolRequestNumber(existingReqs, payload.date),
-            taskId,
-            taskTitle: payload.title,
-            taskDate: payload.date,
-            customerName: po.customerName,
-            divisionId: payload.divisionId,
-            assigneeIds: [...payload.assigneeIds],
-            requestedBy: getCurrentActorName(prev),
-            status: 'Diminta',
-            items: buildTaskToolRequestLines(
-              payload.toolsMaterials,
-              prev.toolsMaterialsCatalog,
-            ),
-            note: payload.notes,
-            createdAt: now,
-          }
-        : null;
-      const newTask: WorkTask = {
-        id: taskId,
-        date: payload.date,
-        category: 'Implementasi Proyek',
-        title: payload.title,
-        description: `Proyek PO Pelanggan ${po.poNumber}: ${po.title}`,
-        customerName: po.customerName,
-        customerPic: po.customerPic,
-        customerAddress: po.customerAddress,
-        customerMapsUrl: po.customerMapsUrl,
-        customerService: '',
-        divisionId: payload.divisionId,
-        assigneeIds: [...payload.assigneeIds],
-        toolsMaterials: payload.toolsMaterials,
-        priority: payload.priority,
-        status: 'Belum Mulai',
-        notes: payload.notes,
-        stockDeducted: {},
-        customerPoId: po.id,
-        createdAt: now,
-      };
-      return {
-        ...prev,
-        workTasks: [...prev.workTasks, newTask],
-        taskToolRequests: newReq ? [newReq, ...existingReqs] : existingReqs,
-        customerPos: pos.map((p) =>
-          p.id === po.id
-            ? {
-                ...p,
-                status: p.status === 'Aktif' ? 'Berjalan' : p.status,
-                linkedTaskIds: [...(p.linkedTaskIds ?? []), taskId],
-                updatedAt: now,
-              }
-            : p,
-        ),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Turunkan PO ke SPK/Jadwal',
-          `${po.poNumber} → ${payload.title}${newReq ? ` · ${newReq.requestNumber}` : ''}`,
-        ),
-      };
-    });
-    if (hasTools) {
-      const poDivName = state.divisions.find((d) => d.id === payload.divisionId)?.name;
-      notifyTelegramEvent(
-        state.telegramSettings,
-        'warehouseRequest',
-        `[${state.company.name}] Permintaan Gudang Baru (dari PO)\n• Tugas: ${payload.title}${poDivName ? `\n• Divisi: ${poDivName}` : ''}\n• Pelanggan: ${customerNameForTg || '-'}\n• Tanggal: ${formatDisplayDateID(payload.date)}\n• Item: ${payload.toolsMaterials}`,
-        { divisionId: payload.divisionId, divisions: state.divisions },
-      );
-    }
-  };
-
-  const handleAddProjectInvoice = (payload: {
-    customerPoId: string;
-    type: ProjectInvoiceType;
-    percentOfContract: number;
-    amount: number;
-    ppnPercent: number;
-    issueDate: string;
-    dueDate: string;
-    bankInfo: string;
-    notes: string;
-    status: ProjectInvoiceStatus;
-    signerName?: string;
-    signatureDataUrl?: string;
-    paymentProofName?: string;
-    paymentProofDataUrl?: string;
-    paymentProofType?: string;
-  }) => {
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const po = (prev.customerPos ?? []).find((p) => p.id === payload.customerPoId);
-      if (!po) return prev;
-      const existing = prev.projectInvoices ?? [];
-      const invoiceNumber = generateInvoiceNumber(existing, payload.issueDate);
-      const ppnAmount = Math.round((payload.amount * payload.ppnPercent) / 100);
-      const inv: ProjectInvoiceRecord = {
-        id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        invoiceNumber,
-        customerPoId: po.id,
-        poNumber: po.poNumber,
-        title: po.title,
-        customerName: po.customerName,
-        customerPic: po.customerPic,
-        customerAddress: po.customerAddress,
-        customerPhone: po.customerPhone,
-        type: payload.type,
-        percentOfContract: payload.percentOfContract,
-        amount: payload.amount,
-        ppnPercent: payload.ppnPercent,
-        ppnAmount,
-        totalAmount: payload.amount + ppnAmount,
-        issueDate: payload.issueDate,
-        dueDate: payload.dueDate,
-        paidDate: payload.status === 'Lunas' ? payload.issueDate : undefined,
-        status: payload.status,
-        bankInfo: payload.bankInfo,
-        notes: payload.notes,
-        signerName: payload.signerName,
-        signatureDataUrl: payload.signatureDataUrl,
-        paymentProofName: payload.paymentProofName,
-        paymentProofDataUrl: payload.paymentProofDataUrl,
-        paymentProofType: payload.paymentProofType,
-        createdBy: getCurrentActorName(prev),
-        createdAt: now,
-      };
-      return {
-        ...prev,
-        projectInvoices: [inv, ...existing],
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Buat Invoice Proyek',
-          `${invoiceNumber} (${inv.type}) — PO ${po.poNumber}`,
-        ),
-      };
-    });
-  };
-
-  const handleUpdateProjectInvoice = (id: string, patch: Partial<ProjectInvoiceRecord>) => {
-    const now = new Date().toISOString();
-    setState((prev) => {
-      const list = prev.projectInvoices ?? [];
-      const target = list.find((i) => i.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        projectInvoices: list.map((i) => (i.id === id ? { ...i, ...patch, updatedAt: now } : i)),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Ubah Invoice Proyek',
-          `${target.invoiceNumber} (${patch.status ?? target.status})`,
-        ),
-      };
-    });
-  };
-
-  const handleDeleteProjectInvoice = (id: string) => {
-    setState((prev) => {
-      const list = prev.projectInvoices ?? [];
-      const target = list.find((i) => i.id === id);
-      if (!target) return prev;
-      return {
-        ...prev,
-        projectInvoices: list.filter((i) => i.id !== id),
-        auditLogs: appendAudit(
-          prev,
-          'Penjualan',
-          'Hapus Invoice Proyek',
-          `${target.invoiceNumber} — ${target.customerName}`,
-        ),
-      };
-    });
   };
 
   const handleAddWorkTasksBatch = (
@@ -3854,9 +3047,27 @@ export default function App() {
   };
 
   const handleUpdateWorkTaskStatus = (taskId: string, status: WorkTaskStatus) => {
+    const linkedTicketIdsNow = new Set<string>();
+    if (status === 'Selesai') {
+      for (const r of state.nocJobRequests ?? []) {
+        if (r.scheduledTaskId === taskId && r.sourceTicketId) {
+          linkedTicketIdsNow.add(r.sourceTicketId);
+        }
+      }
+    }
+    const autoClosedTicketNumber =
+      linkedTicketIdsNow.size > 0
+        ? state.incidentTickets.find(
+            (t) => linkedTicketIdsNow.has(t.id) && t.status !== 'Selesai',
+          )?.ticketNumber ?? null
+        : null;
+
     setState((prev) => {
       const target = prev.workTasks.find((t) => t.id === taskId);
       if (!target) return prev;
+      const nowLocal = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const nowLocalStr = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}T${pad(nowLocal.getHours())}:${pad(nowLocal.getMinutes())}`;
       const hasWarehouseReq = (prev.taskToolRequests ?? []).some((r) => r.taskId === taskId);
       // Do not auto-deduct/restore stock when request is managed by Admin Gudang
       let nextCatalog = prev.toolsMaterialsCatalog;
@@ -3878,10 +3089,39 @@ export default function App() {
         movements = res.movements;
         nextDeducted = computed;
       }
+
+      const linkedSourceTicketIds = new Set<string>();
+      if (status === 'Selesai') {
+        for (const r of prev.nocJobRequests ?? []) {
+          if (r.scheduledTaskId === taskId && r.sourceTicketId) {
+            linkedSourceTicketIds.add(r.sourceTicketId);
+          }
+        }
+      }
+      let closedInUpdater: string | null = null;
+      const nextTickets =
+        linkedSourceTicketIds.size > 0
+          ? prev.incidentTickets.map((t) => {
+              if (!linkedSourceTicketIds.has(t.id) || t.status === 'Selesai') return t;
+              closedInUpdater = t.ticketNumber;
+              const autoNote = `Ditutup otomatis setelah pekerjaan "${target.title}" selesai.`;
+              return {
+                ...t,
+                status: 'Selesai' as const,
+                respondedAt: t.respondedAt || nowLocalStr,
+                resolvedAt: nowLocalStr,
+                resolutionNote: t.resolutionNote
+                  ? `${t.resolutionNote}\n${autoNote}`
+                  : autoNote,
+              };
+            })
+          : prev.incidentTickets;
+
       return {
         ...prev,
         toolsMaterialsCatalog: nextCatalog,
         stockMovements: movements.length > 0 ? [...movements, ...prev.stockMovements] : prev.stockMovements,
+        incidentTickets: nextTickets,
         workTasks: prev.workTasks.map((t) =>
           t.id === taskId
             ? {
@@ -3892,15 +3132,35 @@ export default function App() {
               }
             : t,
         ),
+        nocJobRequests: (prev.nocJobRequests ?? []).map((r) =>
+          r.scheduledTaskId === taskId
+            ? {
+                ...r,
+                status:
+                  status === 'Selesai'
+                    ? 'Selesai'
+                    : r.status === 'Selesai'
+                      ? 'Dijadwalkan'
+                      : r.status,
+                updatedAt: new Date().toISOString(),
+              }
+            : r,
+        ),
         auditLogs: appendAudit(
           prev,
           'Pekerjaan',
-          'Ubah Status Pekerjaan',
-          `${target.title} → ${status}`,
+          closedInUpdater ? 'Selesai & Tutup Tiket Otomatis' : 'Ubah Status Pekerjaan',
+          closedInUpdater
+            ? `${target.title} → ${status} (Tiket ${closedInUpdater} ditutup otomatis)`
+            : `${target.title} → ${status}`,
         ),
       };
     });
-    showToast(`Status pekerjaan diubah menjadi ${status}.`);
+    showToast(
+      autoClosedTicketNumber
+        ? `Pekerjaan selesai & tiket ${autoClosedTicketNumber} otomatis ditutup.`
+        : `Status pekerjaan diubah menjadi ${status}.`,
+    );
   };
 
   const handleDeleteWorkTask = (taskId: string) => {
@@ -3938,6 +3198,18 @@ export default function App() {
         stockMovements: movements.length > 0 ? [...movements, ...prev.stockMovements] : prev.stockMovements,
         taskToolRequests: nextReqs,
         workTasks: prev.workTasks.filter((t) => t.id !== taskId),
+        nocJobRequests: (prev.nocJobRequests ?? []).map((r) =>
+          r.scheduledTaskId === taskId
+            ? {
+                ...r,
+                status: 'Menunggu Jadwal',
+                scheduledTaskId: undefined,
+                scheduledDate: undefined,
+                scheduledAssigneeIds: undefined,
+                updatedAt: new Date().toISOString(),
+              }
+            : r,
+        ),
         auditLogs: appendAudit(
           prev,
           'Pekerjaan',
@@ -5044,80 +4316,6 @@ export default function App() {
     showToast('Alat berhasil ditandai sudah kembali & stok diperbarui.');
   };
 
-  // Multi-warehouse handlers
-  const handleAddWarehouse = (wh: Omit<Warehouse, 'id'>) => {
-    const newWh: Warehouse = {
-      ...wh,
-      id: `wh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    };
-    setState((prev) => ({
-      ...prev,
-      warehouses: [...(prev.warehouses ?? []), newWh],
-      auditLogs: appendAudit(prev, 'Stok & Alat', 'Tambah Gudang', `${newWh.code} - ${newWh.name}`),
-    }));
-    showToast(`Gudang "${newWh.name}" ditambahkan.`);
-  };
-
-  const handleUpdateWarehouse = (wh: Warehouse) => {
-    setState((prev) => ({
-      ...prev,
-      warehouses: (prev.warehouses ?? []).map((w) => (w.id === wh.id ? wh : w)),
-      auditLogs: appendAudit(prev, 'Stok & Alat', 'Edit Gudang', `${wh.code} - ${wh.name}`),
-    }));
-    showToast(`Gudang "${wh.name}" diperbarui.`);
-  };
-
-  const handleDeleteWarehouse = (whId: string) => {
-    const current = state.warehouses ?? [];
-    if (current.length <= 1) {
-      showToast('Minimal harus ada 1 gudang aktif.');
-      return;
-    }
-    const target = current.find((w) => w.id === whId);
-    setState((prev) => ({
-      ...prev,
-      warehouses: (prev.warehouses ?? []).filter((w) => w.id !== whId),
-      toolsMaterialsCatalog: prev.toolsMaterialsCatalog.map((it) =>
-        it.warehouseId === whId ? { ...it, warehouseId: undefined } : it,
-      ),
-      auditLogs: appendAudit(prev, 'Stok & Alat', 'Hapus Gudang', target?.name ?? whId),
-    }));
-    showToast('Gudang dihapus.');
-  };
-
-  // Supplier handlers
-  const handleAddSupplier = (sup: Omit<Supplier, 'id'>) => {
-    const newSup: Supplier = {
-      ...sup,
-      id: `sup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    };
-    setState((prev) => ({
-      ...prev,
-      suppliers: [...(prev.suppliers ?? []), newSup],
-      auditLogs: appendAudit(prev, 'Stok & Alat', 'Tambah Supplier', `${newSup.code} - ${newSup.name}`),
-    }));
-    showToast(`Supplier "${newSup.name}" ditambahkan.`);
-  };
-
-  const handleUpdateSupplier = (sup: Supplier) => {
-    setState((prev) => ({
-      ...prev,
-      suppliers: (prev.suppliers ?? []).map((s) => (s.id === sup.id ? sup : s)),
-      auditLogs: appendAudit(prev, 'Stok & Alat', 'Edit Supplier', `${sup.code} - ${sup.name}`),
-    }));
-    showToast(`Supplier "${sup.name}" diperbarui.`);
-  };
-
-  const handleDeleteSupplier = (supId: string) => {
-    const target = (state.suppliers ?? []).find((s) => s.id === supId);
-    setState((prev) => ({
-      ...prev,
-      suppliers: (prev.suppliers ?? []).filter((s) => s.id !== supId),
-      auditLogs: appendAudit(prev, 'Stok & Alat', 'Hapus Supplier', target?.name ?? supId),
-    }));
-    showToast('Supplier dihapus.');
-  };
-
   // Purchase order handlers
   const handleAddPurchaseOrder = (
     po: Omit<PurchaseOrder, 'id' | 'poNumber' | 'createdAt' | 'status'>,
@@ -6049,131 +5247,24 @@ export default function App() {
     [state.inventoryItemTypes, state.toolsMaterialsCatalog],
   );
 
-  const handleAddInventoryType = (label: string) => {
-    const clean = label.trim();
-    if (!clean) return;
-    if (resolvedInventoryTypes.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-      showToast(`Jenis "${clean}" sudah ada.`);
-      return;
-    }
-    setState((prev) => {
-      const current = resolveInventoryTypes(prev.inventoryItemTypes, prev.toolsMaterialsCatalog);
-      return {
-        ...prev,
-        inventoryItemTypes: [...current, clean],
-        auditLogs: appendAudit(prev, 'Stok & Alat', 'Tambah Jenis Inventory', clean),
-      };
-    });
-    showToast(`Jenis "${clean}" berhasil ditambahkan.`);
-  };
-
-  const handleRenameInventoryType = (oldLabel: string, newLabel: string) => {
-    const clean = newLabel.trim();
-    if (!clean || clean === oldLabel) return;
-    const conflict = resolvedInventoryTypes.some(
-      (t) => t.toLowerCase() === clean.toLowerCase() && t.toLowerCase() !== oldLabel.toLowerCase(),
-    );
-    if (conflict) {
-      showToast(`Jenis "${clean}" sudah digunakan.`);
-      return;
-    }
-    setState((prev) => {
-      const current = resolveInventoryTypes(prev.inventoryItemTypes, prev.toolsMaterialsCatalog);
-      return {
-        ...prev,
-        inventoryItemTypes: current.map((t) => (t === oldLabel ? clean : t)),
-        toolsMaterialsCatalog: prev.toolsMaterialsCatalog.map((it) =>
-          it.type === oldLabel ? { ...it, type: clean } : it,
-        ),
-        auditLogs: appendAudit(
-          prev,
-          'Stok & Alat',
-          'Ubah Jenis Inventory',
-          `${oldLabel} → ${clean}`,
-        ),
-      };
-    });
-    showToast(`Jenis "${oldLabel}" diubah menjadi "${clean}".`);
-  };
-
-  const handleDeleteInventoryType = (label: string) => {
-    const usedCount = state.toolsMaterialsCatalog.filter((it) => it.type === label).length;
-    if (usedCount > 0) {
-      showToast(`Tidak bisa menghapus "${label}" karena masih dipakai oleh ${usedCount} item.`);
-      return;
-    }
-    if (resolvedInventoryTypes.length <= 1) {
-      showToast('Minimal harus ada 1 jenis item.');
-      return;
-    }
-    setState((prev) => {
-      const current = resolveInventoryTypes(prev.inventoryItemTypes, prev.toolsMaterialsCatalog);
-      return {
-        ...prev,
-        inventoryItemTypes: current.filter((t) => t !== label),
-        auditLogs: appendAudit(prev, 'Stok & Alat', 'Hapus Jenis Inventory', label),
-      };
-    });
-    showToast(`Jenis "${label}" dihapus.`);
-  };
-
-  const handleResetInventoryTypes = () => {
-    setState((prev) => {
-      const merged = resolveInventoryTypes(DEFAULT_INVENTORY_TYPES, prev.toolsMaterialsCatalog);
-      return {
-        ...prev,
-        inventoryItemTypes: merged,
-        auditLogs: appendAudit(
-          prev,
-          'Stok & Alat',
-          'Reset Jenis Inventory ISP',
-          `${merged.length} jenis aktif`,
-        ),
-      };
-    });
-    showToast('Daftar jenis default ISP dipulihkan (jenis yang sedang dipakai tetap aman).');
-  };
-
-  // Payroll settings & per-employee override handlers
-  const handleUpdatePayrollSettings = (payrollSettings: PayrollSettings) => {
-    setState((prev) => ({
-      ...prev,
-      payrollSettings,
-      auditLogs: appendAudit(
-        prev,
-        'Payroll',
-        'Ubah Aturan Payroll',
-        `Gaji pokok default Rp ${payrollSettings.defaultBaseSalary.toLocaleString('id-ID')}, lembur Rp ${payrollSettings.overtimeHourlyRate.toLocaleString('id-ID')}/jam`,
-      ),
-    }));
-    showToast('Aturan tarif & potongan payroll disimpan.');
-  };
-
-  const handleUpdateSalaryOverride = (
-    employeeId: string,
-    override: EmployeeSalaryOverride | null,
-  ) => {
-    setState((prev) => {
-      const empName = prev.employees.find((e) => e.id === employeeId)?.name ?? employeeId;
-      const next = { ...prev.salaryOverrides };
-      if (!override) {
-        delete next[employeeId];
-      } else {
-        next[employeeId] = override;
-      }
-      return {
-        ...prev,
-        salaryOverrides: next,
-        auditLogs: appendAudit(
-          prev,
-          'Payroll',
-          override ? 'Set Tarif Kustom' : 'Hapus Tarif Kustom',
-          empName,
-        ),
-      };
-    });
-    showToast('Tarif khusus karyawan diperbarui.');
-  };
+  const {
+    handleAddWarehouse,
+    handleUpdateWarehouse,
+    handleDeleteWarehouse,
+    handleAddSupplier,
+    handleUpdateSupplier,
+    handleDeleteSupplier,
+    handleAddInventoryType,
+    handleRenameInventoryType,
+    handleDeleteInventoryType,
+    handleResetInventoryTypes,
+  } = useInventoryMetaActions({
+    state,
+    setState,
+    appendAudit,
+    showToast,
+    resolvedInventoryTypes,
+  });
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activePage) ?? NAV_ITEMS[0];
   const activeEmployeeCount = state.employees.filter((e) => e.status === 'Aktif').length;
@@ -6228,6 +5319,7 @@ export default function App() {
           divisionCount={state.divisions.length}
           activeEmployeeCount={activeEmployeeCount}
           overdueTaskCount={overdueTaskCount}
+          pendingNocRequestCount={pendingNocRequestCount}
           pendingLeaveCount={pendingLeaveCount}
           pendingOvertimeSwapCount={pendingOvertimeSwapCount}
           overdueLoanCount={overdueLoanCount}
@@ -6288,6 +5380,8 @@ export default function App() {
                 </kbd>
               </button>
 
+              <PWAInstallButton />
+
               {accessProfile.role !== 'Karyawan' && (
                 <NotificationBell
                   items={notifications}
@@ -6301,6 +5395,11 @@ export default function App() {
                             : 'catalog';
                       setToolsTabRequest((prev) => ({
                         tab: targetTab,
+                        key: (prev?.key ?? 0) + 1,
+                      }));
+                    } else if (page === 'pekerjaan' && category === 'noc_request') {
+                      setWorkTabRequest((prev) => ({
+                        tab: 'noc_requests',
                         key: (prev?.key ?? 0) + 1,
                       }));
                     }
@@ -6381,6 +5480,7 @@ export default function App() {
                 </div>
               ))}
 
+            <Suspense fallback={<ModuleLoadingFallback />}>
             {activePage === 'approval' && (
               <ApprovalCenterView
                 role={accessProfile.role}
@@ -6604,14 +5704,65 @@ export default function App() {
                   handleImportWorkTasks,
                   'mengimpor pekerjaan',
                 )}
+                allDivisions={state.divisions}
+                nocJobRequests={scopedNocJobRequests}
+                incidentTickets={state.incidentTickets}
+                leaderScopeDivisionIds={supervisorScopeDivisionIds}
+                canCreateNocRequest={canDo('pekerjaan', 'create')}
+                canEditNocRequest={canDo('pekerjaan', 'edit')}
+                canDeleteNocRequest={canDo('pekerjaan', 'delete')}
+                onAddNocJobRequest={guardAction(
+                  'pekerjaan',
+                  'create',
+                  handleAddNocJobRequest,
+                  'mengajukan pekerjaan dari NOC',
+                )}
+                onUpdateNocJobRequest={guardAction(
+                  'pekerjaan',
+                  'edit',
+                  handleUpdateNocJobRequest,
+                  'mengubah pengajuan NOC',
+                )}
+                onDeleteNocJobRequest={guardAction(
+                  'pekerjaan',
+                  'delete',
+                  handleDeleteNocJobRequest,
+                  'menghapus pengajuan NOC',
+                )}
+                onScheduleNocJobRequest={guardAction(
+                  'pekerjaan',
+                  'edit',
+                  handleScheduleNocJobRequest,
+                  'menjadwalkan pengajuan NOC ke tim divisi',
+                )}
+                onRejectNocJobRequest={guardAction(
+                  'pekerjaan',
+                  'edit',
+                  handleRejectNocJobRequest,
+                  'menolak pengajuan NOC',
+                )}
+                openTabRequest={workTabRequest}
+                prefillNocTicket={prefillNocTicket}
+                onClearPrefillNocTicket={() => setPrefillNocTicket(null)}
+                geofenceSettings={state.geofenceSettings}
+                onCreatePmFromTask={
+                  canDo('pm', 'create') ? handleCreatePmFromTask : undefined
+                }
+                onOpenPoInvoice={
+                  canDo('penjualan', 'view') ? handleOpenPoInvoice : undefined
+                }
               />
             )}
 
             {activePage === 'pelanggan' && (
               <CustomersView
+                companyName={state.company.name}
                 customersCatalog={state.customersCatalog}
                 workTasks={state.workTasks}
                 pmRecords={state.pmRecords}
+                incidentTickets={state.incidentTickets}
+                customerAssets={state.customerAssets ?? []}
+                toolsCatalog={state.toolsMaterialsCatalog}
                 customerPos={state.customerPos ?? []}
                 projectInvoices={state.projectInvoices ?? []}
                 divisions={state.divisions}
@@ -6646,6 +5797,24 @@ export default function App() {
                   handleUpdateCustomerAcrossTasks,
                   'memperbarui data pelanggan',
                 )}
+                onAddCustomerAsset={guardAction(
+                  'pelanggan',
+                  'create',
+                  handleAddCustomerAsset,
+                  'mencatat perangkat terpasang',
+                )}
+                onUpdateCustomerAsset={guardAction(
+                  'pelanggan',
+                  'edit',
+                  handleUpdateCustomerAsset,
+                  'mengubah perangkat terpasang',
+                )}
+                onDeleteCustomerAsset={guardAction(
+                  'pelanggan',
+                  'delete',
+                  handleDeleteCustomerAsset,
+                  'menghapus perangkat terpasang',
+                )}
               />
             )}
 
@@ -6668,6 +5837,7 @@ export default function App() {
                 quotations={state.quotations ?? []}
                 customerPos={state.customerPos ?? []}
                 projectInvoices={state.projectInvoices ?? []}
+                openTabRequest={salesTabRequest}
                 canCreate={canDo('penjualan', 'create')}
                 canEdit={canDo('penjualan', 'edit')}
                 canDelete={canDo('penjualan', 'delete')}
@@ -6870,6 +6040,7 @@ export default function App() {
               <TicketsSlaView
                 companyName={state.company.name}
                 tickets={state.incidentTickets}
+                pmRecords={state.pmRecords}
                 divisions={state.divisions}
                 employees={state.employees}
                 customersCatalog={state.customersCatalog}
@@ -6891,6 +6062,11 @@ export default function App() {
                   handleDeleteTicket,
                   'menghapus tiket gangguan',
                 )}
+                onEscalateToSchedule={
+                  canDo('pekerjaan', 'view') && canDo('pekerjaan', 'create')
+                    ? handleEscalateTicketToNocSchedule
+                    : undefined
+                }
                 canCreate={canDo('tiket', 'create')}
                 canEdit={canDo('tiket', 'edit')}
                 canDelete={canDo('tiket', 'delete')}
@@ -6988,6 +6164,8 @@ export default function App() {
                 canEdit={canDo('pm', 'edit')}
                 canDelete={canDo('pm', 'delete')}
                 canExport={canDo('pm', 'export')}
+                prefillTask={prefillPmTask}
+                onClearPrefillTask={() => setPrefillPmTask(null)}
               />
             )}
 
@@ -7484,6 +6662,16 @@ export default function App() {
                 onDeleteAccount={handleDeleteAccount}
               />
             )}
+
+            <IspOpsModulePages
+              activePage={activePage}
+              state={state}
+              actorName={getCurrentActorName(state)}
+              actions={ispOpsActions}
+              canDo={canDo}
+              guardAction={guardAction}
+            />
+            </Suspense>
           </main>
         </div>
       </div>
@@ -7540,6 +6728,9 @@ export default function App() {
           }));
         }}
       />
+
+      {/* Offline Mode Indicator for Field Technicians */}
+      <OfflineIndicator />
 
       {/* Subtle Action Toast */}
       {toast && (

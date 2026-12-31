@@ -40,6 +40,9 @@ const DIVISION_SCOPED_EVENTS: Array<{
   { key: 'warehouseReturnRequest', label: 'Ajukan Kembali Teknisi' },
   { key: 'warehouseIssueReturn', label: 'Barang Keluar / Kembali' },
   { key: 'ticketCreated', label: 'Tiket Gangguan / SLA' },
+  { key: 'nocJobRequest', label: 'Pengajuan Pekerjaan NOC' },
+  { key: 'nocJobScheduled', label: 'Jadwal Ditetapkan Leader' },
+  { key: 'slaWarning', label: 'Peringatan SLA Kritis' },
   { key: 'leaveCreated', label: 'Pengajuan Cuti / Izin' },
   { key: 'overtimeCreated', label: 'Pengajuan Lembur' },
 ];
@@ -68,6 +71,21 @@ const EVENT_LABELS: Array<{
     key: 'ticketCreated',
     title: 'Tiket Gangguan / SLA Baru',
     desc: 'Saat tiket insiden baru dibuat di modul Tiket & SLA.',
+  },
+  {
+    key: 'nocJobRequest',
+    title: 'Pengajuan Pekerjaan dari NOC',
+    desc: 'Saat NOC mengirim pengajuan pekerjaan baru ke grup Telegram divisi tujuan.',
+  },
+  {
+    key: 'nocJobScheduled',
+    title: 'Penjadwalan Pekerjaan oleh Leader',
+    desc: 'Saat leader divisi menetapkan tanggal dan tim pelaksana dari pengajuan NOC.',
+  },
+  {
+    key: 'slaWarning',
+    title: 'Peringatan Tiket Mendekati / Melewati SLA',
+    desc: 'Kirim ringkasan tiket aktif yang sisa waktu SLA-nya kritis atau terlewat (maks. 1x per hari).',
   },
   {
     key: 'leaveCreated',

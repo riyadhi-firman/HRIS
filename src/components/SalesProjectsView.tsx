@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -107,6 +107,7 @@ interface SalesProjectsViewProps {
   quotations: QuotationRecord[];
   customerPos: CustomerPoRecord[];
   projectInvoices: ProjectInvoiceRecord[];
+  openTabRequest?: { tab: SalesTab; key: number } | null;
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -225,9 +226,16 @@ export const SalesProjectsView: React.FC<SalesProjectsViewProps> = ({
   onSubmitQuotationApproval,
   onSendInvoiceReminderDigest,
   onNavigateToTasks,
+  openTabRequest,
 }) => {
   const todayISO = new Date().toISOString().slice(0, 10);
-  const [activeTab, setActiveTab] = useState<SalesTab>('boq');
+  const [activeTab, setActiveTab] = useState<SalesTab>(openTabRequest?.tab ?? 'boq');
+
+  useEffect(() => {
+    if (openTabRequest?.tab) {
+      setActiveTab(openTabRequest.tab);
+    }
+  }, [openTabRequest]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);

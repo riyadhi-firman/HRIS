@@ -16,6 +16,9 @@ export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
     leaveCreated: true,
     overtimeCreated: false,
     invoiceReminder: true,
+    nocJobRequest: true,
+    nocJobScheduled: true,
+    slaWarning: true,
   },
   savedTargets: [],
   divisionRoutes: [],
@@ -65,6 +68,10 @@ export function resolveTelegramSettings(
     lastInvoiceReminderDate:
       typeof raw?.lastInvoiceReminderDate === 'string'
         ? raw.lastInvoiceReminderDate
+        : undefined,
+    lastSlaWarningDate:
+      typeof raw?.lastSlaWarningDate === 'string'
+        ? raw.lastSlaWarningDate
         : undefined,
   };
 }

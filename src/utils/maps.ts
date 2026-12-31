@@ -58,3 +58,53 @@ export function getGoogleMapsLabel(raw?: string): string {
   }
   return 'Buka Google Maps';
 }
+
+export function parseLatLngFromMapsInput(
+  raw?: string,
+): { lat: number; lng: number } | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const isValid = (lat: number, lng: number) =>
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180;
+
+  const direct = trimmed.match(COORD_PATTERN);
+  if (direct) {
+    const lat = Number(direct[1]);
+    const lng = Number(direct[2]);
+    return isValid(lat, lng) ? { lat, lng } : null;
+  }
+
+  // Match !3dLAT!4dLNG (Google Maps pin coordinates)
+  const pinMatch = trimmed.match(/!3d(-?\d{1,3}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/);
+  if (pinMatch) {
+    const lat = Number(pinMatch[1]);
+    const lng = Number(pinMatch[2]);
+    return isValid(lat, lng) ? { lat, lng } : null;
+  }
+
+  // Match @LAT,LNG
+  const atMatch = trimmed.match(/@(-?\d{1,3}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/);
+  if (atMatch) {
+    const lat = Number(atMatch[1]);
+    const lng = Number(atMatch[2]);
+    return isValid(lat, lng) ? { lat, lng } : null;
+  }
+
+  // Match ?q=LAT,LNG or ?ll=LAT,LNG or &query=LAT,LNG
+  const queryMatch = trimmed.match(/[?&](?:q|query|ll|center)=(-?\d{1,3}(?:\.\d+)?)(?:%2C|,|\s)(-?\d{1,3}(?:\.\d+)?)/i);
+  if (queryMatch) {
+    const lat = Number(queryMatch[1]);
+    const lng = Number(queryMatch[2]);
+    return isValid(lat, lng) ? { lat, lng } : null;
+  }
+
+  return null;
+}
+

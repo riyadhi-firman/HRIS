@@ -7,13 +7,23 @@ import {
   CheckCircle2,
   Clock,
   PackageCheck,
+  Radio,
   Wrench,
 } from 'lucide-react';
 import { NavPage } from '../types';
 
 export interface NotificationItem {
   id: string;
-  category: 'overdue' | 'conflict' | 'loan' | 'stock' | 'warehouse' | 'leave' | 'overtime' | 'swap';
+  category:
+    | 'overdue'
+    | 'conflict'
+    | 'loan'
+    | 'stock'
+    | 'warehouse'
+    | 'leave'
+    | 'overtime'
+    | 'swap'
+    | 'noc_request';
   title: string;
   detail: string;
   page: NavPage;
@@ -67,6 +77,11 @@ const CATEGORY_META: Record<
     label: 'Tukar Shift',
     icon: ArrowLeftRight,
     tone: 'bg-sky-50 text-sky-700',
+  },
+  noc_request: {
+    label: 'Pengajuan NOC',
+    icon: Radio,
+    tone: 'bg-amber-50 text-amber-800',
   },
 };
 

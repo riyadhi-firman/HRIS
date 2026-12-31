@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Building2,
   Calendar,
@@ -7,6 +8,7 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Copy,
   Download,
   FileDown,
@@ -19,6 +21,8 @@ import {
   Pencil,
   Plus,
   Printer,
+  Radio,
+  Receipt,
   Repeat,
   Search,
   Settings2,
@@ -34,7 +38,10 @@ import {
   CustomerItem,
   Division,
   Employee,
+  GeofenceSettings,
   Holiday,
+  IncidentTicket,
+  NocJobRequest,
   ScheduleMap,
   TaskRoutinePreset,
   TaskToolRequest,
@@ -91,6 +98,14 @@ import {
   resolveInventoryTypes,
 } from '../utils/inventoryTypes';
 import { TASK_TOOL_REQUEST_STATUS_STYLE } from '../utils/taskToolRequest';
+import { countPendingNocRequests } from '../utils/nocRequest';
+import {
+  NocJobRequestsPanel,
+  NocRequestFormPayload,
+  ScheduleNocRequestPayload,
+} from './NocJobRequestsPanel';
+import { OpsMapPanel } from './OpsMapPanel';
+import { TeamWorkloadHeatmap } from './TeamWorkloadHeatmap';
 
 interface WorkScheduleViewProps {
   company: CompanyProfile;
@@ -118,72 +133,42 @@ interface WorkScheduleViewProps {
     tasks: Array<Omit<WorkTask, 'id' | 'createdAt'>>,
     mode: 'append' | 'replace',
   ) => void;
+  allDivisions?: Division[];
+  nocJobRequests?: NocJobRequest[];
+  incidentTickets?: IncidentTicket[];
+  leaderScopeDivisionIds?: Set<string> | null;
+  canCreateNocRequest?: boolean;
+  canEditNocRequest?: boolean;
+  canDeleteNocRequest?: boolean;
+  onAddNocJobRequest?: (payload: NocRequestFormPayload) => void;
+  onUpdateNocJobRequest?: (req: NocJobRequest) => void;
+  onDeleteNocJobRequest?: (id: string) => void;
+  onScheduleNocJobRequest?: (requestId: string, payload: ScheduleNocRequestPayload) => void;
+  onRejectNocJobRequest?: (requestId: string, reason: string) => void;
+  openTabRequest?: {
+    tab: ViewMode;
+    key: number;
+  } | null;
+  prefillNocTicket?: IncidentTicket | null;
+  onClearPrefillNocTicket?: () => void;
+  geofenceSettings?: GeofenceSettings;
+  onCreatePmFromTask?: (task: WorkTask) => void;
+  onOpenPoInvoice?: (customerPoId: string) => void;
 }
 
-type ViewMode = 'table' | 'matrix' | 'board' | 'calendar';
-
-const PRIORITIES: WorkTaskPriority[] = ['Rendah', 'Sedang', 'Tinggi', 'Mendesak'];
-const STATUSES: WorkTaskStatus[] = [
-  'Belum Mulai',
-  'Berjalan',
-  'Menunggu Review',
-  'Selesai',
-  'Ditunda',
-];
-
-const BOARD_COLUMNS: WorkTaskStatus[] = [
-  'Belum Mulai',
-  'Berjalan',
-  'Menunggu Review',
-  'Selesai',
-];
-
-const PRIORITY_STYLE: Record<WorkTaskPriority, string> = {
-  Rendah: 'text-slate-700 bg-slate-100 border-slate-300',
-  Sedang: 'text-blue-800 bg-blue-50 border-blue-300',
-  Tinggi: 'text-amber-900 bg-amber-50 border-amber-300',
-  Mendesak: 'text-red-800 bg-red-50 border-red-300',
-};
-
-const STATUS_STYLE: Record<WorkTaskStatus, string> = {
-  'Belum Mulai': 'text-slate-800 bg-slate-100 border-slate-300',
-  Berjalan: 'text-blue-800 bg-blue-50 border-blue-300',
-  'Menunggu Review': 'text-amber-900 bg-amber-50 border-amber-300',
-  Selesai: 'text-emerald-800 bg-emerald-50 border-emerald-300',
-  Ditunda: 'text-rose-800 bg-rose-50 border-rose-300',
-};
-
-const MATRIX_STATUS_CELL: Record<WorkTaskStatus, { code: string; className: string }> = {
-  'Belum Mulai': { code: 'B', className: 'bg-slate-200 text-slate-900 font-bold' },
-  Berjalan: { code: 'P', className: 'bg-[#2563EB] text-white font-bold' },
-  'Menunggu Review': { code: 'R', className: 'bg-[#F59E0B] text-white font-bold' },
-  Selesai: { code: 'S', className: 'bg-[#78B159] text-slate-950 font-bold' },
-  Ditunda: { code: 'T', className: 'bg-[#DC2626] text-white font-bold' },
-};
-
-const CALENDAR_DAY_HEADERS = ['SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB', 'MING'];
-
-function getTodayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function addDaysISO(iso: string, days: number): string {
-  const [y, m, d] = iso.split('-').map(Number);
-  if (!y || !m || !d) return iso;
-  const dt = new Date(y, m - 1, d + days);
-  return formatDateISO(dt.getFullYear(), dt.getMonth(), dt.getDate());
-}
-
-const SHIFT_CONFLICT_LABEL: Record<string, string> = {
-  L: 'Libur',
-  C: 'Cuti',
-  S: 'Sakit',
-  I: 'Izin',
-};
+import {
+  addDaysISO,
+  BOARD_COLUMNS,
+  CALENDAR_DAY_HEADERS,
+  MATRIX_STATUS_CELL,
+  PRIORITIES,
+  PRIORITY_STYLE,
+  SHIFT_CONFLICT_LABEL,
+  STATUS_STYLE,
+  STATUSES,
+  WorkViewMode as ViewMode,
+} from '../modules/work/workScheduleConfig';
+import { getLocalTodayISO as getTodayISO } from '../modules/shared';
 
 export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   company,
@@ -208,11 +193,41 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   onUpdateWorkTaskStatus,
   onDeleteWorkTask,
   onImportWorkTasks,
+  allDivisions,
+  nocJobRequests = [],
+  incidentTickets = [],
+  leaderScopeDivisionIds = null,
+  canCreateNocRequest = true,
+  canEditNocRequest = true,
+  canDeleteNocRequest = true,
+  onAddNocJobRequest,
+  onUpdateNocJobRequest,
+  onDeleteNocJobRequest,
+  onScheduleNocJobRequest,
+  onRejectNocJobRequest,
+  openTabRequest,
+  prefillNocTicket,
+  onClearPrefillNocTicket,
+  geofenceSettings,
+  onCreatePmFromTask,
+  onOpenPoInvoice,
 }) => {
   const todayISO = useMemo(() => getTodayISO(), []);
   const now = new Date();
 
-  const [viewMode, setViewMode] = useState<ViewMode>('table');
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    openTabRequest?.tab ?? 'table',
+  );
+  const pendingNocCount = useMemo(
+    () => countPendingNocRequests(nocJobRequests),
+    [nocJobRequests],
+  );
+
+  useEffect(() => {
+    if (openTabRequest) {
+      setViewMode(openTabRequest.tab);
+    }
+  }, [openTabRequest]);
   const [calendarScope, setCalendarScope] = useState<'month' | 'week'>('month');
   const [weekAnchorDate, setWeekAnchorDate] = useState(todayISO);
   const [searchQuery, setSearchQuery] = useState('');
@@ -1481,6 +1496,19 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
             </span>
           </>
         )}
+        {pendingNocCount > 0 && (
+          <>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <button
+              type="button"
+              onClick={() => setViewMode('noc_requests')}
+              className="inline-flex items-center gap-1.5 font-bold text-amber-800 hover:underline cursor-pointer"
+            >
+              <Radio className="h-3.5 w-3.5 text-amber-600" />
+              <span className="tabular-nums">{pendingNocCount}</span> pengajuan NOC menunggu dijadwalkan
+            </button>
+          </>
+        )}
       </div>
 
       {/* Controls & Filters Bar */}
@@ -1535,8 +1563,51 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
               <CalendarDays className="h-3.5 w-3.5" />
               Kalender
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('noc_requests')}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'noc_requests'
+                  ? 'bg-white text-[#163A6C] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Pengajuan NOC
+              {pendingNocCount > 0 && (
+                <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-amber-800 tabular-nums">
+                  {pendingNocCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('ops_map')}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'ops_map'
+                  ? 'bg-white text-[#163A6C] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Peta Ops
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('workload')}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'workload'
+                  ? 'bg-white text-[#163A6C] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              Beban Tim
+            </button>
           </div>
 
+          {viewMode !== 'noc_requests' && viewMode !== 'ops_map' && viewMode !== 'workload' && (
+          <>
           <div className="relative min-w-[190px] flex-1 sm:max-w-[250px]">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
@@ -1644,8 +1715,11 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
               Reset Tgl
             </button>
           )}
+          </>
+          )}
         </div>
 
+        {viewMode !== 'noc_requests' && viewMode !== 'ops_map' && viewMode !== 'workload' && (
         <div className="flex flex-wrap shrink-0 items-center gap-2">
           <button
             type="button"
@@ -1738,7 +1812,72 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
             Tambah Pekerjaan
           </button>
         </div>
+        )}
       </div>
+
+      {/* VIEW 0: PENGAJUAN JADWAL PEKERJAAN DARI NOC */}
+      {viewMode === 'noc_requests' && (
+        <NocJobRequestsPanel
+          requests={nocJobRequests}
+          allDivisions={allDivisions ?? divisions}
+          leaderScopeDivisionIds={leaderScopeDivisionIds}
+          employees={employees}
+          workTasks={workTasks}
+          customersCatalog={customersCatalog}
+          incidentTickets={incidentTickets}
+          toolsCatalog={toolsCatalog}
+          todayISO={todayISO}
+          getEmployeeConflicts={getEmployeeConflicts}
+          canCreate={canCreateNocRequest}
+          canEdit={canEditNocRequest}
+          canDelete={canDeleteNocRequest}
+          onAddRequest={(payload) => onAddNocJobRequest?.(payload)}
+          onUpdateRequest={(req) => onUpdateNocJobRequest?.(req)}
+          onDeleteRequest={(id) => onDeleteNocJobRequest?.(id)}
+          onScheduleRequest={(reqId, payload) => onScheduleNocJobRequest?.(reqId, payload)}
+          onRejectRequest={(reqId, reason) => onRejectNocJobRequest?.(reqId, reason)}
+          onOpenTaskInTable={(task) => {
+            setSearchQuery(task.title);
+            setFilterDivisionId('all');
+            setFilterStatus('all');
+            setViewMode('table');
+          }}
+          prefillTicket={prefillNocTicket}
+          onClearPrefillTicket={onClearPrefillNocTicket}
+        />
+      )}
+
+      {/* VIEW 0B: PETA LOKASI PEKERJAAN & PENGAJUAN NOC */}
+      {viewMode === 'ops_map' && (
+        <OpsMapPanel
+          workTasks={workTasks}
+          nocJobRequests={nocJobRequests}
+          customersCatalog={customersCatalog}
+          divisions={allDivisions ?? divisions}
+          employees={employees}
+          geofenceSettings={geofenceSettings}
+          todayISO={todayISO}
+          onOpenTask={(task) => {
+            setSearchQuery(task.title);
+            setFilterDivisionId('all');
+            setFilterStatus('all');
+            setViewMode('table');
+          }}
+          onOpenNocRequests={() => setViewMode('noc_requests')}
+        />
+      )}
+
+      {/* VIEW 0C: HEATMAP BEBAN KERJA TIM PER DIVISI */}
+      {viewMode === 'workload' && (
+        <TeamWorkloadHeatmap
+          divisions={allDivisions ?? divisions}
+          employees={employees}
+          schedules={schedules}
+          holidays={holidays}
+          workTasks={workTasks}
+          todayISO={todayISO}
+        />
+      )}
 
       {/* VIEW 1: TABEL DAFTAR PEKERJAAN */}
       {viewMode === 'table' && (
@@ -1828,10 +1967,25 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                             )}
                           </td>
                           <td className="border border-black px-2.5 py-2">
-                            {task.category && (
-                              <p className="mb-0.5 break-words whitespace-normal text-[10px] font-bold uppercase tracking-wide text-[#163A6C]">
-                                {task.category}
-                              </p>
+                            {(task.category || task.nocRequestNumber) && (
+                              <div className="mb-0.5 flex flex-wrap items-center gap-1">
+                                {task.category && (
+                                  <span className="break-words whitespace-normal text-[10px] font-bold uppercase tracking-wide text-[#163A6C]">
+                                    {task.category}
+                                  </span>
+                                )}
+                                {task.nocRequestNumber && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setViewMode('noc_requests')}
+                                    title={`Dari pengajuan NOC ${task.nocRequestNumber}`}
+                                    className="no-print inline-flex items-center gap-0.5 rounded border border-indigo-200 bg-indigo-50 px-1 py-0 font-mono text-[9px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                                  >
+                                    <Radio className="h-2.5 w-2.5" />
+                                    {task.nocRequestNumber}
+                                  </button>
+                                )}
+                              </div>
                             )}
                             <button
                               type="button"
@@ -2050,6 +2204,32 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
+                              </div>
+                            )}
+                            {task.status === 'Selesai' && (onCreatePmFromTask || (task.customerPoId && onOpenPoInvoice)) && (
+                              <div className="mt-1 flex flex-wrap items-center justify-center gap-1">
+                                {onCreatePmFromTask && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onCreatePmFromTask(task)}
+                                    title="Buat dokumen PM & BAST dari pekerjaan ini"
+                                    className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <ClipboardCheck className="h-2.5 w-2.5" />
+                                    PM/BAST
+                                  </button>
+                                )}
+                                {task.customerPoId && onOpenPoInvoice && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenPoInvoice(task.customerPoId!)}
+                                    title="Lanjut buat tagihan / invoice PO ini"
+                                    className="inline-flex items-center gap-0.5 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#163A6C] hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Receipt className="h-2.5 w-2.5" />
+                                    Tagih
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
