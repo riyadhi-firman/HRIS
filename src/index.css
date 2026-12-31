@@ -21,6 +21,12 @@
   td {
     vertical-align: middle;
   }
+
+  .ui-compact table th,
+  .ui-compact table td {
+    padding-top: 0.3rem;
+    padding-bottom: 0.3rem;
+  }
 }
 
 /* Crisp custom scrollbars for wide schedule matrix */

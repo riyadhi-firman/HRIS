@@ -9,3 +9,10 @@ export type {
 export { OpsMapPanel } from '../../components/OpsMapPanel';
 export { TeamWorkloadHeatmap } from '../../components/TeamWorkloadHeatmap';
 export { TaskEvidenceModal } from '../../components/TaskEvidenceModal';
+export { WorkMatrixView } from './views/WorkMatrixView';
+export { WorkBoardView } from './views/WorkBoardView';
+export { WorkCalendarView } from './views/WorkCalendarView';
+export type { CalendarCell } from './views/WorkCalendarView';
+export { WorkImportModal } from './modals/WorkImportModal';
+export { WorkSpkPrintModal } from './modals/WorkSpkPrintModal';
+

@@ -1,5 +1,6 @@
 import type {
   Announcement,
+  AppPreferences,
   ApprovalWorkflowConfig,
   AuditLogEntry,
   CompanyProfile,
@@ -120,6 +121,7 @@ export interface AppState {
   documents: DocumentRecord[];
   approvalWorkflows?: ApprovalWorkflowConfig[];
   telegramSettings?: TelegramSettings;
+  appPreferences?: AppPreferences;
   // 7 New ISP Modules
   fleetVehicles?: FleetVehicle[];
   fleetLogs?: FleetFuelLog[];

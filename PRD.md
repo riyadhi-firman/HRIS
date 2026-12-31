@@ -1,0 +1,139 @@
+# Product Requirements Document (PRD) — KelolaKerja
+
+> **Versi Dokumen:** 1.0  
+> **Tanggal:** 31 Desember 2026  
+> **Status:** Aktif / Production-Ready (Local-First PWA)  
+> **Nama Aplikasi:** KelolaKerja — Manajemen Perusahaan, SDM, Penjadwalan & Operasional ISP  
+
+---
+
+## 1. Ringkasan Eksekutif
+
+**KelolaKerja** adalah aplikasi web **Progressive Web App (PWA)** terpadu untuk operasional perusahaan layanan internet (**ISP**) dan tim lapangan. Aplikasi ini menyatukan manajemen SDM (struktur organisasi, shift, absensi, cuti, lembur, KPI, payroll), penjadwalan pekerjaan lapangan & pengajuan NOC, gudang/inventory & serial number, CRM & aset pelanggan, alur penjualan proyek (**BoQ → Penawaran → PO → SPK → Invoice → AR Aging → Laba Proyek**), layanan & SLA, hingga 7 modul operasional khusus ISP dalam satu antarmuka yang cepat dan dapat digunakan secara offline-first.
+
+---
+
+## 2. Latar Belakang & Permasalahan
+
+Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spreadsheet terpisah (jadwal shift, jadwal instalasi, stok gudang, penagihan, dan absensi). Hal ini menimbulkan:
+
+1. **Data tidak sinkron antar proses** — pekerjaan lapangan tidak otomatis terhubung ke pengambilan material gudang, SPK, atau perhitungan HPP proyek.
+2. **Pengajuan & persetujuan lambat** — permintaan cuti, lembur, tukar shift, pembelian perangkat, dan penawaran bernilai besar tersebar di chat tanpa jejak audit.
+3. **Sulit memantau profitabilitas proyek** — nilai kontrak tidak dibandingkan secara akurat dengan biaya aktual material, reimbursement, dan lembur teknisi.
+4. **Ketergantungan penuh pada koneksi stabil** — teknisi lapangan dan admin sering membutuhkan akses cepat bahkan saat jaringan terbatas.
+
+---
+
+## 3. Tujuan Produk
+
+- Menyediakan satu aplikasi operasional end-to-end bagi tim HR, NOC, leader divisi, teknisi lapangan, gudang, sales, finance, dan manajemen.
+- Mengotomatiskan keterkaitan antar modul (cuti → jadwal shift, PO pelanggan → SPK & permintaan barang gudang, mutasi stok → HPP proyek).
+- Memberikan transparansi penuh melalui **Pusat Persetujuan Berjenjang**, **Log Audit**, dan **Matriks Hak Akses (RBAC)**.
+- Mendukung ekspor/impor dokumen operasional (**Excel `.xlsx`**, **CSV**, **PDF / Cetak SPK & Invoice**).
+- Memungkinkan pengingat otomatis & pengiriman notifikasi via **Telegram Bot** melalui proxy server yang aman.
+
+---
+
+## 4. Target Pengguna & Peran (RBAC)
+
+| Peran | Deskripsi | Hak Akses Utama |
+| --- | --- | --- |
+| **Admin** | Manajemen / HR / Administrator sistem | Akses penuh ke seluruh modul, RBAC, Log Audit, pengaturan perusahaan, workflow approval, dan konfigurasi Telegram. |
+| **Supervisor** | Leader Divisi / Koordinator Operasional / NOC Lead | Mengelola jadwal kerja & pekerjaan divisi, menindaklanjuti pengajuan NOC, approval tahap awal, absensi, tiket SLA, inventaris, dan laporan. |
+| **Karyawan** | Teknisi Lapangan / Staf | Mengakses **Portal Karyawan**, melihat jadwal & tugas pribadi, mengajukan cuti/lembur/tukar shift/reimbursement, memperbarui checklist & bukti lapangan. |
+
+> Seluruh hak akses (`view`, `create`, `edit`, `delete`, `export`) dapat dikustomisasi per peran melalui menu **Hak Akses (RBAC)**.
+
+---
+
+## 5. Ruang Lingkup Fitur
+
+### 5.1 Utama
+- **Ringkasan (Dashboard):** KPI ringkas harian/bulanan, pengumuman internal, ringkasan jadwal, stok kritis, tugas jatuh tempo, dan pintasan cepat.
+- **Portal Karyawan:** Self-service bagi karyawan untuk melihat jadwal shift, daftar tugas lapangan, saldo cuti, slip/ringkasan lembur, dan status pengajuan.
+- **Pusat Persetujuan (Approval Center):** Persetujuan berjenjang terpadu untuk Cuti, Lembur, Tukar Shift, Reimbursement, Pembelian Perangkat (PR), dan Penawaran (Quotation) di atas ambang nominal.
+- **Command Palette & Notifikasi:** Pencarian cepat lintas menu dan lonceng notifikasi real-time di dalam aplikasi.
+
+### 5.2 Operasional
+- **Jadwal Kerja (Shift):** Matriks jadwal bulanan bergaya spreadsheet, pengelolaan hari libur nasional, dan sinkronisasi otomatis dengan cuti yang disetujui serta tukar shift.
+- **Jadwal Pekerjaan & Pengajuan NOC:**
+  - 7 tampilan: **Tabel**, **Matriks Bulanan**, **Papan Status (Kanban drag-and-drop)**, **Kalender (Bulanan/Mingguan)**, **Pengajuan NOC**, **Peta Operasional (Leaflet)**, dan **Heatmap Beban Kerja Tim**.
+  - Impor/ekspor Excel, generator tugas rutin berulang, checklist progres, foto bukti lapangan & tanda tangan digital, serta cetak **SPK / Surat Tugas**.
+- **Penjualan & BoQ (Proyek):**
+  - Alur lengkap: **BoQ** → **Penawaran (Quotation)** → **PO Pelanggan** → **SPK / Jadwal** → **Invoice & Termin** → **Umur Piutang (AR Aging)** → **Laba Proyek**.
+  - Perhitungan HPP lengkap otomatis (material gudang + reimbursement + lembur teknisi) beserta grafik perbandingan (Recharts).
+  - Lampiran PDF PO & bukti bayar, tanda tangan digital, cetak/PDF dokumen, serta pesan cepat WA/Email/Telegram.
+- **Tiket & SLA:** Pencatatan tiket gangguan, prioritas, timer/peringatan SLA, eskalasi, dan integrasi digest harian Telegram.
+- **Laporan:** Rekap operasional, produktivitas, dan ekspor PDF/Excel.
+- **Lembur & Tukar Shift:** Pengajuan, perhitungan tarif/jam lembur, dan penukaran jadwal antar karyawan.
+- **PM & BAST Digital:** Jadwal Preventive Maintenance dan Berita Acara Serah Terima digital.
+- **Reimbursement:** Klaim biaya operasional lapangan terhubung ke proyek/PO untuk perhitungan HPP.
+- **Pembelian Perangkat (PR):** Pengajuan pengadaan barang/perangkat terintegrasi ke approval dan stok gudang.
+- **Rekap Payroll:** Pengaturan aturan gaji/lembur, override per karyawan, rekap kehadiran/cuti/lembur bulanan.
+- **Modul Operasional ISP (7 Modul):**
+  1. **Armada & BBM:** Inventaris kendaraan, log BBM, dan jadwal servis/pajak.
+  2. **Aset POP / ODP:** Inventaris infrastruktur jaringan lapangan (POP, OLT, ODP, tiang/closure).
+  3. **IPAM & VLAN:** Pencatatan blok IP, subnet, alokasi IP, dan VLAN.
+  4. **RMA & Garansi:** Pelacakan perangkat rusak, klaim garansi, dan status pengiriman ke vendor.
+  5. **Kas Operasional:** Pencatatan kas masuk/keluar operasional dan saldo berjalan.
+  6. **Vendor Upstream:** Daftar provider upstream/transit, kapasitas bandwidth, kontrak, dan kontak NOC.
+  7. **K3 & Izin Kerja:** Permit kerja berisiko, APD, dan checklist keselamatan lapangan.
+
+### 5.3 Master Data
+- **Data Pelanggan:** Master pelanggan, kontak PIC, lokasi Maps, layanan, dan aset perangkat terpasang (CMDB ringan).
+- **Inventory & Aset:**
+  - Katalog alat/material, multi-gudang, supplier, PO pembelian, restock & forecast, stock opname, peminjaman alat, dan kartu stok/riwayat mutasi.
+  - Manajemen jenis item custom, pelacakan **Serial Number (SN)**, scanner barcode/QR (`html5-qrcode`), cetak label QR (`qrcode`), impor/ekspor Excel, dan transfer antar gudang.
+- **Preset Jadwal Rutin:** Template pekerjaan berulang untuk mempercepat penjadwalan.
+- **Dokumen & SOP:** Penyimpanan metadata dan akses referensi SOP perusahaan.
+
+### 5.4 SDM & Organisasi
+- **Struktur & Divisi:** Hierarki divisi multi-level dengan kode warna dan dukungan subtree filter.
+- **Data Karyawan:** Master biodata, jabatan, divisi, kontrak, kontak, dan penugasan peran.
+- **Onboarding:** Checklist onboarding/offboarding karyawan.
+- **KPI & Kontrak:** Pemantauan masa berlaku PKWT, sertifikasi teknis (MTCNA/CCNA/K3), dan skor KPI otomatis.
+- **Manajemen Cuti:** Pengajuan, saldo cuti, persetujuan otomatis terintegrasi ke jadwal kerja.
+- **Absensi:** Pencatatan harian tersinkron jadwal, normalizer impor Excel/CSV, geofence, dan rekap bulanan.
+- **Log Audit:** Pencatatan otomatis aktivitas perubahan data penting di seluruh modul.
+- **Hak Akses (RBAC):** Konfigurasi matriks izin dan penentuan peran pengguna.
+
+---
+
+## 6. Kebutuhan Non-Fungsional
+
+| Aspek | Target / Implementasi |
+| --- | --- |
+| **Performa** | *Code-splitting* melalui `React.lazy()` + `Suspense` pada **32 halaman fitur** (25 halaman utama + 7 modul ISP) agar muatan awal ringan. |
+| **Ketersediaan Offline** | Dukungan **PWA** (`vite-plugin-pwa` + Workbox) untuk caching aset dan indikator status offline. |
+| **Keamanan** | Token Telegram (`TELEGRAM_BOT_TOKEN`) hanya disimpan di server (`server.ts`) dan tidak pernah dikirim ke browser; validasi input ketat pada endpoint proxy; header `x-powered-by` dinonaktifkan; pembatasan ukuran payload JSON (`64kb`). |
+| **Penyimpanan Data** | `localStorage` browser (`src/utils/storage.ts`) dengan fitur ekspor/impor backup JSON agar data mudah dicadangkan dan dipindahkan. |
+| **Kompatibilitas** | Browser modern desktop & mobile (Chrome, Edge, Firefox, Safari) serta dukungan tata letak cetak (`@media print` untuk SPK, matriks jadwal, dan invoice). |
+| **Maintainability** | Arsitektur modular berbasis domain (`src/types/*`, `src/modules/*`) yang terdokumentasi di `ARCHITECTURE.md`. |
+
+---
+
+## 7. Arsitektur Teknis & Integrasi
+
+- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, Leaflet, jsPDF + AutoTable, SheetJS (`xlsx`), `qrcode`, `html5-qrcode`.
+- **Backend Proxy:** Express (`server.ts`) pada port default `3000` (dapat diubah via `PORT`), melayani frontend (Vite middleware di mode dev, `dist/` di mode production) dan endpoint Telegram:
+  - `GET /api/telegram/status` — memeriksa status konfigurasi bot Telegram tanpa mengekspos token.
+  - `GET /api/telegram/recent-chats` — mengambil daftar chat terbaru yang berinteraksi dengan bot.
+  - `POST /api/telegram/send` — mengirim pesan Telegram tervalidasi (maks. 4.096 karakter).
+- **Variabel Lingkungan (`.env`):**
+  - `TELEGRAM_BOT_TOKEN` *(opsional)* — token bot dari `@BotFather`.
+  - `TELEGRAM_DEFAULT_CHAT_ID` *(opsional)* — ID grup/chat default untuk digest & pengingat.
+  - `PORT` *(opsional, default: `3000`)* — port server HTTP.
+  - `GEMINI_API_KEY` *(opsional / cadangan environment)* — lihat `.env.example`.
+
+---
+
+## 8. Batasan Saat Ini & Rencana Pengembangan (Roadmap)
+
+**Batasan saat ini:**
+- Seluruh data disimpan secara lokal pada masing-masing browser (`localStorage`), sehingga perubahan data antar perangkat belum tersinkron otomatis secara real-time.
+
+**Rencana pengembangan berikutnya:**
+1. **Database Terpusat & Sinkronisasi Real-Time:** Migrasi penyimpanan ke backend database (PostgreSQL / Firestore) agar tim NOC, gudang, teknisi, dan finance melihat data yang sama dari berbagai perangkat.
+2. **Autentikasi Terpusat & Session Server:** Login aman berbasis server (JWT/OAuth) dengan audit IP dan perangkat.
+3. **Notifikasi Multi-Kanal Otomatis:** Integrasi webhook WhatsApp Business API dan SMTP email untuk penagihan invoice & pembaruan tiket pelanggan.
+4. **Aplikasi Mobile Teknisi:** Optimalisasi alur scan QR, absensi GPS, dan unggah foto bukti lapangan untuk penggunaan mobile penuh.

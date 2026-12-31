@@ -5,9 +5,6 @@ import {
   Building2,
   Calendar,
   CalendarDays,
-  Camera,
-  ChevronLeft,
-  ChevronRight,
   ClipboardCheck,
   Copy,
   Download,
@@ -51,7 +48,6 @@ import {
   WorkTaskPriority,
   WorkTaskStatus,
 } from '../types';
-import { formatSpkNumber } from '../utils/spk';
 import { getGoogleMapsLabel, resolveGoogleMapsUrl } from '../utils/maps';
 import {
   ChecklistProgressModal,
@@ -63,9 +59,7 @@ import {
   downloadCSV,
   formatDateISO,
   formatDisplayDateID,
-  formatHolidayFooterLabel,
   getMonthDays,
-  MONTH_NAMES_ID,
   MONTH_NAMES_TITLE_ID,
 } from '../utils/date';
 import {
@@ -74,7 +68,6 @@ import {
   getTreeOrderedDivisions,
 } from '../utils/division';
 import {
-  downloadWorkTasksTemplate,
   exportWorkTasksToExcel,
   ParsedExcelRow,
   parseWorkTasksExcelFile,
@@ -106,6 +99,21 @@ import {
 } from './NocJobRequestsPanel';
 import { OpsMapPanel } from './OpsMapPanel';
 import { TeamWorkloadHeatmap } from './TeamWorkloadHeatmap';
+import {
+  addDaysISO,
+  PRIORITIES,
+  PRIORITY_STYLE,
+  SHIFT_CONFLICT_LABEL,
+  STATUS_STYLE,
+  STATUSES,
+  WorkBoardView,
+  WorkCalendarView,
+  WorkImportModal,
+  WorkMatrixView,
+  WorkSpkPrintModal,
+  WorkViewMode as ViewMode,
+} from '../modules/work';
+import { getLocalTodayISO as getTodayISO } from '../modules/shared';
 
 interface WorkScheduleViewProps {
   company: CompanyProfile;
@@ -155,20 +163,6 @@ interface WorkScheduleViewProps {
   onCreatePmFromTask?: (task: WorkTask) => void;
   onOpenPoInvoice?: (customerPoId: string) => void;
 }
-
-import {
-  addDaysISO,
-  BOARD_COLUMNS,
-  CALENDAR_DAY_HEADERS,
-  MATRIX_STATUS_CELL,
-  PRIORITIES,
-  PRIORITY_STYLE,
-  SHIFT_CONFLICT_LABEL,
-  STATUS_STYLE,
-  STATUSES,
-  WorkViewMode as ViewMode,
-} from '../modules/work/workScheduleConfig';
-import { getLocalTodayISO as getTodayISO } from '../modules/shared';
 
 export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   company,
@@ -2468,719 +2462,67 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
 
       {/* VIEW 2: TABEL MATRIKS BULANAN (1..31 Spreadsheet timeline matching JADWAL KERJA) */}
       {viewMode === 'matrix' && (
-        <section className="print-container rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <div className="no-print mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handlePrevMonth}
-                aria-label="Bulan sebelumnya"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="min-w-[140px] text-center text-sm font-bold text-slate-900">
-                {MONTH_NAMES_TITLE_ID[monthIndex]} {monthYear}
-              </span>
-              <button
-                type="button"
-                onClick={handleNextMonth}
-                aria-label="Bulan berikutnya"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
-              {STATUSES.map((s) => (
-                <span key={s} className="inline-flex items-center gap-1">
-                  <span
-                    className={`inline-flex h-4 w-4 items-center justify-center border border-black font-mono text-[10px] ${MATRIX_STATUS_CELL[s].className}`}
-                  >
-                    {MATRIX_STATUS_CELL[s].code}
-                  </span>
-                  <span>{s}</span>
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <h2 className="mb-3 text-center text-lg font-extrabold tracking-wide text-black sm:text-2xl">
-            JADWAL PEKERJAAN {MONTH_NAMES_ID[monthIndex]} {monthYear}
-          </h2>
-
-          <div className="print-table-wrap roster-scroll overflow-x-auto">
-            <table className="roster-table w-full min-w-[1220px] border-collapse border-[2px] border-black text-[11px] leading-tight text-black">
-              <thead>
-                <tr>
-                  <th
-                    rowSpan={2}
-                    className="sticky-col-print-reset sticky left-0 z-20 w-[34px] border border-black border-b-[2px] bg-white px-1 py-1 text-center font-bold"
-                  >
-                    NO
-                  </th>
-                  <th
-                    rowSpan={2}
-                    className="sticky-col-print-reset sticky left-[34px] z-20 min-w-[175px] border border-black border-b-[2px] bg-white px-2.5 py-1 text-center font-bold"
-                  >
-                    PEKERJAAN
-                  </th>
-                  <th
-                    rowSpan={2}
-                    className="w-[64px] border border-black border-b-[2px] bg-white px-1 py-1 text-center font-bold"
-                  >
-                    DIVISI
-                  </th>
-                  <th
-                    rowSpan={2}
-                    className="min-w-[135px] border border-black border-b-[2px] border-r-[2px] bg-white px-2 py-1 text-center font-bold"
-                  >
-                    TIM
-                  </th>
-                  {monthDays.map((d, idx) => {
-                    const isHoliday = holidayMap.has(d.dateISO);
-                    const isWeekEndBorder = d.isSunday && idx < monthDays.length - 1;
-                    const holidayInfo = holidayMap.get(d.dateISO);
-                    const headerBg = isHoliday
-                      ? 'bg-[#163A6C] text-white'
-                      : d.isWeekend
-                        ? 'bg-[#FF0000] text-white'
-                        : 'bg-white text-black';
-                    return (
-                      <th
-                        key={d.dateISO}
-                        title={holidayInfo ? holidayInfo.name : `${d.abbr} ${d.day}`}
-                        className={`min-w-[30px] border border-black px-0.5 py-1 text-center text-[10px] font-bold tracking-tight ${headerBg} ${
-                          isWeekEndBorder ? 'border-r-[2px]' : ''
-                        }`}
-                      >
-                        {d.abbr}
-                      </th>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  {monthDays.map((d, idx) => {
-                    const isWeekEndBorder = d.isSunday && idx < monthDays.length - 1;
-                    return (
-                      <th
-                        key={`num-${d.dateISO}`}
-                        className={`border border-black border-b-[2px] bg-white px-0.5 py-0.5 text-center font-mono text-[11px] font-bold tabular-nums text-black ${
-                          isWeekEndBorder ? 'border-r-[2px]' : ''
-                        }`}
-                      >
-                        {d.day}
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {matrixTasks.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={4 + monthDays.length}
-                      className="border border-black bg-slate-50/50 px-4 py-10 text-center text-xs text-slate-500"
-                    >
-                      Belum ada pekerjaan terjadwal pada bulan {MONTH_NAMES_TITLE_ID[monthIndex]} {monthYear}.
-                    </td>
-                  </tr>
-                ) : (
-                  matrixTasks.map((task, idx) => {
-                    const div = divisionMap.get(task.divisionId);
-                    const cellStyle = MATRIX_STATUS_CELL[task.status];
-                    return (
-                      <tr key={task.id}>
-                        <td className="sticky-col-print-reset sticky left-0 z-10 border border-black bg-white px-1 py-1 text-center font-mono text-[11px] tabular-nums">
-                          {idx + 1}
-                        </td>
-                        <td className="sticky-col-print-reset sticky left-[34px] z-10 border border-black bg-white px-2.5 py-1 text-left">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(task)}
-                            className="break-words whitespace-normal text-left text-[11px] font-semibold leading-snug text-black hover:text-[#163A6C] hover:underline cursor-pointer"
-                          >
-                            {task.title}
-                          </button>
-                          {task.category && (
-                            <p className="break-words whitespace-normal text-[10px] text-slate-500">
-                              {task.category}
-                            </p>
-                          )}
-                          {task.customerName && (
-                            <p className="break-words whitespace-normal text-[10px] font-medium text-[#163A6C]">
-                              {task.customerName}
-                              {task.customerService ? ` · ${task.customerService}` : ''}
-                            </p>
-                          )}
-                        </td>
-                        <td className="border border-black bg-white px-1 py-1 text-center font-mono text-[10px] font-bold text-slate-700">
-                          {div?.code ?? ''}
-                        </td>
-                        <td className="border border-black border-r-[2px] bg-white px-2 py-1 text-left text-[11px] leading-snug text-slate-800">
-                          {renderTeam(task.assigneeIds)}
-                        </td>
-                        {monthDays.map((d, dIdx) => {
-                          const isActive = task.date === d.dateISO;
-                          const isHoliday = holidayMap.has(d.dateISO);
-                          const isWeekEndBorder =
-                            d.isSunday && dIdx < monthDays.length - 1;
-                          const bgClass = isActive
-                            ? cellStyle.className
-                            : isHoliday
-                              ? 'bg-[#163A6C]/15'
-                              : d.isWeekend
-                                ? 'bg-red-50/50'
-                                : 'bg-white';
-                          return (
-                            <td
-                              key={`${task.id}-${d.dateISO}`}
-                              onClick={() => openEditModal(task)}
-                              title={`${task.title} · ${formatDisplayDateID(d.dateISO)} (${task.status})`}
-                              className={`cursor-pointer border border-black px-0.5 py-1 text-center font-mono text-[10px] ${bgClass} ${
-                                isWeekEndBorder ? 'border-r-[2px]' : ''
-                              }`}
-                            >
-                              {isActive ? cellStyle.code : ''}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {monthHolidays.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-x-6 gap-y-1 text-center text-xs font-extrabold tracking-wide text-black">
-              {monthHolidays.map((h) => (
-                <span key={h.date}>{formatHolidayFooterLabel(h.date, h.name)}</span>
-              ))}
-            </div>
-          )}
-        </section>
+        <WorkMatrixView
+          monthYear={monthYear}
+          monthIndex={monthIndex}
+          monthDays={monthDays}
+          holidayMap={holidayMap}
+          monthHolidays={monthHolidays}
+          matrixTasks={matrixTasks}
+          divisionMap={divisionMap}
+          onPrevMonth={handlePrevMonth}
+          onNextMonth={handleNextMonth}
+          onEditTask={openEditModal}
+          renderTeam={renderTeam}
+        />
       )}
 
       {/* VIEW 3: PAPAN STATUS */}
       {viewMode === 'board' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {BOARD_COLUMNS.map((colStatus) => {
-              const colTasks = filteredTasks.filter((t) => t.status === colStatus);
-              const isTarget = dropColumn === colStatus;
-              return (
-                <div
-                  key={colStatus}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDropColumn(colStatus);
-                  }}
-                  onDragLeave={() => {
-                    if (dropColumn === colStatus) setDropColumn(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const id = e.dataTransfer.getData('text/plain') || draggingTaskId;
-                    if (id) onUpdateWorkTaskStatus(id, colStatus);
-                    setDraggingTaskId(null);
-                    setDropColumn(null);
-                  }}
-                  className={`flex min-h-[260px] flex-col rounded-xl border p-3 transition-colors ${
-                    isTarget
-                      ? 'border-[#163A6C] bg-[#163A6C]/5 ring-2 ring-[#163A6C]/15'
-                      : 'border-slate-200 bg-slate-50/70'
-                  }`}
-                >
-                  <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                    <h3 className="text-xs font-bold text-slate-900">{colStatus}</h3>
-                    <span className="font-mono text-xs font-bold tabular-nums text-slate-500">
-                      {colTasks.length}
-                    </span>
-                  </div>
-
-                  <div className="flex-1 space-y-2.5">
-                    {colTasks.length === 0 ? (
-                      <p className="rounded-lg border border-dashed border-slate-200 py-8 text-center text-[11px] text-slate-400">
-                        Seret pekerjaan ke sini
-                      </p>
-                    ) : (
-                      colTasks.map((task) => {
-                        const div = divisionMap.get(task.divisionId);
-                        const overdue = isTaskOverdue(task);
-
-                        return (
-                          <div
-                            key={task.id}
-                            draggable
-                            onDragStart={(e) => {
-                              setDraggingTaskId(task.id);
-                              e.dataTransfer.setData('text/plain', task.id);
-                              e.dataTransfer.effectAllowed = 'move';
-                            }}
-                            onDragEnd={() => {
-                              setDraggingTaskId(null);
-                              setDropColumn(null);
-                            }}
-                            className={`rounded-lg border border-slate-200 bg-white p-3 shadow-xs transition-opacity ${
-                              draggingTaskId === task.id ? 'opacity-40' : ''
-                            }`}
-                          >
-                            <div className="mb-1.5 flex items-start justify-between gap-2">
-                              <span
-                                className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${PRIORITY_STYLE[task.priority]}`}
-                              >
-                                {task.priority}
-                              </span>
-                              <div className="flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(task)}
-                                  title="Edit pekerjaan"
-                                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
-                                >
-                                  <Pencil className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteWorkTask(task.id)}
-                                  title="Hapus pekerjaan"
-                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {task.category && (
-                              <p className="mb-0.5 break-words whitespace-normal text-[10px] font-semibold uppercase tracking-wide text-[#163A6C]">
-                                {task.category}
-                              </p>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(task)}
-                              className="break-words whitespace-normal text-left text-xs font-bold leading-snug text-slate-900 hover:text-[#163A6C] cursor-pointer"
-                            >
-                              {task.title}
-                            </button>
-
-                            {div && (
-                              <p className="mt-1.5 break-words whitespace-normal text-[10px] font-semibold text-slate-600">
-                                <span
-                                  className="font-mono font-bold"
-                                  style={{ color: div.color }}
-                                >
-                                  {div.code}
-                                </span>{' '}
-                                · {div.name}
-                              </p>
-                            )}
-
-                            {(task.customerName ||
-                              task.customerPic ||
-                              task.customerAddress ||
-                              task.customerService) && (
-                              <div className="mt-2 rounded border border-slate-100 bg-slate-50/70 p-2">
-                                {renderCustomerCell(task)}
-                              </div>
-                            )}
-
-                            <div className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-                              <div className="flex items-start gap-1.5">
-                                <Users className="mt-0.5 h-3 w-3 shrink-0 text-slate-400" />
-                                <span className="min-w-0 flex-1 break-words whitespace-normal leading-snug">
-                                  {renderTeam(task.assigneeIds)}
-                                </span>
-                              </div>
-                              {task.toolsMaterials && (
-                                <div className="break-words whitespace-normal text-[10px] text-slate-600">
-                                  <p className="font-semibold text-slate-700">Tool/Material:</p>
-                                  {renderToolsMaterials(task.toolsMaterials)}
-                                </div>
-                              )}
-                              {task.notes && (
-                                <p className="break-words whitespace-normal text-[10px] italic text-slate-500">
-                                  {task.notes}
-                                </p>
-                              )}
-                              <p
-                                className={`font-mono text-[10px] tabular-nums ${
-                                  overdue ? 'font-bold text-red-600' : 'text-slate-500'
-                                }`}
-                              >
-                                {formatDisplayDateID(task.date)}
-                                {overdue ? ' (Lewat)' : ''}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {postponedTasks.length > 0 && (
-            <section className="rounded-xl border border-rose-200 bg-rose-50/40 p-4">
-              <h3 className="mb-2.5 text-xs font-bold text-rose-800">
-                Ditunda ({postponedTasks.length})
-              </h3>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {postponedTasks.map((task) => (
-                  <div
-                    key={task.id}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-white p-3"
-                  >
-                    <div className="min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(task)}
-                        className="break-words whitespace-normal text-left text-xs font-bold text-slate-900 hover:text-[#163A6C] cursor-pointer"
-                      >
-                        {task.title}
-                      </button>
-                      <p className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-500">
-                        {formatDisplayDateID(task.date)}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateWorkTaskStatus(task.id, 'Belum Mulai')}
-                      className="shrink-0 rounded border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                    >
-                      Aktifkan
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
+        <WorkBoardView
+          filteredTasks={filteredTasks}
+          postponedTasks={postponedTasks}
+          divisionMap={divisionMap}
+          draggingTaskId={draggingTaskId}
+          dropColumn={dropColumn}
+          onSetDraggingTaskId={setDraggingTaskId}
+          onSetDropColumn={setDropColumn}
+          onUpdateWorkTaskStatus={onUpdateWorkTaskStatus}
+          onDeleteWorkTask={onDeleteWorkTask}
+          onEditTask={openEditModal}
+          isTaskOverdue={isTaskOverdue}
+          renderCustomerCell={renderCustomerCell}
+          renderTeam={renderTeam}
+          renderToolsMaterials={renderToolsMaterials}
+        />
       )}
 
       {/* VIEW 4: KALENDER PEKERJAAN (BULANAN / MINGGUAN) */}
-      {viewMode === 'calendar' && (() => {
-        // Compute Monday-start 7-day range for weekly view
-        const [wy, wm, wd] = weekAnchorDate.split('-').map(Number);
-        const anchorDt = wy && wm && wd ? new Date(wy, wm - 1, wd) : new Date();
-        const mondayOffset = (anchorDt.getDay() + 6) % 7;
-        const weekStartDt = new Date(
-          anchorDt.getFullYear(),
-          anchorDt.getMonth(),
-          anchorDt.getDate() - mondayOffset,
-        );
-        const weekDays = Array.from({ length: 7 }, (_, i) => {
-          const dt = new Date(
-            weekStartDt.getFullYear(),
-            weekStartDt.getMonth(),
-            weekStartDt.getDate() + i,
-          );
-          const iso = formatDateISO(dt.getFullYear(), dt.getMonth(), dt.getDate());
-          return {
-            iso,
-            day: dt.getDate(),
-            monthShort: MONTH_NAMES_TITLE_ID[dt.getMonth()]?.slice(0, 3) ?? '',
-            label: CALENDAR_DAY_HEADERS[i],
-            isWeekend: i >= 5,
-          };
-        });
-        const weekLabel = `${formatDisplayDateID(weekDays[0].iso)} – ${formatDisplayDateID(weekDays[6].iso)}`;
-
-        return (
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (calendarScope === 'month') handlePrevMonth();
-                    else setWeekAnchorDate(addDaysISO(weekAnchorDate, -7));
-                  }}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <h3 className="min-w-[180px] text-center text-sm font-bold text-slate-900">
-                  {calendarScope === 'month'
-                    ? `${MONTH_NAMES_TITLE_ID[monthIndex]} ${monthYear}`
-                    : weekLabel}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (calendarScope === 'month') handleNextMonth();
-                    else setWeekAnchorDate(addDaysISO(weekAnchorDate, 7));
-                  }}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const n = new Date();
-                    setMonthYear(n.getFullYear());
-                    setMonthIndex(n.getMonth());
-                    setWeekAnchorDate(todayISO);
-                  }}
-                  className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                >
-                  Hari Ini
-                </button>
-              </div>
-
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setCalendarScope('month')}
-                  className={`h-7 rounded-md px-2.5 text-xs font-semibold cursor-pointer ${
-                    calendarScope === 'month'
-                      ? 'bg-[#163A6C] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Bulanan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCalendarScope('week')}
-                  className={`h-7 rounded-md px-2.5 text-xs font-semibold cursor-pointer ${
-                    calendarScope === 'week'
-                      ? 'bg-[#163A6C] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Mingguan
-                </button>
-              </div>
-            </div>
-
-            {calendarScope === 'month' ? (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] table-fixed border-collapse border border-black">
-                  <thead>
-                    <tr className="bg-slate-50">
-                      {CALENDAR_DAY_HEADERS.map((hdr, idx) => (
-                        <th
-                          key={hdr}
-                          className={`border border-black px-2 py-2 text-center text-[11px] font-bold ${
-                            idx >= 5 ? 'text-red-600' : 'text-slate-700'
-                          }`}
-                        >
-                          {hdr}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {calendarWeeks.map((week, wIdx) => (
-                      <tr key={wIdx}>
-                        {week.map((cell, cIdx) => {
-                          if (!cell.dateISO || cell.day === null) {
-                            return (
-                              <td
-                                key={`empty-${wIdx}-${cIdx}`}
-                                className="h-28 border border-black bg-slate-50/50 align-top"
-                              />
-                            );
-                          }
-                          const dayISO = cell.dateISO;
-                          const isToday = dayISO === todayISO;
-                          const holiday = holidayMap.get(dayISO);
-                          const dayTasks = filteredTasks.filter((t) => t.date === dayISO);
-                          return (
-                            <td
-                              key={dayISO}
-                              className={`h-28 border border-black p-1.5 align-top ${
-                                isToday
-                                  ? 'bg-blue-50/40'
-                                  : holiday
-                                    ? 'bg-rose-50/40'
-                                    : 'bg-white'
-                              }`}
-                            >
-                              <div className="mb-1 flex items-center justify-between gap-1">
-                                <span
-                                  className={`font-mono text-[11px] font-bold ${
-                                    isToday
-                                      ? 'rounded bg-[#163A6C] px-1.5 py-0.5 text-white'
-                                      : holiday || cIdx >= 5
-                                        ? 'text-red-600'
-                                        : 'text-slate-800'
-                                  }`}
-                                >
-                                  {cell.day}
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  {dayTasks.length > 0 && (
-                                    <span className="font-mono text-[9px] font-semibold text-slate-500">
-                                      {dayTasks.length} tugas
-                                    </span>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => openAddModal(dayISO)}
-                                    title={`Tambah pekerjaan tanggal ${formatDisplayDateID(dayISO)}`}
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-[#163A6C] cursor-pointer"
-                                  >
-                                    <Plus className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              </div>
-                              {holiday && (
-                                <p className="mb-1 break-words text-[9px] font-bold leading-tight text-red-600">
-                                  {holiday.name}
-                                </p>
-                              )}
-                              <div className="space-y-1">
-                                {dayTasks.map((task) => (
-                                  <button
-                                    key={task.id}
-                                    type="button"
-                                    onClick={() => openEditModal(task)}
-                                    className={`block w-full rounded border px-1.5 py-1 text-left text-[10px] leading-snug cursor-pointer ${STATUS_STYLE[task.status]}`}
-                                  >
-                                    <span className="block break-words whitespace-normal font-semibold">
-                                      {task.title}
-                                    </span>
-                                    {task.customerName && (
-                                      <span className="block break-words whitespace-normal text-[9px] opacity-80">
-                                        {task.customerName}
-                                      </span>
-                                    )}
-                                  </button>
-                                ))}
-                              </div>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-7 md:divide-x md:divide-y-0">
-                {weekDays.map((wd) => {
-                  const isToday = wd.iso === todayISO;
-                  const holiday = holidayMap.get(wd.iso);
-                  const dayTasks = filteredTasks.filter((t) => t.date === wd.iso);
-                  return (
-                    <div
-                      key={wd.iso}
-                      className={`flex min-h-[260px] flex-col p-2.5 ${
-                        isToday ? 'bg-blue-50/40' : holiday ? 'bg-rose-50/35' : 'bg-white'
-                      }`}
-                    >
-                      <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1.5">
-                        <div>
-                          <p
-                            className={`text-[10px] font-bold ${
-                              holiday || wd.isWeekend ? 'text-red-600' : 'text-slate-500'
-                            }`}
-                          >
-                            {wd.label}
-                          </p>
-                          <p
-                            className={`font-mono text-xs font-extrabold ${
-                              isToday ? 'text-[#163A6C]' : 'text-slate-900'
-                            }`}
-                          >
-                            {wd.day} {wd.monthShort}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openAddModal(wd.iso)}
-                          title={`Tambah pekerjaan ${formatDisplayDateID(wd.iso)}`}
-                          className="rounded border border-slate-200 p-1 text-slate-500 hover:bg-slate-100 hover:text-[#163A6C] cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      {holiday && (
-                        <p className="mb-2 break-words text-[10px] font-bold text-red-600">
-                          {holiday.name}
-                        </p>
-                      )}
-                      <div className="flex-1 space-y-2">
-                        {dayTasks.length === 0 ? (
-                          <p className="py-4 text-center text-[11px] text-slate-400">
-                            Kosong
-                          </p>
-                        ) : (
-                          dayTasks.map((task) => {
-                            const teamNames = task.assigneeIds
-                              .map((id) => employeeMap.get(id)?.name)
-                              .filter(Boolean) as string[];
-                            return (
-                              <div
-                                key={task.id}
-                                className={`rounded-lg border p-2 text-[11px] leading-snug ${STATUS_STYLE[task.status]}`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(task)}
-                                  className="block w-full text-left font-bold break-words whitespace-normal hover:underline cursor-pointer"
-                                >
-                                  {task.title}
-                                </button>
-                                {task.customerName && (
-                                  <p className="mt-0.5 text-[10px] opacity-85 break-words whitespace-normal">
-                                    {task.customerName}
-                                  </p>
-                                )}
-                                {teamNames.length > 0 && (
-                                  <div className="mt-1 border-t border-current/15 pt-1 text-[10px] space-y-0.5">
-                                    {teamNames.map((n, i) => (
-                                      <div key={`${n}-${i}`} className="break-words">
-                                        {n}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                                <div className="mt-1.5 flex items-center justify-between gap-1">
-                                  <span className="text-[9px] font-bold uppercase">
-                                    {task.status}
-                                  </span>
-                                  <div className="flex items-center gap-0.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setChecklistTask(task)}
-                                      title="Checklist & Progres"
-                                      className="rounded p-0.5 hover:bg-white/60 cursor-pointer"
-                                    >
-                                      <ListChecks className="h-3 w-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setSpkTask(task)}
-                                      title="Cetak SPK"
-                                      className="rounded p-0.5 hover:bg-white/60 cursor-pointer"
-                                    >
-                                      <FileText className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        );
-      })()}
+      {viewMode === 'calendar' && (
+        <WorkCalendarView
+          todayISO={todayISO}
+          monthYear={monthYear}
+          monthIndex={monthIndex}
+          calendarScope={calendarScope}
+          weekAnchorDate={weekAnchorDate}
+          calendarWeeks={calendarWeeks}
+          holidayMap={holidayMap}
+          filteredTasks={filteredTasks}
+          employeeMap={employeeMap}
+          onPrevMonth={handlePrevMonth}
+          onNextMonth={handleNextMonth}
+          onSetMonth={(y, m) => {
+            setMonthYear(y);
+            setMonthIndex(m);
+          }}
+          onSetWeekAnchorDate={setWeekAnchorDate}
+          onSetCalendarScope={setCalendarScope}
+          onOpenAddModal={openAddModal}
+          onEditTask={openEditModal}
+          onOpenChecklist={setChecklistTask}
+          onOpenSpk={setSpkTask}
+        />
+      )}
 
       {/* Floating Multi-Select Tim Popover for Quick-Add Row */}
       {teamPopoverRect && (
@@ -4717,593 +4059,40 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
 
       {/* Excel Import Modal */}
       {importModalOpen && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Import Jadwal Pekerjaan dari Excel
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Unggah file <strong>.xlsx</strong>, <strong>.xls</strong>, atau <strong>.csv</strong>. Gunakan template resmi agar seluruh kolom langsung cocok.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setImportModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-              {/* Template & Upload Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
-                <div className="space-y-0.5">
-                  <p className="text-xs font-bold text-slate-800">
-                    {importFileName ? `File dipilih: ${importFileName}` : 'Pilih file Excel untuk diimpor'}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    Kolom wajib: <strong>Pekerjaan</strong>. Kolom Tim otomatis dicocokkan dengan nama di Data Karyawan.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={downloadWorkTasksTemplate}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
-                  >
-                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
-                    Unduh Template Excel
-                  </button>
-                  <input
-                    ref={importInputRef}
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    onChange={handleSelectExcelFile}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => importInputRef.current?.click()}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white hover:bg-[#0F2A50] cursor-pointer whitespace-nowrap"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    {importFileName ? 'Ganti File' : 'Pilih File Excel'}
-                  </button>
-                </div>
-              </div>
-
-              {importLoading && (
-                <p className="py-4 text-center text-xs font-medium text-slate-600">
-                  Membaca isi file Excel...
-                </p>
-              )}
-
-              {importError && (
-                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                  {importError}
-                </p>
-              )}
-
-              {importRows.length > 0 && (
-                <>
-                  {/* Mode Selector & Summary */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
-                      <span>
-                        <strong className="font-bold text-emerald-700 tabular-nums">
-                          {importRows.length}
-                        </strong>{' '}
-                        baris siap diimpor
-                      </span>
-                      {importSkipped > 0 && (
-                        <span className="text-amber-700 tabular-nums">
-                          · {importSkipped} baris dilewati (Pekerjaan kosong)
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
-                        <input
-                          type="radio"
-                          name="importMode"
-                          checked={importMode === 'append'}
-                          onChange={() => setImportMode('append')}
-                          className="text-[#163A6C]"
-                        />
-                        Tambahkan ke data ada
-                      </label>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
-                        <input
-                          type="radio"
-                          name="importMode"
-                          checked={importMode === 'replace'}
-                          onChange={() => setImportMode('replace')}
-                          className="text-[#163A6C]"
-                        />
-                        Ganti seluruh data
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Unmatched warnings */}
-                  {(() => {
-                    const unmatchedTeam = Array.from(
-                      new Set(importRows.flatMap((r) => r.unmatchedTeamNames)),
-                    );
-                    const unmatchedDivs = Array.from(
-                      new Set(
-                        importRows
-                          .map((r) => r.unmatchedDivisionText)
-                          .filter(Boolean),
-                      ),
-                    );
-                    if (unmatchedTeam.length === 0 && unmatchedDivs.length === 0) {
-                      return null;
-                    }
-                    return (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-900 space-y-1">
-                        {unmatchedTeam.length > 0 && (
-                          <p>
-                            <strong>Nama karyawan di kolom Tim tidak ditemukan:</strong>{' '}
-                            {unmatchedTeam.join(', ')} (dilewati — tambahkan dulu di Data Karyawan jika ingin terhubung).
-                          </p>
-                        )}
-                        {unmatchedDivs.length > 0 && (
-                          <p>
-                            <strong>Divisi tidak ditemukan:</strong>{' '}
-                            {unmatchedDivs.join(', ')} (dibiarkan kosong).
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Preview Table */}
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[760px] border-collapse border border-black text-left text-[11px] text-black">
-                      <thead>
-                        <tr className="bg-slate-100 text-center text-[10px] font-bold uppercase tracking-wide text-slate-800">
-                          <th className="w-9 border border-black px-2 py-2 text-center">No</th>
-                          <th className="w-[100px] border border-black px-2 py-2 text-center">Tanggal</th>
-                          <th className="border border-black px-2.5 py-2">Kategori &amp; Pekerjaan</th>
-                          <th className="border border-black px-2.5 py-2">Pelanggan</th>
-                          <th className="border border-black px-2.5 py-2">Divisi</th>
-                          <th className="border border-black px-2.5 py-2">Tim</th>
-                          <th className="border border-black px-2.5 py-2">Tool / Material</th>
-                          <th className="border border-black px-2 py-2 text-center">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {importRows.slice(0, 50).map((row, idx) => {
-                          const t = row.task;
-                          const div = divisionMap.get(t.divisionId);
-                          return (
-                            <tr key={idx} className="align-middle">
-                              <td className="border border-black px-2 py-1.5 text-center font-mono tabular-nums">
-                                {idx + 1}
-                              </td>
-                              <td className="border border-black px-2 py-1.5 text-center font-mono tabular-nums whitespace-nowrap">
-                                {t.date}
-                              </td>
-                              <td className="border border-black px-2.5 py-1.5 break-words whitespace-normal">
-                                {t.category && (
-                                  <p className="text-[10px] font-bold uppercase text-[#163A6C]">
-                                    {t.category}
-                                  </p>
-                                )}
-                                <p className="font-semibold">{t.title}</p>
-                              </td>
-                              <td className="border border-black px-2.5 py-1.5 break-words whitespace-normal">
-                                {t.customerName || '-'}
-                              </td>
-                              <td className="border border-black px-2.5 py-1.5 break-words whitespace-normal">
-                                {div ? div.code : '-'}
-                              </td>
-                              <td className="border border-black px-2.5 py-1.5 break-words whitespace-normal">
-                                {renderTeam(t.assigneeIds)}
-                              </td>
-                              <td className="border border-black px-2.5 py-1.5 break-words whitespace-normal">
-                                {renderToolsMaterials(t.toolsMaterials)}
-                              </td>
-                              <td className="border border-black px-2 py-1.5 text-center font-semibold">
-                                {t.status}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                    {importRows.length > 50 && (
-                      <p className="mt-1.5 text-center text-[11px] text-slate-500">
-                        Menampilkan 50 baris pertama dari total {importRows.length} baris.
-                      </p>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setImportModalOpen(false)}
-                className="h-9 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={importRows.length === 0}
-                onClick={handleConfirmImport}
-                className="h-9 rounded-lg bg-[#163A6C] px-4 text-xs font-semibold text-white hover:bg-[#0F2A50] disabled:opacity-40 cursor-pointer"
-              >
-                Import {importRows.length > 0 ? `${importRows.length} Pekerjaan` : ''}
-              </button>
-            </div>
-          </div>
-        </div>
+        <WorkImportModal
+          importInputRef={importInputRef}
+          importFileName={importFileName}
+          importLoading={importLoading}
+          importError={importError}
+          importRows={importRows}
+          importSkipped={importSkipped}
+          importMode={importMode}
+          divisionMap={divisionMap}
+          onSelectExcelFile={handleSelectExcelFile}
+          onChangeMode={setImportMode}
+          onConfirmImport={handleConfirmImport}
+          onClose={() => setImportModalOpen(false)}
+          renderTeam={renderTeam}
+          renderToolsMaterials={renderToolsMaterials}
+        />
       )}
     </div>
 
     {/* Printable Surat Tugas / SPK Modal */}
-    {spkTask && (() => {
-      const div = divisionMap.get(spkTask.divisionId);
-      const spkNumber = formatSpkNumber(spkTask, workTasks, company);
-      const teamMembers = spkTask.assigneeIds
-        .map((id) => employeeMap.get(id))
-        .filter((e): e is Employee => Boolean(e));
-      const toolLines = splitToolLines(spkTask.toolsMaterials).map((line) => {
-        const parsed = parseToolLine(line);
-        const match = toolsCatalog.find(
-          (it) => it.name.trim().toLowerCase() === parsed.name.toLowerCase(),
-        );
-        return {
-          ...parsed,
-          type: match?.type ?? '-',
-          unit: match?.unit ?? 'Unit',
-          code: match?.code ?? '',
-        };
-      });
-      const sig1Title = company.spkSignatory1Title || 'Koordinator / Pemberi Tugas';
-      const sig1Name = company.spkSignatory1Name || '................................';
-      const sig2Title = company.spkSignatory2Title || 'Perwakilan Tim / Teknisi';
-      const sig2Name =
-        company.spkSignatory2Name || teamMembers[0]?.name || '................................';
-      const sig3Title = company.spkSignatory3Title || 'PIC Pelanggan';
-      const sig3Name =
-        company.spkSignatory3Name || spkTask.customerPic || '................................';
-
-      return (
-        <div className="spk-print-root fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
-          <div className="spk-print-sheet flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
-            <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3">
-              <span className="text-xs font-bold text-slate-800">
-                Pratinjau Surat Tugas / SPK
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEvidenceTask(spkTask)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  Foto &amp; TTD
-                  {((spkTask.evidencePhotos?.length ?? 0) > 0 ||
-                    spkTask.techSignatureDataUrl ||
-                    spkTask.customerSignatureDataUrl) && (
-                    <span className="rounded bg-[#163A6C]/10 px-1 font-mono text-[10px] font-bold text-[#163A6C] tabular-nums">
-                      {(spkTask.evidencePhotos?.length ?? 0) +
-                        (spkTask.techSignatureDataUrl ? 1 : 0) +
-                        (spkTask.customerSignatureDataUrl ? 1 : 0)}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSpkSettingsOpen(true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  Atur Kop &amp; SPK
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrintSPK}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#163A6C] px-3 text-xs font-semibold text-white hover:bg-[#0F2A50] cursor-pointer"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  Cetak / Simpan PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSpkTask(null)}
-                  className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-6 text-xs text-black">
-              <div className="flex items-center gap-4 border-b-2 border-black pb-3">
-                {company.logoDataUrl && (
-                  <img
-                    src={company.logoDataUrl}
-                    alt={company.name}
-                    className="h-16 w-16 shrink-0 object-contain"
-                  />
-                )}
-                <div className={`flex-1 ${company.logoDataUrl ? 'text-left' : 'text-center'}`}>
-                  <p className="text-xs font-bold uppercase tracking-widest text-slate-800">
-                    {company.name || 'PERUSAHAAN'}
-                  </p>
-                  {company.address && (
-                    <p className="mt-0.5 text-[10px] text-slate-600 break-words">
-                      {company.address}
-                    </p>
-                  )}
-                  <h2 className="mt-1 text-lg font-extrabold tracking-wide text-black">
-                    SURAT PERINTAH KERJA (SPK)
-                  </h2>
-                  <p className="mt-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                    No. {spkNumber}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded border border-black p-3">
-                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                    Detail Pekerjaan
-                  </p>
-                  <table className="w-full text-xs">
-                    <tbody>
-                      <tr>
-                        <td className="w-28 py-0.5 font-semibold text-slate-700">Tanggal</td>
-                        <td className="py-0.5">: {formatDisplayDateID(spkTask.date)}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-700">Kategori</td>
-                        <td className="py-0.5">: {spkTask.category || '-'}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-700">Pekerjaan</td>
-                        <td className="py-0.5 font-bold">: {spkTask.title}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-700">Divisi</td>
-                        <td className="py-0.5">: {div ? `${div.code} - ${div.name}` : '-'}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-700">Prioritas / Status</td>
-                        <td className="py-0.5">
-                          : {spkTask.priority} / {spkTask.status}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="rounded border border-black p-3">
-                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                    Data Pelanggan
-                  </p>
-                  <table className="w-full text-xs">
-                    <tbody>
-                      <tr>
-                        <td className="w-24 py-0.5 font-semibold text-slate-700">Nama</td>
-                        <td className="py-0.5 font-bold">: {spkTask.customerName || '-'}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-700">PIC</td>
-                        <td className="py-0.5">: {spkTask.customerPic || '-'}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-700">Alamat</td>
-                        <td className="py-0.5 break-words">: {spkTask.customerAddress || '-'}</td>
-                      </tr>
-                      <tr>
-                        <td className="py-0.5 font-semibold text-slate-700">Layanan</td>
-                        <td className="py-0.5 break-words">: {spkTask.customerService || '-'}</td>
-                      </tr>
-                      {spkTask.customerMapsUrl && (
-                        <tr>
-                          <td className="py-0.5 font-semibold text-slate-700">Maps</td>
-                          <td className="py-0.5 break-all">: {spkTask.customerMapsUrl}</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div>
-                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-black">
-                  Tim / Personel Bertugas
-                </p>
-                <table className="w-full border-collapse border border-black text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 text-center text-[10px] font-bold uppercase">
-                      <th className="w-10 border border-black px-2 py-1.5">No</th>
-                      <th className="border border-black px-2.5 py-1.5">Nama Karyawan</th>
-                      <th className="w-28 border border-black px-2 py-1.5">NIK</th>
-                      <th className="border border-black px-2.5 py-1.5">Jabatan</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {teamMembers.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="border border-black px-2 py-3 text-center text-slate-500">
-                          Belum ada tim ditugaskan
-                        </td>
-                      </tr>
-                    ) : (
-                      teamMembers.map((emp, i) => (
-                        <tr key={emp.id} className="align-middle">
-                          <td className="border border-black px-2 py-1.5 text-center font-mono">
-                            {i + 1}
-                          </td>
-                          <td className="border border-black px-2.5 py-1.5 font-semibold">
-                            {emp.name}
-                          </td>
-                          <td className="border border-black px-2 py-1.5 text-center font-mono text-[11px]">
-                            {emp.nik || '-'}
-                          </td>
-                          <td className="border border-black px-2.5 py-1.5">
-                            {emp.position || '-'}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div>
-                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-black">
-                  Daftar Tool &amp; Material
-                </p>
-                <table className="w-full border-collapse border border-black text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 text-center text-[10px] font-bold uppercase">
-                      <th className="w-10 border border-black px-2 py-1.5">No</th>
-                      <th className="border border-black px-2.5 py-1.5">Nama Tool / Material</th>
-                      <th className="w-24 border border-black px-2 py-1.5">Jenis</th>
-                      <th className="w-24 border border-black px-2 py-1.5">Jumlah</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {toolLines.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="border border-black px-2 py-3 text-center text-slate-500">
-                          Tidak ada tool / material tercatat
-                        </td>
-                      </tr>
-                    ) : (
-                      toolLines.map((tl, i) => (
-                        <tr key={`${tl.name}-${i}`} className="align-middle">
-                          <td className="border border-black px-2 py-1.5 text-center font-mono">
-                            {i + 1}
-                          </td>
-                          <td className="border border-black px-2.5 py-1.5 font-semibold">
-                            {tl.code ? `${tl.code} — ` : ''}
-                            {tl.name}
-                          </td>
-                          <td className="border border-black px-2 py-1.5 text-center">
-                            {tl.type}
-                          </td>
-                          <td className="border border-black px-2 py-1.5 text-center font-mono tabular-nums">
-                            {tl.qty} {tl.unit}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="rounded border border-black p-3">
-                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                  Catatan / Hasil Pekerjaan
-                </p>
-                <p className="min-h-[36px] whitespace-pre-wrap leading-relaxed text-slate-900">
-                  {spkTask.notes || '-'}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-3 gap-4 pt-4 text-center text-[11px]">
-                <div>
-                  <p className="font-semibold">{sig1Title}</p>
-                  <div className="mt-14 border-b border-black" />
-                  <p className="mt-1 text-slate-600">( {sig1Name} )</p>
-                </div>
-                <div>
-                  <p className="font-semibold">{sig2Title}</p>
-                  {spkTask.techSignatureDataUrl ? (
-                    <div className="mt-1 flex h-14 items-end justify-center border-b border-black pb-0.5">
-                      <img
-                        src={spkTask.techSignatureDataUrl}
-                        alt="Tanda tangan teknisi"
-                        className="max-h-12 max-w-full object-contain"
-                      />
-                    </div>
-                  ) : (
-                    <div className="mt-14 border-b border-black" />
-                  )}
-                  <p className="mt-1 text-slate-600">( {sig2Name} )</p>
-                </div>
-                <div>
-                  <p className="font-semibold">{sig3Title}</p>
-                  {spkTask.customerSignatureDataUrl ? (
-                    <div className="mt-1 flex h-14 items-end justify-center border-b border-black pb-0.5">
-                      <img
-                        src={spkTask.customerSignatureDataUrl}
-                        alt="Tanda tangan PIC pelanggan"
-                        className="max-h-12 max-w-full object-contain"
-                      />
-                    </div>
-                  ) : (
-                    <div className="mt-14 border-b border-black" />
-                  )}
-                  <p className="mt-1 text-slate-600">( {sig3Name} )</p>
-                </div>
-              </div>
-
-              {spkTask.signedAt && (
-                <p className="text-right text-[10px] text-slate-500">
-                  Diperbarui tanda tangan/bukti:{' '}
-                  {new Date(spkTask.signedAt).toLocaleString('id-ID', {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}
-                </p>
-              )}
-
-              {(spkTask.evidencePhotos?.length ?? 0) > 0 && (
-                <div className="border-t border-slate-300 pt-3">
-                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-black">
-                    Lampiran Foto Bukti Lapangan ({spkTask.evidencePhotos?.length ?? 0})
-                  </p>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                    {(spkTask.evidencePhotos ?? []).map((photo) => (
-                      <figure
-                        key={photo.id}
-                        className="overflow-hidden rounded border border-slate-300 bg-slate-50 break-inside-avoid"
-                      >
-                        <img
-                          src={photo.dataUrl}
-                          alt={photo.caption || `Foto ${photo.label}`}
-                          className="h-28 w-full object-cover"
-                        />
-                        <figcaption className="border-t border-slate-200 px-2 py-1 text-[10px]">
-                          <span className="font-bold uppercase text-slate-800">
-                            {photo.label}
-                          </span>
-                          {photo.caption && (
-                            <span className="block truncate text-slate-600">
-                              {photo.caption}
-                            </span>
-                          )}
-                        </figcaption>
-                      </figure>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {company.spkFooterNote && (
-                <p className="border-t border-slate-300 pt-2 text-center text-[10px] italic text-slate-600">
-                  {company.spkFooterNote}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    })()}
+    {spkTask && (
+      <WorkSpkPrintModal
+        spkTask={spkTask}
+        workTasks={workTasks}
+        company={company}
+        divisionMap={divisionMap}
+        employeeMap={employeeMap}
+        toolsCatalog={toolsCatalog}
+        onOpenEvidence={setEvidenceTask}
+        onOpenSettings={() => setSpkSettingsOpen(true)}
+        onPrint={handlePrintSPK}
+        onClose={() => setSpkTask(null)}
+      />
+    )}
 
     {checklistTask && (
       <ChecklistProgressModal

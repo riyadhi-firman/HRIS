@@ -7,6 +7,7 @@ import {
 import {
   AccessProfile,
   Announcement,
+  AppPreferences,
   ApprovalModule,
   ApprovalWorkflowConfig,
   AppState,
@@ -171,7 +172,11 @@ import { useCustomerAssetActions } from './modules/customers';
 import { useDailyTelegramDigests } from './modules/notifications';
 import { useServiceActions } from './modules/service';
 import { useHrExtraActions } from './modules/hr';
-import { ModuleLoadingFallback, useAnnouncementActions } from './modules/system';
+import {
+  ModuleLoadingFallback,
+  resolveAppPreferences,
+  useAnnouncementActions,
+} from './modules/system';
 import { useInventoryMetaActions } from './modules/inventory';
 import { useSalesActions } from './modules/sales';
 import { useNocRequestActions } from './modules/work';
@@ -366,11 +371,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleGlobalKey);
   }, []);
 
+  const appPreferences = useMemo(
+    () => resolveAppPreferences(state.appPreferences),
+    [state.appPreferences],
+  );
+
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 3000);
+    const t = window.setTimeout(() => setToast(null), appPreferences.toastDurationMs);
     return () => window.clearTimeout(t);
-  }, [toast]);
+  }, [toast, appPreferences.toastDurationMs]);
 
   const showToast = (msg: string) => setToast(msg);
 
@@ -1740,8 +1750,31 @@ export default function App() {
 
   // Company & Division handlers
   const handleUpdateCompany = (company: CompanyProfile) => {
-    setState((prev) => ({ ...prev, company }));
+    setState((prev) => ({
+      ...prev,
+      company,
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Perbarui Profil Perusahaan',
+        `Profil perusahaan "${company.name}" diperbarui.`,
+      ),
+    }));
     showToast('Profil perusahaan diperbarui.');
+  };
+
+  const handleUpdateAppPreferences = (appPrefs: AppPreferences) => {
+    setState((prev) => ({
+      ...prev,
+      appPreferences: appPrefs,
+      auditLogs: appendAudit(
+        prev,
+        'Sistem',
+        'Perbarui Preferensi Aplikasi',
+        `PPN ${appPrefs.defaultPpnPercent}%, JT ${appPrefs.defaultInvoiceDueDays} hr, mode ${appPrefs.compactDensity ? 'ringkas' : 'normal'}.`,
+      ),
+    }));
+    showToast('Pengaturan aplikasi berhasil disimpan.');
   };
 
   const handleAddDivision = (division: Omit<Division, 'id'>) => {
@@ -5310,7 +5343,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className={`min-h-screen bg-slate-50 text-slate-900 ${appPreferences.compactDensity ? 'ui-compact' : ''}`}>
       <div className="flex min-h-screen">
         <Sidebar
           activePage={activePage}
@@ -5833,6 +5866,9 @@ export default function App() {
                 salaryOverrides={state.salaryOverrides}
                 quotationWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'quotation')}
                 reminderDaysBefore={resolveTelegramSettings(state.telegramSettings).invoiceReminderDaysBefore ?? 7}
+                defaultPpnPercent={appPreferences.defaultPpnPercent}
+                defaultBankInfo={appPreferences.defaultBankInfo}
+                defaultInvoiceDueDays={appPreferences.defaultInvoiceDueDays}
                 boqRecords={state.boqRecords ?? []}
                 quotations={state.quotations ?? []}
                 customerPos={state.customerPos ?? []}
@@ -6721,6 +6757,8 @@ export default function App() {
           setAttendanceDate('2027-01-01');
           showToast('Seluruh data telah dihapus.');
         }}
+        onUpdateCompany={handleUpdateCompany}
+        onUpdateAppPreferences={handleUpdateAppPreferences}
         onUpdateTelegramSettings={(next) => {
           setState((prev) => ({
             ...prev,

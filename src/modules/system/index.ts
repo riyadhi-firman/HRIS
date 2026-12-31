@@ -9,3 +9,15 @@ export { SettingsModal } from '../../components/SettingsModal';
 export { CommandPalette } from '../../components/CommandPalette';
 export { Sidebar, NAV_ITEMS, getAllowedNavItems } from '../../components/Sidebar';
 export { OfflineIndicator, PWAInstallButton } from '../../components/PWAStatus';
+export {
+  DEFAULT_APP_PREFERENCES,
+  resolveAppPreferences,
+  getLocalStorageUsageBytes,
+  formatStorageBytes,
+  isBackupOverdue,
+} from './settings/appPreferencesConfig';
+export { CompanyProfileTab } from './settings/CompanyProfileTab';
+export { DocumentSpkTab } from './settings/DocumentSpkTab';
+export { AppPreferencesTab } from './settings/AppPreferencesTab';
+export { BackupDataTab } from './settings/BackupDataTab';
+

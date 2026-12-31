@@ -71,6 +71,17 @@ export interface CompanyProfile {
   spkFooterNote?: string;
 }
 
+export interface AppPreferences {
+  defaultPpnPercent: number;
+  defaultBankInfo: string;
+  defaultInvoiceDueDays: number;
+  toastDurationMs: number;
+  backupReminderDays: number;
+  compactDensity: boolean;
+  showBackupReminder: boolean;
+  lastBackupAt?: string;
+}
+
 export type RequestApprovalStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
 
 export type ApprovalModule =

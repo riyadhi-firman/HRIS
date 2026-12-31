@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
-  Check,
   Download,
   FileSpreadsheet,
   Hash,
@@ -12,7 +11,6 @@ import {
   Plus,
   Printer,
   QrCode,
-  RotateCcw,
   Search,
   Sparkles,
   Tags,
@@ -38,11 +36,9 @@ import {
   Warehouse,
   WorkTask,
 } from '../types';
-import { downloadCSV, formatDisplayDateID } from '../utils/date';
+import { downloadCSV } from '../utils/date';
 import { formatRupiah } from '../utils/payroll';
 import {
-  downloadToolsTemplate,
-  exportStockMovementsToExcel,
   exportToolsToExcel,
   parseToolsExcelFile,
 } from '../utils/masterExcel';
@@ -71,6 +67,14 @@ import { InventoryCostReportPanel } from './InventoryCostReportPanel';
 import { InventoryRestockPanel } from './InventoryRestockPanel';
 import { computeRestockRecommendations } from '../utils/restockForecast';
 import { countPendingWarehouseActions } from '../utils/taskToolRequest';
+import { getLocalTodayISO as getTodayISO } from '../modules/shared';
+import {
+  InventoryImportModal,
+  InventoryTypesModal,
+  StockAdjustModal,
+  StockCardModal,
+  WarehouseTransferModal,
+} from '../modules/inventory';
 
 interface ToolsMaterialsViewProps {
   companyName?: string;
@@ -164,14 +168,6 @@ interface ToolsMaterialsViewProps {
 }
 
 const UNIT_SUGGESTIONS = ['Unit', 'Pcs', 'Set', 'Meter', 'Roll', 'Box', 'Core', 'Kg', 'Liter', 'Batang'];
-
-function getTodayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
 
 export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   companyName = '',
@@ -1669,723 +1665,93 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
 
       {/* Excel Import Modal */}
       {importOpen && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
-          <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Import Excel Inventory &amp; Aset
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Unggah file .xlsx / .xls sesuai template (mendukung barcode, SN, gudang, batas min, dan harga satuan).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 space-y-3 overflow-y-auto p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3">
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={importInputRef}
-                    type="file"
-                    accept=".xlsx,.xls"
-                    onChange={handleSelectExcelFile}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => importInputRef.current?.click()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#163A6C] px-3 text-xs font-semibold text-white hover:bg-[#0F2A50] cursor-pointer"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    Pilih File Excel
-                  </button>
-                  {importFileName && (
-                    <span className="break-words text-xs font-medium text-slate-700">
-                      {importFileName}
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={downloadToolsTemplate}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Template
-                </button>
-              </div>
-
-              {importError && (
-                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                  {importError}
-                </p>
-              )}
-
-              {importItems.length > 0 && (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-emerald-800">
-                      {importItems.length} item siap diimpor
-                      {importSkipped > 0 ? ` (${importSkipped} baris kosong dilewati)` : ''}
-                    </span>
-                    <div className="inline-flex items-center gap-3">
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="radio"
-                          checked={importMode === 'append'}
-                          onChange={() => setImportMode('append')}
-                        />
-                        <span>Tambahkan</span>
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="radio"
-                          checked={importMode === 'replace'}
-                          onChange={() => setImportMode('replace')}
-                        />
-                        <span className="text-red-700">Ganti semua</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[540px] border-collapse border border-black text-left text-[11px] text-black">
-                      <thead>
-                        <tr className="bg-slate-100 text-center font-bold uppercase text-slate-800">
-                          <th className="border border-black px-2 py-1.5">Kode</th>
-                          <th className="border border-black px-2 py-1.5">Nama</th>
-                          <th className="border border-black px-2 py-1.5">Jenis</th>
-                          <th className="border border-black px-2 py-1.5">Satuan</th>
-                          <th className="border border-black px-2 py-1.5">Stok</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {importItems.map((it, i) => (
-                          <tr key={`${it.name}-${i}`} className="align-middle">
-                            <td className="border border-black px-2 py-1 text-center font-mono">
-                              {it.code || '-'}
-                            </td>
-                            <td className="border border-black px-2 py-1 break-words font-semibold">
-                              {it.name}
-                            </td>
-                            <td className="border border-black px-2 py-1 text-center">
-                              {it.type}
-                            </td>
-                            <td className="border border-black px-2 py-1 text-center">
-                              {it.unit}
-                            </td>
-                            <td className="border border-black px-2 py-1 text-center font-mono tabular-nums">
-                              {it.stock}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="h-9 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={importItems.length === 0}
-                onClick={handleConfirmImport}
-                className="h-9 rounded-lg bg-[#163A6C] px-4 text-xs font-semibold text-white hover:bg-[#0F2A50] disabled:opacity-40 cursor-pointer"
-              >
-                Impor {importItems.length > 0 ? `${importItems.length} Item` : ''}
-              </button>
-            </div>
-          </div>
-        </div>
+        <InventoryImportModal
+          importInputRef={importInputRef}
+          importFileName={importFileName}
+          importError={importError}
+          importItems={importItems}
+          importSkipped={importSkipped}
+          importMode={importMode}
+          onSelectExcelFile={handleSelectExcelFile}
+          onChangeMode={setImportMode}
+          onConfirmImport={handleConfirmImport}
+          onClose={() => setImportOpen(false)}
+        />
       )}
 
       {/* Restock / Adjust Stock Modal */}
-      {adjustItem && (() => {
-        const numQty = Math.round((Number(adjustQty) || 0) * 100) / 100;
-        const projected = Math.max(
-          0,
-          Math.round((adjustItem.stock + (adjustDirection === 'in' ? numQty : -numQty)) * 100) / 100,
-        );
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
-            <div className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Restock / Penyesuaian Stok
-                  </h3>
-                  <p className="text-xs text-slate-500 break-words">
-                    {adjustItem.code ? `${adjustItem.code} — ` : ''}
-                    {adjustItem.name}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAdjustItem(null)}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <form onSubmit={handleSubmitAdjust} className="space-y-3.5 p-5 text-xs">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 flex items-center justify-between">
-                  <span className="text-slate-600">Stok saat ini:</span>
-                  <span className="font-mono font-bold text-slate-900">
-                    {adjustItem.stock} {adjustItem.unit}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdjustDirection('in');
-                      setAdjustSource('Restock');
-                    }}
-                    className={`h-9 rounded-lg border text-xs font-semibold cursor-pointer ${
-                      adjustDirection === 'in'
-                        ? 'border-emerald-600 bg-emerald-600 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    + Tambah Stok
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdjustDirection('out');
-                      setAdjustSource('Penyesuaian');
-                    }}
-                    className={`h-9 rounded-lg border text-xs font-semibold cursor-pointer ${
-                      adjustDirection === 'out'
-                        ? 'border-rose-600 bg-rose-600 text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    − Kurangi Stok
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block">
-                    <span className="mb-1 block font-semibold text-slate-700">
-                      Jumlah ({adjustItem.unit})
-                    </span>
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="any"
-                      value={adjustQty}
-                      onChange={(e) => setAdjustQty(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs focus:border-[#163A6C] focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block font-semibold text-slate-700">Tanggal</span>
-                    <input
-                      type="date"
-                      value={adjustDate}
-                      onChange={(e) => setAdjustDate(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-slate-300 px-2.5 text-xs focus:border-[#163A6C] focus:outline-none"
-                    />
-                  </label>
-                </div>
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-700">Sumber / Jenis</span>
-                  <input
-                    type="text"
-                    value={adjustSource}
-                    onChange={(e) => setAdjustSource(e.target.value)}
-                    placeholder="Restock / Pembelian / Koreksi Stok"
-                    className="h-9 w-full rounded-lg border border-slate-300 px-3 text-xs focus:border-[#163A6C] focus:outline-none"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-700">Keterangan</span>
-                  <input
-                    type="text"
-                    value={adjustNote}
-                    onChange={(e) => setAdjustNote(e.target.value)}
-                    placeholder="Mis. No. nota pembelian atau alasan koreksi"
-                    className="h-9 w-full rounded-lg border border-slate-300 px-3 text-xs focus:border-[#163A6C] focus:outline-none"
-                  />
-                </label>
-                <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 flex items-center justify-between">
-                  <span className="text-blue-800">Proyeksi stok akhir:</span>
-                  <span className="font-mono font-bold text-blue-900">
-                    {projected} {adjustItem.unit}
-                  </span>
-                </div>
-                {adjustError && (
-                  <p className="text-xs font-semibold text-rose-600">{adjustError}</p>
-                )}
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setAdjustItem(null)}
-                    className="h-9 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="h-9 rounded-lg bg-[#163A6C] px-4 text-xs font-semibold text-white hover:bg-[#0F2A50] cursor-pointer"
-                  >
-                    Simpan Mutasi
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        );
-      })()}
+      {adjustItem && (
+        <StockAdjustModal
+          item={adjustItem}
+          adjustDirection={adjustDirection}
+          adjustQty={adjustQty}
+          adjustDate={adjustDate}
+          adjustSource={adjustSource}
+          adjustNote={adjustNote}
+          adjustError={adjustError}
+          onChangeDirection={setAdjustDirection}
+          onChangeQty={setAdjustQty}
+          onChangeDate={setAdjustDate}
+          onChangeSource={setAdjustSource}
+          onChangeNote={setAdjustNote}
+          onSubmit={handleSubmitAdjust}
+          onClose={() => setAdjustItem(null)}
+        />
+      )}
 
       {/* Kartu Stok / Movement History Modal */}
       {cardOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
-          <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Kartu Stok &amp; Riwayat Mutasi Inventory &amp; Aset
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Seluruh transaksi masuk, keluar otomatis dari pekerjaan, pengembalian, dan penyesuaian stok
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={filteredMovements.length === 0}
-                  onClick={() => {
-                    const label =
-                      cardItemId === 'all'
-                        ? 'semua-item'
-                        : (items.find((i) => i.id === cardItemId)?.name ?? 'item');
-                    exportStockMovementsToExcel(filteredMovements, label);
-                  }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 cursor-pointer"
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  Export Excel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCardOpen(false)}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50 px-5 py-2.5 text-xs">
-              <select
-                value={cardItemId}
-                onChange={(e) => setCardItemId(e.target.value)}
-                aria-label="Filter item kartu stok"
-                className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 focus:border-[#163A6C] focus:outline-none"
-              >
-                <option value="all">Semua Item ({stockMovements.length})</option>
-                {items.map((it) => (
-                  <option key={it.id} value={it.id}>
-                    {it.code ? `${it.code} - ` : ''}
-                    {it.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={cardTypeFilter}
-                onChange={(e) => setCardTypeFilter(e.target.value as 'all' | StockMovementType)}
-                aria-label="Filter tipe mutasi"
-                className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 focus:border-[#163A6C] focus:outline-none"
-              >
-                <option value="all">Semua Tipe</option>
-                <option value="in">Masuk (+)</option>
-                <option value="out">Keluar (−)</option>
-                <option value="adjust">Penyesuaian</option>
-              </select>
-              <span className="ml-auto text-[11px] text-slate-500">
-                Menampilkan {filteredMovements.length} catatan
-              </span>
-            </div>
-
-            <div className="flex-1 overflow-auto p-4">
-              <table className="w-full min-w-[700px] border-collapse border border-black text-xs">
-                <thead>
-                  <tr className="bg-[#163A6C] text-center text-[11px] font-bold text-white">
-                    <th className="w-10 border border-black px-2 py-2 align-middle">No</th>
-                    <th className="w-28 border border-black px-2 py-2 align-middle">Tanggal</th>
-                    <th className="border border-black px-2.5 py-2 align-middle">Item</th>
-                    <th className="w-24 border border-black px-2 py-2 align-middle">Tipe</th>
-                    <th className="w-24 border border-black px-2 py-2 align-middle">Perubahan</th>
-                    <th className="w-24 border border-black px-2 py-2 align-middle">Saldo Akhir</th>
-                    <th className="w-36 border border-black px-2 py-2 align-middle">Sumber</th>
-                    <th className="border border-black px-2.5 py-2 align-middle">Keterangan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredMovements.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={8}
-                        className="border border-black px-3 py-8 text-center text-slate-500 align-middle"
-                      >
-                        Belum ada riwayat mutasi stok tercatat.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredMovements.map((m, idx) => (
-                      <tr key={m.id} className="hover:bg-slate-50">
-                        <td className="border border-black px-2 py-2 text-center font-mono text-slate-500 align-middle">
-                          {idx + 1}
-                        </td>
-                        <td className="border border-black px-2 py-2 text-center font-mono text-[11px] align-middle">
-                          {formatDisplayDateID(m.date)}
-                        </td>
-                        <td className="border border-black px-2.5 py-2 align-middle">
-                          <p className="font-semibold text-slate-900 break-words whitespace-normal">
-                            {m.itemName}
-                          </p>
-                          {m.itemCode && (
-                            <p className="font-mono text-[10px] text-slate-500">{m.itemCode}</p>
-                          )}
-                        </td>
-                        <td className="border border-black px-2 py-2 text-center align-middle">
-                          <span
-                            className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold ${
-                              m.type === 'in'
-                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                : m.type === 'out'
-                                  ? 'border-rose-200 bg-rose-50 text-rose-800'
-                                  : 'border-blue-200 bg-blue-50 text-blue-800'
-                            }`}
-                          >
-                            {m.type === 'in' ? 'Masuk' : m.type === 'out' ? 'Keluar' : 'Koreksi'}
-                          </span>
-                        </td>
-                        <td
-                          className={`border border-black px-2 py-2 text-center font-mono font-bold tabular-nums align-middle ${
-                            m.qtyChange > 0
-                              ? 'text-emerald-700'
-                              : m.qtyChange < 0
-                                ? 'text-rose-700'
-                                : 'text-slate-700'
-                          }`}
-                        >
-                          {m.qtyChange > 0 ? `+${m.qtyChange}` : m.qtyChange} {m.unit}
-                        </td>
-                        <td className="border border-black px-2 py-2 text-center font-mono font-bold tabular-nums text-slate-900 align-middle">
-                          {m.stockAfter} {m.unit}
-                        </td>
-                        <td className="border border-black px-2 py-2 text-center text-slate-700 break-words whitespace-normal align-middle">
-                          {m.source}
-                        </td>
-                        <td className="border border-black px-2.5 py-2 text-slate-700 break-words whitespace-normal align-middle">
-                          {m.note || '-'}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        <StockCardModal
+          items={items}
+          totalMovements={stockMovements.length}
+          filteredMovements={filteredMovements}
+          cardItemId={cardItemId}
+          cardTypeFilter={cardTypeFilter}
+          onChangeItemId={setCardItemId}
+          onChangeTypeFilter={setCardTypeFilter}
+          onClose={() => setCardOpen(false)}
+        />
       )}
+
       {transferItem && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
-          <form
-            onSubmit={handleSubmitTransfer}
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
-          >
-            <div className="flex items-center justify-between bg-[#163A6C] px-5 py-3.5 text-white">
-              <div className="flex items-center gap-2">
-                <ArrowLeftRight className="h-4 w-4" />
-                <h3 className="text-sm font-bold">Transfer Stok Antar Gudang</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTransferItem(null)}
-                className="rounded p-1 hover:bg-white/15 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="space-y-3 p-5 text-xs">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <p className="font-bold text-slate-900">{transferItem.name}</p>
-                <p className="mt-0.5 text-[11px] text-slate-600">
-                  Gudang asal:{' '}
-                  <strong>
-                    {transferItem.warehouseId
-                      ? (warehouseMap.get(transferItem.warehouseId)?.name ?? 'Tidak diketahui')
-                      : 'Belum ditetapkan'}
-                  </strong>{' '}
-                  · Stok tersedia:{' '}
-                  <strong className="font-mono">
-                    {transferItem.stock} {transferItem.unit}
-                  </strong>
-                </p>
-              </div>
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">Gudang Tujuan *</label>
-                <select
-                  value={transferTargetWhId}
-                  onChange={(e) => setTransferTargetWhId(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none"
-                >
-                  <option value="">-- Pilih Gudang Tujuan --</option>
-                  {warehouses
-                    .filter((w) => w.id !== transferItem.warehouseId)
-                    .map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.code} - {w.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Jumlah ({transferItem.unit})
-                  </label>
-                  <input
-                    type="number"
-                    min={transferItem.stock > 0 ? 1 : 0}
-                    max={transferItem.stock}
-                    step="any"
-                    value={transferQty}
-                    onChange={(e) => setTransferQty(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
-                  />
-                  <p className="mt-0.5 text-[10px] text-slate-500">
-                    Isi penuh untuk pindah lokasi seluruh stok.
-                  </p>
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">Tanggal</label>
-                  <input
-                    type="date"
-                    value={transferDate}
-                    onChange={(e) => setTransferDate(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5 focus:border-[#163A6C] focus:outline-none"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">Catatan</label>
-                <input
-                  type="text"
-                  value={transferNote}
-                  onChange={(e) => setTransferNote(e.target.value)}
-                  placeholder="Mis. Pengiriman untuk tim cabang barat"
-                  className="h-9 w-full rounded-lg border border-slate-200 px-3 focus:border-[#163A6C] focus:outline-none"
-                />
-              </div>
-              {transferError && (
-                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-medium text-red-700">
-                  {transferError}
-                </p>
-              )}
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setTransferItem(null)}
-                  className="h-9 rounded-lg border border-slate-200 px-4 font-semibold text-slate-600 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="h-9 rounded-lg bg-[#163A6C] px-4 font-bold text-white cursor-pointer"
-                >
-                  Transfer Sekarang
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
+        <WarehouseTransferModal
+          item={transferItem}
+          warehouses={warehouses}
+          warehouseMap={warehouseMap}
+          transferTargetWhId={transferTargetWhId}
+          transferQty={transferQty}
+          transferDate={transferDate}
+          transferNote={transferNote}
+          transferError={transferError}
+          onChangeTargetWhId={setTransferTargetWhId}
+          onChangeQty={setTransferQty}
+          onChangeDate={setTransferDate}
+          onChangeNote={setTransferNote}
+          onSubmit={handleSubmitTransfer}
+          onClose={() => setTransferItem(null)}
+        />
       )}
+
       {typesModalOpen && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]"
-          onClick={() => setTypesModalOpen(false)}
-        >
-          <div
-            className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between bg-[#163A6C] px-5 py-3.5 text-white">
-              <div className="flex items-center gap-2">
-                <Tags className="h-4 w-4" />
-                <div>
-                  <h3 className="text-sm font-bold">Kelola Jenis Inventory &amp; Aset</h3>
-                  <p className="text-[10px] text-white/75">
-                    Termasuk kategori standar ISP &amp; bebas tambah jenis custom
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTypesModalOpen(false)}
-                className="rounded p-1 hover:bg-white/15 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 overflow-y-auto p-5 text-xs">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const clean = newTypeName.trim();
-                  if (!clean) return;
-                  onAddInventoryType?.(clean);
-                  setNewTypeName('');
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  type="text"
-                  value={newTypeName}
-                  onChange={(e) => setNewTypeName(e.target.value)}
-                  placeholder="Tambah jenis custom, mis. Tower & Mounting, Server..."
-                  className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs focus:border-[#163A6C] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#163A6C] px-3.5 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Tambah
-                </button>
-              </form>
-
-              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                {allTypes.map((typeName) => {
-                  const used = typeCounts.get(typeName) ?? 0;
-                  const isEditing = editingTypeOld === typeName;
-                  return (
-                    <div
-                      key={typeName}
-                      className="flex items-center justify-between gap-2 px-3 py-2"
-                    >
-                      {isEditing ? (
-                        <div className="flex flex-1 items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={editingTypeVal}
-                            onChange={(e) => setEditingTypeVal(e.target.value)}
-                            className="h-8 flex-1 rounded border border-[#163A6C] px-2 text-xs focus:outline-none"
-                            autoFocus
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (editingTypeVal.trim()) {
-                                onRenameInventoryType?.(typeName, editingTypeVal.trim());
-                              }
-                              setEditingTypeOld(null);
-                            }}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
-                            title="Simpan perubahan"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingTypeOld(null)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-200 text-slate-500 hover:bg-slate-100 cursor-pointer"
-                            title="Batal"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${getInventoryTypeStyle(typeName)}`}
-                            >
-                              {typeName}
-                            </span>
-                            <span className="text-[11px] text-slate-500 tabular-nums">
-                              {used} item
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            {onRenameInventoryType && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingTypeOld(typeName);
-                                  setEditingTypeVal(typeName);
-                                }}
-                                title={`Ubah nama ${typeName}`}
-                                className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                            {onDeleteInventoryType && (
-                              <button
-                                type="button"
-                                disabled={used > 0 || allTypes.length <= 1}
-                                onClick={() => onDeleteInventoryType(typeName)}
-                                title={
-                                  used > 0
-                                    ? `Masih dipakai oleh ${used} item`
-                                    : `Hapus ${typeName}`
-                                }
-                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                {onResetInventoryTypes ? (
-                  <button
-                    type="button"
-                    onClick={onResetInventoryTypes}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Pulihkan Default ISP
-                  </button>
-                ) : (
-                  <span />
-                )}
-                <button
-                  type="button"
-                  onClick={() => setTypesModalOpen(false)}
-                  className="h-8 rounded-lg bg-[#163A6C] px-4 text-xs font-bold text-white cursor-pointer"
-                >
-                  Selesai
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <InventoryTypesModal
+          allTypes={allTypes}
+          typeCounts={typeCounts}
+          newTypeName={newTypeName}
+          editingTypeOld={editingTypeOld}
+          editingTypeVal={editingTypeVal}
+          onChangeNewTypeName={setNewTypeName}
+          onStartEditType={(typeName) => {
+            setEditingTypeOld(typeName);
+            setEditingTypeVal(typeName);
+          }}
+          onChangeEditingTypeVal={setEditingTypeVal}
+          onCancelEditType={() => setEditingTypeOld(null)}
+          onAddInventoryType={onAddInventoryType}
+          onRenameInventoryType={onRenameInventoryType}
+          onDeleteInventoryType={onDeleteInventoryType}
+          onResetInventoryTypes={onResetInventoryTypes}
+          onClose={() => setTypesModalOpen(false)}
+        />
       )}
       {labelItem && (
         <InventoryLabelModal

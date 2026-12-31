@@ -14,3 +14,9 @@ export { InventoryCostReportPanel } from '../../components/InventoryCostReportPa
 export { InventoryWarehousesSuppliersPanel } from '../../components/InventoryWarehousesSuppliersPanel';
 export { InventoryLabelModal } from '../../components/InventoryLabelModal';
 export { ItemSerialNumbersModal } from '../../components/ItemSerialNumbersModal';
+export { InventoryImportModal } from './modals/InventoryImportModal';
+export { StockAdjustModal } from './modals/StockAdjustModal';
+export { StockCardModal } from './modals/StockCardModal';
+export { WarehouseTransferModal } from './modals/WarehouseTransferModal';
+export { InventoryTypesModal } from './modals/InventoryTypesModal';
+
