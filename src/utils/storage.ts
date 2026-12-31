@@ -137,6 +137,7 @@ function normalizeWorkTasks(tasks: unknown): WorkTask[] {
       customerName: typeof t.customerName === 'string' ? t.customerName : '',
       customerPic: typeof t.customerPic === 'string' ? t.customerPic : '',
       customerAddress: typeof t.customerAddress === 'string' ? t.customerAddress : '',
+      customerMapsUrl: typeof t.customerMapsUrl === 'string' ? t.customerMapsUrl : undefined,
       customerService: typeof t.customerService === 'string' ? t.customerService : '',
       divisionId: typeof t.divisionId === 'string' ? t.divisionId : '',
       assigneeIds: Array.isArray(t.assigneeIds) ? t.assigneeIds : [],
@@ -148,6 +149,8 @@ function normalizeWorkTasks(tasks: unknown): WorkTask[] {
         t.stockDeducted && typeof t.stockDeducted === 'object'
           ? (t.stockDeducted as Record<string, number>)
           : undefined,
+      customerPoId: typeof t.customerPoId === 'string' ? t.customerPoId : undefined,
+      usedSerialNumbers: Array.isArray(t.usedSerialNumbers) ? t.usedSerialNumbers : undefined,
       checklist: Array.isArray(t.checklist) ? t.checklist : [],
       progressLogs: Array.isArray(t.progressLogs) ? t.progressLogs : [],
       evidencePhotos: Array.isArray(t.evidencePhotos) ? t.evidencePhotos : [],
@@ -202,6 +205,7 @@ export function loadAppState(): AppState {
         : [],
       stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
       toolLoans: Array.isArray(parsed.toolLoans) ? parsed.toolLoans : [],
+      taskToolRequests: Array.isArray(parsed.taskToolRequests) ? parsed.taskToolRequests : [],
       warehouses:
         Array.isArray(parsed.warehouses) && parsed.warehouses.length > 0
           ? parsed.warehouses
@@ -217,6 +221,10 @@ export function loadAppState(): AppState {
       customersCatalog: Array.isArray(parsed.customersCatalog)
         ? parsed.customersCatalog
         : [],
+      boqRecords: Array.isArray(parsed.boqRecords) ? parsed.boqRecords : [],
+      quotations: Array.isArray(parsed.quotations) ? parsed.quotations : [],
+      customerPos: Array.isArray(parsed.customerPos) ? parsed.customerPos : [],
+      projectInvoices: Array.isArray(parsed.projectInvoices) ? parsed.projectInvoices : [],
       shiftRosterPresets: Array.isArray(parsed.shiftRosterPresets)
         ? parsed.shiftRosterPresets
         : cloneDefaultShiftRosterPresets(),
@@ -254,6 +262,10 @@ export function loadAppState(): AppState {
       lifecyclePlans: Array.isArray(parsed.lifecyclePlans) ? parsed.lifecyclePlans : [],
       documents: Array.isArray(parsed.documents) ? parsed.documents : [],
       approvalWorkflows: resolveApprovalWorkflows(parsed.approvalWorkflows),
+      telegramSettings:
+        parsed.telegramSettings && typeof parsed.telegramSettings === 'object'
+          ? parsed.telegramSettings
+          : undefined,
     };
   } catch {
     return createInitialState();
@@ -313,6 +325,7 @@ export function parseBackupFile(text: string): AppState | null {
         : [],
       stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
       toolLoans: Array.isArray(parsed.toolLoans) ? parsed.toolLoans : [],
+      taskToolRequests: Array.isArray(parsed.taskToolRequests) ? parsed.taskToolRequests : [],
       warehouses:
         Array.isArray(parsed.warehouses) && parsed.warehouses.length > 0
           ? parsed.warehouses
@@ -328,6 +341,10 @@ export function parseBackupFile(text: string): AppState | null {
       customersCatalog: Array.isArray(parsed.customersCatalog)
         ? parsed.customersCatalog
         : [],
+      boqRecords: Array.isArray(parsed.boqRecords) ? parsed.boqRecords : [],
+      quotations: Array.isArray(parsed.quotations) ? parsed.quotations : [],
+      customerPos: Array.isArray(parsed.customerPos) ? parsed.customerPos : [],
+      projectInvoices: Array.isArray(parsed.projectInvoices) ? parsed.projectInvoices : [],
       shiftRosterPresets: Array.isArray(parsed.shiftRosterPresets)
         ? parsed.shiftRosterPresets
         : cloneDefaultShiftRosterPresets(),
@@ -365,6 +382,10 @@ export function parseBackupFile(text: string): AppState | null {
       lifecyclePlans: Array.isArray(parsed.lifecyclePlans) ? parsed.lifecyclePlans : [],
       documents: Array.isArray(parsed.documents) ? parsed.documents : [],
       approvalWorkflows: resolveApprovalWorkflows(parsed.approvalWorkflows),
+      telegramSettings:
+        parsed.telegramSettings && typeof parsed.telegramSettings === 'object'
+          ? parsed.telegramSettings
+          : undefined,
     };
   } catch {
     return null;

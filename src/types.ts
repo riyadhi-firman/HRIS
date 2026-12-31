@@ -6,6 +6,7 @@ export type NavPage =
   | 'pekerjaan'
   | 'lembur'
   | 'pelanggan'
+  | 'penjualan'
   | 'tool'
   | 'preset'
   | 'laporan'
@@ -298,6 +299,7 @@ export interface WorkTask {
   customerName: string;
   customerPic: string;
   customerAddress: string;
+  customerMapsUrl?: string;
   customerService: string;
   divisionId: string;
   assigneeIds: string[]; // Tim (bisa lebih dari 1 karyawan)
@@ -306,6 +308,7 @@ export interface WorkTask {
   status: WorkTaskStatus;
   notes: string;
   stockDeducted?: Record<string, number>;
+  customerPoId?: string;
   usedSerialNumbers?: Array<{
     itemId: string;
     itemCode: string;
@@ -522,6 +525,76 @@ export interface ToolLoan {
   createdAt: string;
 }
 
+export type TaskToolRequestStatus =
+  | 'Diminta'
+  | 'Disiapkan'
+  | 'Keluar'
+  | 'Sebagian Kembali'
+  | 'Selesai';
+
+export type TaskToolReturnType = 'kembali' | 'habis_pakai';
+
+export interface TaskToolRequestLine {
+  id: string;
+  itemId?: string;
+  itemCode: string;
+  itemName: string;
+  itemType: string;
+  unit: string;
+  returnType: TaskToolReturnType;
+  qtyRequested: number;
+  qtyIssued: number;
+  qtyReturned: number;
+  serialNumbers?: string[];
+  conditionNote?: string;
+}
+
+export interface TaskToolHandoverPhoto {
+  id: string;
+  caption: string;
+  dataUrl: string;
+  timestamp: string;
+}
+
+export interface TaskToolReturnRequestItem {
+  lineId: string;
+  qtyToReturn: number;
+}
+
+export interface TaskToolRequest {
+  id: string;
+  requestNumber: string;
+  taskId: string;
+  taskTitle: string;
+  taskDate: string; // YYYY-MM-DD
+  customerName: string;
+  divisionId: string;
+  assigneeIds: string[];
+  requestedBy: string;
+  status: TaskToolRequestStatus;
+  items: TaskToolRequestLine[];
+  issuedAt?: string;
+  issuedDate?: string; // YYYY-MM-DD
+  issuedBy?: string;
+  receivedByName?: string;
+  issueAdminSignatureDataUrl?: string;
+  issueReceiverSignatureDataUrl?: string;
+  issuePhotos?: TaskToolHandoverPhoto[];
+  returnedAt?: string;
+  returnedDate?: string; // YYYY-MM-DD
+  returnedBy?: string;
+  returnAdminSignatureDataUrl?: string;
+  returnTechSignatureDataUrl?: string;
+  returnPhotos?: TaskToolHandoverPhoto[];
+  returnRequestedAt?: string;
+  returnRequestedBy?: string;
+  returnRequestNote?: string;
+  returnRequestItems?: TaskToolReturnRequestItem[];
+  note: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface PayrollSettings {
   defaultBaseSalary: number;
   dailyWorkHours: number;
@@ -555,12 +628,38 @@ export interface StockMovement {
   taskId?: string;
 }
 
+export type CustomerSegment =
+  | 'Corporate'
+  | 'ISP / Reseller'
+  | 'Pemerintahan'
+  | 'Pendidikan'
+  | 'UMKM'
+  | 'Residensial';
+
+export type CustomerStatus = 'Aktif' | 'Prospek' | 'Suspend' | 'Nonaktif';
+
 export interface CustomerItem {
   id: string;
+  code?: string;
   name: string;
+  segment?: CustomerSegment;
+  status?: CustomerStatus;
   pic: string;
+  phone?: string;
+  email?: string;
+  picFinance?: string;
   address: string;
+  city?: string;
+  mapsUrl?: string;
   service: string;
+  bandwidth?: string;
+  contractNumber?: string;
+  contractEndDate?: string;
+  monthlyFee?: number;
+  paymentTerms?: string;
+  npwp?: string;
+  billingAddress?: string;
+  notes?: string;
 }
 
 export type RequestApprovalStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
@@ -572,7 +671,8 @@ export type ApprovalModule =
   | 'koreksi_absensi'
   | 'reimburse'
   | 'purchase_request'
-  | 'po';
+  | 'po'
+  | 'quotation';
 
 export interface ApprovalLevelRule {
   level: number;
@@ -593,6 +693,7 @@ export interface ApprovalWorkflowConfig {
   enabled: boolean;
   levels: ApprovalLevelRule[];
   divisionOverrides?: Record<string, ApprovalWorkflowOverride>;
+  minAmount?: number; // Ambang nominal minimal (digunakan oleh approval Penawaran)
 }
 
 export interface ApprovalStepRecord {
@@ -614,6 +715,7 @@ export interface OvertimeRequest {
   date: string; // YYYY-MM-DD
   hours: number;
   reason: string;
+  customerPoId?: string;
   status: RequestApprovalStatus;
   createdAt: string;
   reviewedAt?: string;
@@ -647,6 +749,7 @@ export type AuditCategory =
   | 'Stok & Alat'
   | 'Karyawan'
   | 'Pelanggan'
+  | 'Penjualan'
   | 'Payroll'
   | 'Tiket & SLA'
   | 'KPI & Kontrak'
@@ -773,6 +876,7 @@ export interface ExpenseClaim {
   description: string;
   taskId?: string;
   customerName?: string;
+  customerPoId?: string;
   receiptDataUrl?: string;
   status: ExpenseClaimStatus;
   reviewerNote?: string;
@@ -832,6 +936,195 @@ export interface DocumentRecord {
   createdAt: string;
 }
 
+export interface TelegramEventToggles {
+  warehouseRequest: boolean;
+  warehouseReturnRequest: boolean;
+  warehouseIssueReturn: boolean;
+  ticketCreated: boolean;
+  leaveCreated: boolean;
+  overtimeCreated: boolean;
+  invoiceReminder: boolean;
+}
+
+export interface TelegramSavedTarget {
+  id: string;
+  label: string;
+  chatId: string;
+}
+
+export interface TelegramDivisionRoute {
+  divisionId: string;
+  enabled: boolean;
+  chatId: string;
+  sendAlsoToDefault?: boolean;
+  events?: Partial<TelegramEventToggles>;
+}
+
+export interface TelegramSettings {
+  enabled: boolean;
+  defaultChatId: string;
+  events: TelegramEventToggles;
+  savedTargets: TelegramSavedTarget[];
+  divisionRoutes?: TelegramDivisionRoute[];
+  invoiceReminderDaysBefore?: number;
+  lastInvoiceReminderDate?: string;
+}
+
+export type BoqLineCategory =
+  | 'Perangkat Aktif'
+  | 'Kabel & Fiber'
+  | 'Aksesori & Pasif'
+  | 'Jasa Instalasi'
+  | 'Lainnya';
+
+export interface BoqLineItem {
+  id: string;
+  category: BoqLineCategory;
+  catalogItemId?: string;
+  itemCode?: string;
+  name: string;
+  spec?: string;
+  unit: string;
+  qty: number;
+  unitCost: number; // HPP satuan
+  unitPrice: number; // Harga jual satuan (bisa otomatis dari margin atau manual)
+  manualPriceOverride?: boolean;
+}
+
+export type BoqStatus = 'Draft' | 'Siap Ditawarkan' | 'Dikonversi';
+
+export interface BoqRecord {
+  id: string;
+  boqNumber: string; // BOQ-YYYYMM-NNN
+  title: string;
+  customerId?: string;
+  customerName: string;
+  customerPic: string;
+  customerAddress: string;
+  customerPhone?: string;
+  customerMapsUrl?: string;
+  createdDate: string; // YYYY-MM-DD
+  status: BoqStatus;
+  lines: BoqLineItem[];
+  marginPercent: number;
+  discountAmount: number;
+  ppnPercent: number;
+  notes: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type QuotationStatus = 'Draft' | 'Terkirim' | 'Negosiasi' | 'Deal' | 'Ditolak';
+
+export interface QuotationRecord {
+  id: string;
+  quotationNumber: string; // QUO-YYYYMM-NNN
+  boqId: string;
+  boqNumber: string;
+  title: string;
+  customerId?: string;
+  customerName: string;
+  customerPic: string;
+  customerAddress: string;
+  customerPhone?: string;
+  customerMapsUrl?: string;
+  issueDate: string; // YYYY-MM-DD
+  validUntil: string; // YYYY-MM-DD
+  status: QuotationStatus;
+  lines: BoqLineItem[];
+  marginPercent: number;
+  discountAmount: number;
+  ppnPercent: number;
+  paymentTerms: string;
+  notes: string;
+  signatureDataUrl?: string;
+  signerName?: string;
+  signerTitle?: string;
+  approvalStatus?: 'Tidak Perlu' | 'Menunggu' | 'Disetujui' | 'Ditolak';
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type CustomerPoStatus = 'Aktif' | 'Berjalan' | 'Selesai' | 'Dibatalkan';
+
+export interface CustomerPoRecord {
+  id: string;
+  poNumber: string; // Nomor PO / Kontrak dari pelanggan
+  internalRef: string; // PO-CL-YYYYMM-NNN
+  quotationId?: string;
+  quotationNumber?: string;
+  boqId?: string;
+  boqNumber?: string;
+  title: string;
+  customerId?: string;
+  customerName: string;
+  customerPic: string;
+  customerAddress: string;
+  customerPhone?: string;
+  customerMapsUrl?: string;
+  poDate: string; // YYYY-MM-DD
+  targetDate?: string; // YYYY-MM-DD
+  status: CustomerPoStatus;
+  subtotal: number;
+  discountAmount: number;
+  ppnPercent: number;
+  ppnAmount: number;
+  grandTotal: number;
+  estimatedCost: number; // HPP estimasi dari BoQ
+  paymentTerms: string;
+  referenceDocNote?: string;
+  attachmentName?: string;
+  attachmentDataUrl?: string;
+  attachmentType?: string;
+  lines: BoqLineItem[];
+  linkedTaskIds: string[];
+  notes: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type ProjectInvoiceType = 'DP' | 'Termin' | 'Pelunasan';
+export type ProjectInvoiceStatus = 'Draft' | 'Terbit' | 'Lunas' | 'Jatuh Tempo';
+
+export interface ProjectInvoiceRecord {
+  id: string;
+  invoiceNumber: string; // INV-YYYYMM-NNN
+  customerPoId: string;
+  poNumber: string;
+  title: string;
+  customerName: string;
+  customerPic: string;
+  customerAddress: string;
+  customerPhone?: string;
+  type: ProjectInvoiceType;
+  percentOfContract: number; // e.g., 30% DP
+  amount: number; // DPP termin
+  ppnPercent: number;
+  ppnAmount: number;
+  totalAmount: number;
+  issueDate: string; // YYYY-MM-DD
+  dueDate: string; // YYYY-MM-DD
+  paidDate?: string; // YYYY-MM-DD
+  status: ProjectInvoiceStatus;
+  bankInfo: string;
+  notes: string;
+  signatureDataUrl?: string;
+  signerName?: string;
+  paymentProofName?: string;
+  paymentProofDataUrl?: string;
+  paymentProofType?: string;
+  lastReminderSentAt?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface AppState {
   version: number;
   company: CompanyProfile;
@@ -847,6 +1140,7 @@ export interface AppState {
   toolsMaterialsCatalog: ToolMaterialItem[];
   stockMovements: StockMovement[];
   toolLoans: ToolLoan[];
+  taskToolRequests?: TaskToolRequest[];
   warehouses?: Warehouse[];
   suppliers?: Supplier[];
   purchaseOrders?: PurchaseOrder[];
@@ -854,6 +1148,10 @@ export interface AppState {
   stockOpnames?: StockOpnameRecord[];
   inventoryItemTypes?: string[];
   customersCatalog: CustomerItem[];
+  boqRecords?: BoqRecord[];
+  quotations?: QuotationRecord[];
+  customerPos?: CustomerPoRecord[];
+  projectInvoices?: ProjectInvoiceRecord[];
   shiftRosterPresets: ShiftRosterPreset[];
   taskRoutinePresets: TaskRoutinePreset[];
   payrollSettings: PayrollSettings;
@@ -874,4 +1172,5 @@ export interface AppState {
   lifecyclePlans: EmployeeLifecyclePlan[];
   documents: DocumentRecord[];
   approvalWorkflows?: ApprovalWorkflowConfig[];
+  telegramSettings?: TelegramSettings;
 }

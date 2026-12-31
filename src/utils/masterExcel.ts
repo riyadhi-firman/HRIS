@@ -279,28 +279,131 @@ export async function parseToolsExcelFile(
 // ======================= PELANGGAN EXCEL =======================
 
 export function exportCustomersToExcel(items: CustomerItem[]): void {
-  const headers = ['No', 'Nama Pelanggan', 'PIC', 'Alamat', 'Layanan'];
-  const rows = items.map((c, idx) => [idx + 1, c.name, c.pic, c.address, c.service]);
+  const headers = [
+    'No',
+    'Kode / CID',
+    'Nama Pelanggan',
+    'Segmen',
+    'Status',
+    'PIC',
+    'No. Telepon / WA',
+    'Email',
+    'PIC Keuangan',
+    'Alamat Instalasi',
+    'Kota / Area',
+    'Link Google Maps',
+    'Layanan',
+    'Bandwidth',
+    'No. Kontrak',
+    'Berakhir Kontrak',
+    'MRC / Bulan (Rp)',
+    'Termin Pembayaran',
+    'NPWP',
+    'Alamat Penagihan',
+    'Catatan',
+  ];
+  const rows = items.map((c, idx) => [
+    idx + 1,
+    c.code || '',
+    c.name,
+    c.segment || '',
+    c.status || 'Aktif',
+    c.pic,
+    c.phone || '',
+    c.email || '',
+    c.picFinance || '',
+    c.address,
+    c.city || '',
+    c.mapsUrl || '',
+    c.service,
+    c.bandwidth || '',
+    c.contractNumber || '',
+    c.contractEndDate || '',
+    c.monthlyFee ?? '',
+    c.paymentTerms || '',
+    c.npwp || '',
+    c.billingAddress || '',
+    c.notes || '',
+  ]);
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  ws['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 22 }, { wch: 36 }, { wch: 28 }];
+  ws['!cols'] = [
+    { wch: 5 },
+    { wch: 15 },
+    { wch: 28 },
+    { wch: 16 },
+    { wch: 12 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 22 },
+    { wch: 36 },
+    { wch: 18 },
+    { wch: 30 },
+    { wch: 26 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 32 },
+    { wch: 28 },
+  ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Data Pelanggan');
   XLSX.writeFile(wb, `master-pelanggan-${getTodayISO()}.xlsx`);
 }
 
 export function downloadCustomersTemplate(): void {
-  const headers = ['Nama Pelanggan', 'PIC', 'Alamat', 'Layanan'];
+  const headers = [
+    'Kode / CID',
+    'Nama Pelanggan',
+    'Segmen',
+    'Status',
+    'PIC',
+    'No. Telepon / WA',
+    'Email',
+    'PIC Keuangan',
+    'Alamat',
+    'Kota / Area',
+    'Link Google Maps',
+    'Layanan',
+    'Bandwidth',
+    'No. Kontrak',
+    'Berakhir Kontrak',
+    'MRC (Rp)',
+    'Termin Pembayaran',
+    'NPWP',
+    'Alamat Penagihan',
+    'Catatan',
+  ];
   const guide = [
     ['Kolom', 'Wajib?', 'Keterangan'],
+    ['Kode / CID', 'Tidak', 'Contoh: CUST-001 atau CID-2026-001'],
     ['Nama Pelanggan', 'Ya', 'Nama perusahaan atau pelanggan'],
-    ['PIC', 'Tidak', 'Nama atau nomor kontak PIC'],
-    ['Alamat', 'Tidak', 'Alamat lokasi pelanggan'],
+    ['Segmen', 'Tidak', 'Corporate, ISP / Reseller, Pemerintahan, Pendidikan, UMKM, Residensial'],
+    ['Status', 'Tidak', 'Aktif, Prospek, Suspend, Nonaktif (default: Aktif)'],
+    ['PIC', 'Tidak', 'Nama PIC teknis / utama'],
+    ['No. Telepon / WA', 'Tidak', 'Contoh: 081234567890'],
+    ['Email', 'Tidak', 'Alamat email pelanggan'],
+    ['PIC Keuangan', 'Tidak', 'Nama / kontak bagian billing/finance'],
+    ['Alamat', 'Tidak', 'Alamat instalasi / lokasi pelanggan'],
+    ['Kota / Area', 'Tidak', 'Kota, kecamatan, atau area POP'],
+    ['Link Google Maps', 'Tidak', 'URL Google Maps atau koordinat (lat, lng)'],
     ['Layanan', 'Tidak', 'Bisa lebih dari 1 baris (Alt+Enter)'],
+    ['Bandwidth', 'Tidak', 'Contoh: 100 Mbps Dedicated'],
+    ['No. Kontrak', 'Tidak', 'Nomor PKS / kontrak berlangganan'],
+    ['Berakhir Kontrak', 'Tidak', 'Format YYYY-MM-DD (contoh: 2027-12-31)'],
+    ['MRC (Rp)', 'Tidak', 'Angka biaya langganan bulanan'],
+    ['Termin Pembayaran', 'Tidak', 'Contoh: NET 14, NET 30, Pra-bayar'],
+    ['NPWP', 'Tidak', 'Nomor NPWP untuk faktur/invoice'],
+    ['Alamat Penagihan', 'Tidak', 'Diisi jika berbeda dari alamat instalasi'],
+    ['Catatan', 'Tidak', 'Catatan akses gedung, ODP, atau info teknis'],
   ];
   const wsData = XLSX.utils.aoa_to_sheet([headers]);
-  wsData['!cols'] = [{ wch: 28 }, { wch: 22 }, { wch: 36 }, { wch: 28 }];
+  wsData['!cols'] = headers.map((h) => ({ wch: Math.max(16, h.length + 6) }));
   const wsGuide = XLSX.utils.aoa_to_sheet(guide);
-  wsGuide['!cols'] = [{ wch: 20 }, { wch: 10 }, { wch: 44 }];
+  wsGuide['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 52 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wsData, 'Data');
   XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan');
@@ -312,6 +415,21 @@ export interface CustomersExcelParseResult {
   skippedCount: number;
   error?: string;
 }
+
+const VALID_SEGMENTS: CustomerItem['segment'][] = [
+  'Corporate',
+  'ISP / Reseller',
+  'Pemerintahan',
+  'Pendidikan',
+  'UMKM',
+  'Residensial',
+];
+const VALID_CUSTOMER_STATUSES: CustomerItem['status'][] = [
+  'Aktif',
+  'Prospek',
+  'Suspend',
+  'Nonaktif',
+];
 
 export async function parseCustomersExcelFile(file: File): Promise<CustomersExcelParseResult> {
   try {
@@ -332,10 +450,26 @@ export async function parseCustomersExcelFile(file: File): Promise<CustomersExce
     }
 
     const headers = matrix[0].map(normalizeHeader);
+    const colCode = findColumnIndex(headers, ['kode / cid', 'kode', 'cid', 'customer id', 'id pelanggan']);
     const colName = findColumnIndex(headers, ['nama pelanggan', 'pelanggan', 'nama', 'customer', 'client']);
+    const colSegment = findColumnIndex(headers, ['segmen', 'segment', 'kategori', 'tipe']);
+    const colStatus = findColumnIndex(headers, ['status']);
     const colPic = findColumnIndex(headers, ['pic', 'kontak', 'contact']);
-    const colAddress = findColumnIndex(headers, ['alamat', 'address', 'lokasi']);
+    const colPhone = findColumnIndex(headers, ['no. telepon / wa', 'telepon', 'telp', 'no hp', 'hp', 'wa', 'whatsapp', 'phone']);
+    const colEmail = findColumnIndex(headers, ['email', 'e-mail']);
+    const colPicFinance = findColumnIndex(headers, ['pic keuangan', 'pic billing', 'billing', 'finance']);
+    const colAddress = findColumnIndex(headers, ['alamat instalasi', 'alamat', 'address', 'lokasi']);
+    const colCity = findColumnIndex(headers, ['kota / area', 'kota', 'area', 'pop', 'city', 'wilayah']);
+    const colMaps = findColumnIndex(headers, ['link google maps', 'google maps', 'maps', 'koordinat', 'lat']);
     const colService = findColumnIndex(headers, ['layanan', 'service', 'jasa', 'paket']);
+    const colBandwidth = findColumnIndex(headers, ['bandwidth', 'kapasitas', 'kecepatan', 'speed']);
+    const colContract = findColumnIndex(headers, ['no. kontrak', 'no kontrak', 'nomor kontrak', 'kontrak', 'pks', 'sla']);
+    const colContractEnd = findColumnIndex(headers, ['berakhir kontrak', 'akhir kontrak', 'contract end', 'expired']);
+    const colMrc = findColumnIndex(headers, ['mrc / bulan (rp)', 'mrc (rp)', 'mrc', 'biaya bulanan', 'tagihan bulanan']);
+    const colTerms = findColumnIndex(headers, ['termin pembayaran', 'termin', 'payment terms', 'top']);
+    const colNpwp = findColumnIndex(headers, ['npwp', 'tax id']);
+    const colBillingAddr = findColumnIndex(headers, ['alamat penagihan', 'alamat billing', 'billing address']);
+    const colNotes = findColumnIndex(headers, ['catatan', 'notes', 'keterangan']);
 
     if (colName === -1) {
       return {
@@ -355,11 +489,35 @@ export async function parseCustomersExcelFile(file: File): Promise<CustomersExce
         skippedCount += 1;
         continue;
       }
+      const rawSeg = colSegment !== -1 ? cellStr(row[colSegment]).toLowerCase() : '';
+      const matchedSeg = VALID_SEGMENTS.find((s) => s && s.toLowerCase() === rawSeg);
+      const rawSt = colStatus !== -1 ? cellStr(row[colStatus]).toLowerCase() : '';
+      const matchedSt = VALID_CUSTOMER_STATUSES.find((s) => s && s.toLowerCase() === rawSt);
+      const rawMrc = colMrc !== -1 ? cellStr(row[colMrc]).replace(/[^\d.-]/g, '') : '';
+      const mrcNum = rawMrc ? Number(rawMrc) : NaN;
+      const rawEnd = colContractEnd !== -1 ? cellStr(row[colContractEnd]) : '';
+
       items.push({
+        code: colCode !== -1 ? cellStr(row[colCode]) || undefined : undefined,
         name,
+        segment: matchedSeg,
+        status: matchedSt,
         pic: colPic !== -1 ? cellStr(row[colPic]) : '',
+        phone: colPhone !== -1 ? cellStr(row[colPhone]) || undefined : undefined,
+        email: colEmail !== -1 ? cellStr(row[colEmail]) || undefined : undefined,
+        picFinance: colPicFinance !== -1 ? cellStr(row[colPicFinance]) || undefined : undefined,
         address: colAddress !== -1 ? cellStr(row[colAddress]) : '',
+        city: colCity !== -1 ? cellStr(row[colCity]) || undefined : undefined,
+        mapsUrl: colMaps !== -1 ? cellStr(row[colMaps]) || undefined : undefined,
         service: colService !== -1 ? cellStr(row[colService]) : '',
+        bandwidth: colBandwidth !== -1 ? cellStr(row[colBandwidth]) || undefined : undefined,
+        contractNumber: colContract !== -1 ? cellStr(row[colContract]) || undefined : undefined,
+        contractEndDate: /^\d{4}-\d{2}-\d{2}$/.test(rawEnd) ? rawEnd : undefined,
+        monthlyFee: Number.isFinite(mrcNum) && mrcNum >= 0 ? Math.round(mrcNum) : undefined,
+        paymentTerms: colTerms !== -1 ? cellStr(row[colTerms]) || undefined : undefined,
+        npwp: colNpwp !== -1 ? cellStr(row[colNpwp]) || undefined : undefined,
+        billingAddress: colBillingAddr !== -1 ? cellStr(row[colBillingAddr]) || undefined : undefined,
+        notes: colNotes !== -1 ? cellStr(row[colNotes]) || undefined : undefined,
       });
     }
 

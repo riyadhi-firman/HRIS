@@ -16,6 +16,7 @@ import {
   Play,
   Printer,
   Receipt,
+  RotateCcw,
   UserCircle2,
   Wrench,
   X,
@@ -38,6 +39,8 @@ import {
   PayrollSettings,
   ScheduleMap,
   ShiftCode,
+  TaskToolRequest,
+  TaskToolReturnRequestItem,
   ToolLoan,
   WorkHourSettings,
   WorkTask,
@@ -62,6 +65,7 @@ import {
 } from '../utils/attendance';
 import { computeMonthlyPayroll, formatRupiah } from '../utils/payroll';
 import { formatPayslipSummaryMessage } from '../utils/messaging';
+import { resolveGoogleMapsUrl } from '../utils/maps';
 import { QuickMessageModal, QuickMessagePayload } from './QuickMessageModal';
 
 interface EmployeePortalViewProps {
@@ -75,6 +79,7 @@ interface EmployeePortalViewProps {
   attendance: AttendanceMap;
   workTasks: WorkTask[];
   toolLoans: ToolLoan[];
+  taskToolRequests?: TaskToolRequest[];
   leaveRequests: LeaveRequest[];
   geofenceSettings?: GeofenceSettings;
   workHourSettings?: WorkHourSettings;
@@ -89,6 +94,11 @@ interface EmployeePortalViewProps {
   onAddLeave: (req: Omit<LeaveRequest, 'id' | 'createdAt' | 'status'>) => void;
   onAddAttendanceCorrection?: (
     req: Omit<AttendanceCorrectionRequest, 'id' | 'createdAt' | 'status'>,
+  ) => void;
+  onRequestToolReturn?: (
+    requestId: string,
+    note: string,
+    partialItems?: TaskToolReturnRequestItem[],
   ) => void;
 }
 
@@ -137,6 +147,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   attendance,
   workTasks,
   toolLoans,
+  taskToolRequests = [],
   leaveRequests,
   geofenceSettings = DEFAULT_PORTAL_GEO,
   workHourSettings = DEFAULT_PORTAL_WORK_HOURS,
@@ -150,6 +161,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   onUpdateWorkTaskStatus,
   onAddLeave,
   onAddAttendanceCorrection,
+  onRequestToolReturn,
 }) => {
   const activeEmployees = useMemo(
     () => employees.filter((e) => e.status === 'Aktif').sort((a, b) => a.name.localeCompare(b.name)),
@@ -200,6 +212,12 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   // Personal payslip state
   const [payslipMonth, setPayslipMonth] = useState(todayISO.slice(0, 7));
   const [msgPayload, setMsgPayload] = useState<QuickMessagePayload | null>(null);
+
+  // Technician warehouse return request state
+  const [whFilter, setWhFilter] = useState<'active' | 'history'>('active');
+  const [returnModalReq, setReturnModalReq] = useState<TaskToolRequest | null>(null);
+  const [returnQtyDraft, setReturnQtyDraft] = useState<Record<string, string>>({});
+  const [returnReqNote, setReturnReqNote] = useState('');
 
   const divisionMap = useMemo(() => {
     const m = new Map<string, Division>();
@@ -270,6 +288,57 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   const myLoans = toolLoans.filter(
     (l) => l.borrowerEmployeeId === employee.id && l.status === 'Dipinjam',
   );
+
+  const empNameLower = employee.name.trim().toLowerCase();
+  const myWarehouseRequests = taskToolRequests
+    .filter(
+      (r) =>
+        r.assigneeIds.includes(employee.id) ||
+        (r.receivedByName ?? '').trim().toLowerCase() === empNameLower,
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const activeWhRequests = myWarehouseRequests.filter(
+    (r) => r.status === 'Keluar' || r.status === 'Sebagian Kembali',
+  );
+  const historyWhRequests = myWarehouseRequests.filter(
+    (r) => r.status === 'Selesai',
+  );
+  const visibleWhRequests = whFilter === 'active' ? activeWhRequests : historyWhRequests;
+
+  const openTechReturnModal = (req: TaskToolRequest) => {
+    const draft: Record<string, string> = {};
+    for (const line of req.items) {
+      if (line.qtyIssued <= 0) continue;
+      const remaining = Math.max(
+        0,
+        Math.round((line.qtyIssued - line.qtyReturned) * 100) / 100,
+      );
+      draft[line.id] = line.returnType === 'kembali' ? String(remaining) : '0';
+    }
+    setReturnQtyDraft(draft);
+    setReturnReqNote(req.returnRequestNote ?? '');
+    setReturnModalReq(req);
+  };
+
+  const handleSubmitTechReturn = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!returnModalReq || !onRequestToolReturn) return;
+    const partialItems: TaskToolReturnRequestItem[] = returnModalReq.items
+      .filter((line) => line.qtyIssued > 0)
+      .map((line) => {
+        const remaining = Math.max(
+          0,
+          Math.round((line.qtyIssued - line.qtyReturned) * 100) / 100,
+        );
+        const qty = Math.min(
+          remaining,
+          Math.max(0, Math.round((Number(returnQtyDraft[line.id]) || 0) * 100) / 100),
+        );
+        return { lineId: line.id, qtyToReturn: qty };
+      });
+    onRequestToolReturn(returnModalReq.id, returnReqNote.trim(), partialItems);
+    setReturnModalReq(null);
+  };
 
   const myCorrections = attendanceCorrections
     .filter((c) => c.employeeId === employee.id)
@@ -760,6 +829,17 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                       {formatDisplayDateID(t.date)}
                       {t.customerName ? ` · ${t.customerName}` : ''} · {t.status}
                     </p>
+                    {resolveGoogleMapsUrl(t.customerMapsUrl) && (
+                      <a
+                        href={resolveGoogleMapsUrl(t.customerMapsUrl) ?? undefined}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#163A6C] hover:bg-blue-100"
+                      >
+                        <MapPin className="h-3 w-3" />
+                        Buka Google Maps
+                      </a>
+                    )}
                   </div>
                   {t.status !== 'Selesai' && (
                     <div className="flex items-center gap-1.5">
@@ -822,6 +902,148 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Alat & Material Lapangan (Gudang) — Check-in / Ajukan Pengembalian */}
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#163A6C] px-4 py-3 text-white">
+          <div className="flex items-center gap-2">
+            <RotateCcw className="h-4 w-4" />
+            <h3 className="text-sm font-bold">
+              Alat &amp; Material Lapangan dari Gudang ({activeWhRequests.length} aktif)
+            </h3>
+          </div>
+          <div className="inline-flex rounded-lg bg-white/10 p-0.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setWhFilter('active')}
+              className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                whFilter === 'active'
+                  ? 'bg-white text-[#163A6C]'
+                  : 'text-white/80 hover:text-white'
+              }`}
+            >
+              Sedang Dibawa ({activeWhRequests.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setWhFilter('history')}
+              className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                whFilter === 'history'
+                  ? 'bg-white text-[#163A6C]'
+                  : 'text-white/80 hover:text-white'
+              }`}
+            >
+              Riwayat Selesai ({historyWhRequests.length})
+            </button>
+          </div>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {visibleWhRequests.length === 0 ? (
+            <p className="px-4 py-8 text-center text-xs text-slate-500">
+              {whFilter === 'active'
+                ? 'Tidak ada alat atau material gudang yang sedang Anda bawa.'
+                : 'Belum ada riwayat pengembalian gudang yang selesai.'}
+            </p>
+          ) : (
+            visibleWhRequests.map((req) => {
+              const hasPendingReturn = req.items.some(
+                (it) => it.qtyIssued > it.qtyReturned,
+              );
+              const isOverdue =
+                req.status !== 'Selesai' &&
+                req.taskDate < todayISO &&
+                req.items.some(
+                  (it) => it.returnType === 'kembali' && it.qtyIssued > it.qtyReturned,
+                );
+              return (
+                <div key={req.id} className="space-y-2.5 px-4 py-3.5 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[11px] font-bold text-[#163A6C]">
+                          {req.requestNumber}
+                        </span>
+                        <span className="font-bold text-slate-900">{req.taskTitle}</span>
+                        {isOverdue && (
+                          <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                            Terlambat Kembali
+                          </span>
+                        )}
+                        {req.returnRequestedAt && req.status !== 'Selesai' && (
+                          <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            Menunggu Admin Terima
+                          </span>
+                        )}
+                        {req.status === 'Selesai' && (
+                          <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Selesai
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {req.customerName ? `${req.customerName} · ` : ''}
+                        Tugas: {formatDisplayDateID(req.taskDate)}
+                        {req.issuedDate ? ` · Keluar: ${formatDisplayDateID(req.issuedDate)}` : ''}
+                        {req.returnedDate ? ` · Kembali: ${formatDisplayDateID(req.returnedDate)}` : ''}
+                      </p>
+                    </div>
+                    {onRequestToolReturn &&
+                      req.status !== 'Selesai' &&
+                      hasPendingReturn && (
+                        <button
+                          type="button"
+                          onClick={() => openTechReturnModal(req)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3 text-[11px] font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {req.returnRequestedAt
+                            ? 'Ubah Pengajuan Kembali'
+                            : 'Ajukan Pengembalian'}
+                        </button>
+                      )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {req.items
+                      .filter((it) => it.qtyIssued > 0)
+                      .map((it) => {
+                        const sisa = Math.max(
+                          0,
+                          Math.round((it.qtyIssued - it.qtyReturned) * 100) / 100,
+                        );
+                        return (
+                          <div
+                            key={it.id}
+                            className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5"
+                          >
+                            <p className="font-semibold text-slate-900">{it.itemName}</p>
+                            <p className="font-mono text-[10px] text-slate-600 tabular-nums">
+                              Keluar: <strong>{it.qtyIssued}</strong> · Balik:{' '}
+                              <strong className="text-emerald-700">{it.qtyReturned}</strong> · Sisa:{' '}
+                              <strong
+                                className={
+                                  sisa > 0 && it.returnType === 'kembali'
+                                    ? 'text-rose-700'
+                                    : 'text-slate-700'
+                                }
+                              >
+                                {sisa} {it.unit}
+                              </strong>
+                            </p>
+                          </div>
+                        );
+                      })}
+                  </div>
+                  {req.returnRequestNote && req.status !== 'Selesai' && (
+                    <p className="rounded bg-amber-50 px-2.5 py-1 text-[11px] text-amber-900">
+                      Catatan pengajuan Anda: <strong>{req.returnRequestNote}</strong>
+                    </p>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
 
       {/* Bottom: Quick Leave Request */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -1183,6 +1405,110 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
         onClose={() => setMsgPayload(null)}
         initial={msgPayload}
       />
+
+      {/* Modal: Ajukan Pengembalian Alat / Sisa Material (Teknisi) */}
+      {returnModalReq && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+          <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <RotateCcw className="h-4 w-4 text-[#163A6C]" />
+                  Ajukan Pengembalian ke Gudang
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {returnModalReq.requestNumber} · {returnModalReq.taskTitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReturnModalReq(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitTechReturn} className="flex flex-1 flex-col overflow-hidden text-xs">
+              <div className="flex-1 space-y-3 overflow-y-auto p-5">
+                <p className="text-[11px] text-slate-600">
+                  Tentukan jumlah alat atau sisa material yang akan Anda serahkan kembali ke admin gudang (boleh pengembalian sebagian).
+                </p>
+                <div className="space-y-2">
+                  {returnModalReq.items
+                    .filter((line) => line.qtyIssued > 0)
+                    .map((line) => {
+                      const remaining = Math.max(
+                        0,
+                        Math.round((line.qtyIssued - line.qtyReturned) * 100) / 100,
+                      );
+                      return (
+                        <div
+                          key={line.id}
+                          className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate">{line.itemName}</p>
+                            <p className="text-[10px] text-slate-500">
+                              {line.returnType === 'kembali' ? 'Wajib Kembali' : 'Habis Pakai'} · Sisa dibawa:{' '}
+                              <strong className="font-mono text-slate-800">
+                                {remaining} {line.unit}
+                              </strong>
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={remaining}
+                              step="any"
+                              value={returnQtyDraft[line.id] ?? '0'}
+                              onChange={(e) =>
+                                setReturnQtyDraft((prev) => ({
+                                  ...prev,
+                                  [line.id]: e.target.value,
+                                }))
+                              }
+                              className="h-8 w-20 rounded-md border border-slate-300 bg-white px-2 text-center font-mono font-bold tabular-nums focus:border-[#163A6C] focus:outline-none"
+                            />
+                            <span className="w-10 text-[10px] text-slate-500">{line.unit}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-slate-700">
+                    Catatan untuk Admin Gudang
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={returnReqNote}
+                    onChange={(e) => setReturnReqNote(e.target.value)}
+                    placeholder="Mis. Sisa kabel 20 meter, splicer lengkap kondisi baik..."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-[#163A6C] focus:outline-none"
+                  />
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+                <button
+                  type="button"
+                  onClick={() => setReturnModalReq(null)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-4 font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Kirim ke Admin Gudang
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

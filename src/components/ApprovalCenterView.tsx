@@ -31,6 +31,7 @@ import {
   OvertimeRequest,
   PurchaseOrder,
   PurchaseRequest,
+  QuotationRecord,
   ShiftSwapRequest,
   UserRole,
 } from '../types';
@@ -51,6 +52,7 @@ import {
   getTreeOrderedDivisions,
 } from '../utils/division';
 import { formatDisplayDateID } from '../utils/date';
+import { computeBoqTotals } from '../utils/sales';
 import { ApprovalStepsBadge } from './ApprovalStepsBadge';
 
 interface UnifiedApprovalItem {
@@ -90,6 +92,7 @@ interface ApprovalCenterViewProps {
   expenseClaims: ExpenseClaim[];
   purchaseOrders: PurchaseOrder[];
   purchaseRequests?: PurchaseRequest[];
+  quotations?: QuotationRecord[];
   workflows: ApprovalWorkflowConfig[];
   onSaveWorkflows: (next: ApprovalWorkflowConfig[]) => void;
   onAction: (
@@ -108,6 +111,7 @@ const MODULE_COLORS: Record<ApprovalModule, string> = {
   reimburse: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   purchase_request: 'bg-cyan-50 text-cyan-800 border-cyan-200',
   po: 'bg-slate-100 text-slate-700 border-slate-300',
+  quotation: 'bg-blue-50 text-[#163A6C] border-blue-200',
 };
 
 const GENERIC_LEVEL_LABELS = new Set([
@@ -134,6 +138,7 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
   expenseClaims,
   purchaseOrders,
   purchaseRequests = [],
+  quotations = [],
   workflows,
   onSaveWorkflows,
   onAction,
@@ -445,6 +450,44 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
       }
     }
 
+    // 8. Quotation / Penawaran Harga (bernilai besar atau yang sudah diajukan)
+    const wfQuo = getWorkflowForModule(resolvedWorkflows, 'quotation');
+    for (const quo of quotations) {
+      const hasApprovalLifecycle =
+        quo.approvalStatus === 'Menunggu' ||
+        quo.approvalStatus === 'Disetujui' ||
+        quo.approvalStatus === 'Ditolak';
+      if (!hasApprovalLifecycle) continue;
+      const totals = computeBoqTotals(quo.lines, quo.discountAmount, quo.ppnPercent);
+      const mappedStatus: UnifiedApprovalItem['status'] =
+        quo.approvalStatus === 'Menunggu'
+          ? 'Menunggu'
+          : quo.approvalStatus === 'Ditolak'
+            ? 'Ditolak'
+            : 'Disetujui';
+      const steps = ensureRequestApprovalSteps(quo.approvalSteps, wfQuo, mappedStatus);
+      const activeStep = mappedStatus === 'Menunggu' ? getActiveApprovalStep(steps) : null;
+      const access = buildAccess(mappedStatus, activeStep, wfQuo);
+      out.push({
+        key: `quotation-${quo.id}`,
+        id: quo.id,
+        module: 'quotation',
+        title: `${quo.quotationNumber} · Rp ${totals.grandTotal.toLocaleString('id-ID')}`,
+        requesterName: quo.customerName,
+        divisionName: 'Penjualan & Proyek',
+        dateLabel: formatDisplayDateID(quo.issueDate),
+        detailLine: `${quo.lines.length} item · Margin ${totals.estimatedMarginPercent.toFixed(1)}%`,
+        reasonLine: quo.title,
+        status: mappedStatus,
+        createdAt: quo.createdAt,
+        steps,
+        activeStep,
+        workflow: wfQuo,
+        rejectionReason: quo.rejectionReason,
+        ...access,
+      });
+    }
+
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [
     empMap,
@@ -458,6 +501,7 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
     expenseClaims,
     purchaseOrders,
     purchaseRequests,
+    quotations,
     canApprove,
     role,
     activeEmployeeId,
@@ -516,7 +560,7 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
   const overrideCountByDivision = useMemo(() => {
     const map = new Map<string, number>();
     for (const wf of draftWorkflows) {
-      if (wf.module === 'po' || !wf.divisionOverrides) continue;
+      if (wf.module === 'po' || wf.module === 'quotation' || !wf.divisionOverrides) continue;
       for (const divId of Object.keys(wf.divisionOverrides)) {
         map.set(divId, (map.get(divId) ?? 0) + 1);
       }
@@ -537,7 +581,7 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
     setDraftWorkflows((prev) =>
       prev.map((w) => {
         if (w.module !== module) return w;
-        if (effectiveConfigScope === 'GLOBAL' || module === 'po') {
+        if (effectiveConfigScope === 'GLOBAL' || module === 'po' || module === 'quotation') {
           const next = updater({ enabled: w.enabled, levels: w.levels });
           return { ...w, enabled: next.enabled, levels: next.levels };
         }
@@ -560,7 +604,7 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
   };
 
   const handleEnableDivisionOverride = (module: ApprovalModule) => {
-    if (effectiveConfigScope === 'GLOBAL' || module === 'po') return;
+    if (effectiveConfigScope === 'GLOBAL' || module === 'po' || module === 'quotation') return;
     setDraftWorkflows((prev) =>
       prev.map((w) => {
         if (w.module !== module) return w;
@@ -581,7 +625,7 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
   };
 
   const handleRemoveDivisionOverride = (module: ApprovalModule) => {
-    if (effectiveConfigScope === 'GLOBAL' || module === 'po') return;
+    if (effectiveConfigScope === 'GLOBAL' || module === 'po' || module === 'quotation') return;
     setDraftWorkflows((prev) =>
       prev.map((w) => {
         if (w.module !== module || !w.divisionOverrides?.[effectiveConfigScope]) return w;
@@ -1113,7 +1157,7 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
             {draftWorkflows.map((wf) => {
               const meta = APPROVAL_MODULE_META[wf.module];
               const isDivisionMode = effectiveConfigScope !== 'GLOBAL';
-              const isPoModule = wf.module === 'po';
+              const isPoModule = wf.module === 'po' || wf.module === 'quotation';
               const overrideCount = wf.divisionOverrides
                 ? Object.keys(wf.divisionOverrides).length
                 : 0;
@@ -1199,6 +1243,30 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
                       </span>
                     )}
                   </div>
+
+                  {wf.module === 'quotation' && !isReadOnly && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/50 px-3 py-2 text-xs">
+                      <label className="font-semibold text-slate-700">
+                        Ambang Wajib Approval (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={500000}
+                        value={wf.minAmount ?? 10_000_000}
+                        onChange={(e) => {
+                          const val = Math.max(0, Number(e.target.value) || 0);
+                          setDraftWorkflows((prev) =>
+                            prev.map((w) =>
+                              w.module === 'quotation' ? { ...w, minAmount: val } : w,
+                            ),
+                          );
+                          setConfigDirty(true);
+                        }}
+                        className="w-40 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-right font-mono text-xs font-semibold outline-none focus:border-[#163A6C]"
+                      />
+                    </div>
+                  )}
 
                   {/* Division override action bar */}
                   {isDivisionMode && (

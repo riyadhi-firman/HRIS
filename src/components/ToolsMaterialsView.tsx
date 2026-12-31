@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  Division,
   Employee,
   PurchaseOrder,
   PurchaseOrderStatus,
@@ -29,6 +30,8 @@ import {
   StockMovementType,
   StockOpnameRecord,
   Supplier,
+  TaskToolHandoverPhoto,
+  TaskToolRequest,
   ToolLoan,
   ToolMaterialItem,
   ToolMaterialType,
@@ -58,14 +61,31 @@ import { ItemSerialNumbersModal } from './ItemSerialNumbersModal';
 import { InventoryWarehousesSuppliersPanel } from './InventoryWarehousesSuppliersPanel';
 import { InventoryPurchaseOrdersPanel } from './InventoryPurchaseOrdersPanel';
 import { InventoryStockOpnamePanel } from './InventoryStockOpnamePanel';
+import {
+  IssueLinePayload,
+  ReturnLinePayload,
+  TaskToolRequestsPanel,
+} from './TaskToolRequestsPanel';
+import { InventoryTrendChart } from './InventoryTrendChart';
+import { InventoryCostReportPanel } from './InventoryCostReportPanel';
+import { InventoryRestockPanel } from './InventoryRestockPanel';
+import { computeRestockRecommendations } from '../utils/restockForecast';
+import { countPendingWarehouseActions } from '../utils/taskToolRequest';
 
 interface ToolsMaterialsViewProps {
   companyName?: string;
   items: ToolMaterialItem[];
   stockMovements: StockMovement[];
   employees: Employee[];
+  divisions?: Division[];
   workTasks: WorkTask[];
   toolLoans: ToolLoan[];
+  taskToolRequests?: TaskToolRequest[];
+  actorName?: string;
+  openTabRequest?: {
+    tab: 'catalog' | 'requests' | 'warehouses' | 'po' | 'opname' | 'loans' | 'assets' | 'hpp' | 'restock';
+    key: number;
+  } | null;
   warehouses?: Warehouse[];
   suppliers?: Supplier[];
   purchaseOrders?: PurchaseOrder[];
@@ -116,6 +136,29 @@ interface ToolsMaterialsViewProps {
   onRenameInventoryType?: (oldLabel: string, newLabel: string) => void;
   onDeleteInventoryType?: (label: string) => void;
   onResetInventoryTypes?: () => void;
+  onSyncAllLegacyTaskRequests?: () => void;
+  onMarkToolRequestPrepared?: (requestId: string) => void;
+  onIssueTaskToolRequest?: (payload: {
+    requestId: string;
+    issuedDate: string;
+    receivedByName: string;
+    note: string;
+    adminSignatureDataUrl?: string;
+    receiverSignatureDataUrl?: string;
+    photos?: TaskToolHandoverPhoto[];
+    lines: IssueLinePayload[];
+  }) => void;
+  onReturnTaskToolRequest?: (payload: {
+    requestId: string;
+    returnedDate: string;
+    note: string;
+    markComplete: boolean;
+    adminSignatureDataUrl?: string;
+    techSignatureDataUrl?: string;
+    photos?: TaskToolHandoverPhoto[];
+    lines: ReturnLinePayload[];
+  }) => void;
+  onDeleteTaskToolRequest?: (requestId: string) => void;
   canEdit?: boolean;
   canExport?: boolean;
 }
@@ -135,8 +178,12 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   items,
   stockMovements,
   employees,
+  divisions = [],
   workTasks,
   toolLoans,
+  taskToolRequests = [],
+  actorName = 'Admin Gudang',
+  openTabRequest = null,
   warehouses = [],
   suppliers = [],
   purchaseOrders = [],
@@ -164,6 +211,11 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   onRenameInventoryType,
   onDeleteInventoryType,
   onResetInventoryTypes,
+  onSyncAllLegacyTaskRequests,
+  onMarkToolRequestPrepared,
+  onIssueTaskToolRequest,
+  onReturnTaskToolRequest,
+  onDeleteTaskToolRequest,
   canEdit = true,
   canExport = true,
 }) => {
@@ -181,8 +233,27 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   }, [items]);
 
   const [activeTab, setActiveTab] = useState<
-    'catalog' | 'warehouses' | 'po' | 'opname' | 'loans' | 'assets'
+    'catalog' | 'requests' | 'warehouses' | 'po' | 'opname' | 'loans' | 'assets' | 'hpp' | 'restock'
   >('catalog');
+
+  useEffect(() => {
+    if (openTabRequest) {
+      setActiveTab(openTabRequest.tab);
+    }
+  }, [openTabRequest?.key]);
+
+  const warehouseRequestCounts = useMemo(
+    () => countPendingWarehouseActions(taskToolRequests),
+    [taskToolRequests],
+  );
+  const restockAttentionCount = useMemo(() => {
+    const res = computeRestockRecommendations(items, stockMovements, {
+      lookbackDays: 30,
+      leadTimeDays: 7,
+      targetCoverDays: 30,
+    });
+    return res.rows.filter((r) => r.urgency === 'Kritis' || r.urgency === 'Segera PO').length;
+  }, [items, stockMovements]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | ToolMaterialType>('all');
   const [filterWarehouse, setFilterWarehouse] = useState('all');
@@ -595,6 +666,34 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('requests')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'requests'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <span>Permintaan Gudang</span>
+            {warehouseRequestCounts.totalActive > 0 ? (
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                  activeTab === 'requests'
+                    ? 'bg-white/20 text-white'
+                    : warehouseRequestCounts.overdueReturn > 0 || warehouseRequestCounts.returnRequested > 0
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {warehouseRequestCounts.totalActive}
+              </span>
+            ) : (
+              <span className="font-mono text-[11px] opacity-75">
+                ({taskToolRequests.length})
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('warehouses')}
             className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'warehouses'
@@ -649,10 +748,63 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
             Aset &amp; Servis
             {assetAttentionCount > 0 ? ` (${assetAttentionCount})` : ''}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('hpp')}
+            className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'hpp'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            Biaya Proyek
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('restock')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'restock'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <span>Prediksi Restock</span>
+            {restockAttentionCount > 0 && (
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                  activeTab === 'restock'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-rose-100 text-rose-700'
+                }`}
+              >
+                {restockAttentionCount}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
-      {activeTab === 'warehouses' &&
+      {activeTab === 'requests' &&
+      onMarkToolRequestPrepared &&
+      onIssueTaskToolRequest &&
+      onReturnTaskToolRequest &&
+      onDeleteTaskToolRequest ? (
+        <TaskToolRequestsPanel
+          companyName={companyName}
+          requests={taskToolRequests}
+          catalog={items}
+          employees={employees}
+          divisions={divisions}
+          workTasks={workTasks}
+          actorName={actorName}
+          canEdit={canEdit}
+          onSyncAllLegacyTasks={onSyncAllLegacyTaskRequests}
+          onMarkPrepared={onMarkToolRequestPrepared}
+          onIssueRequest={onIssueTaskToolRequest}
+          onReturnRequest={onReturnTaskToolRequest}
+          onDeleteRequest={onDeleteTaskToolRequest}
+        />
+      ) : activeTab === 'warehouses' &&
       onAddWarehouse &&
       onUpdateWarehouse &&
       onDeleteWarehouse &&
@@ -720,6 +872,22 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           canEdit={canEdit}
           canExport={canExport}
         />
+      ) : activeTab === 'hpp' ? (
+        <InventoryCostReportPanel
+          requests={taskToolRequests}
+          catalog={items}
+          canExport={canExport}
+        />
+      ) : activeTab === 'restock' ? (
+        <InventoryRestockPanel
+          items={items}
+          stockMovements={stockMovements}
+          suppliers={suppliers}
+          warehouses={warehouses}
+          canEdit={canEdit}
+          onCreateDraftPo={onAddPurchaseOrder}
+          onGoToPoTab={() => setActiveTab('po')}
+        />
       ) : (
         <>
       {/* Compact Inline Summary Strip */}
@@ -764,6 +932,13 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           </>
         )}
       </div>
+
+      {/* Recharts Monthly Incoming/Outgoing Trend */}
+      <InventoryTrendChart
+        stockMovements={stockMovements}
+        items={items}
+        inventoryTypes={allTypes}
+      />
 
       {/* Controls Bar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5">

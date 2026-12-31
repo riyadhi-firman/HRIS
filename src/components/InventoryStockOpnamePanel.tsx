@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ClipboardCheck, FileSpreadsheet, Hash, History, Printer, RotateCcw, Search } from 'lucide-react';
+import { Check, ClipboardCheck, FileSpreadsheet, Hash, History, Printer, QrCode, RotateCcw, Search } from 'lucide-react';
 import { StockOpnameEntry, StockOpnameRecord, ToolMaterialItem, Warehouse } from '../types';
 import { formatDisplayDateID } from '../utils/date';
 import { exportStockOpnameToExcel } from '../utils/masterExcel';
 import { formatRupiah } from '../utils/payroll';
 import { exportStockOpnamePdf } from '../utils/pdfExport';
+import { BarcodeQrScannerModal } from './BarcodeQrScannerModal';
 
 interface InventoryStockOpnamePanelProps {
   companyName?: string;
@@ -41,6 +42,8 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedSnItemId, setExpandedSnItemId] = useState<string | null>(null);
   const [snChecks, setSnChecks] = useState<Record<string, Record<string, boolean>>>({});
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [lastScannedMsg, setLastScannedMsg] = useState('');
 
   const scopedItems = useMemo(() => {
     if (warehouseFilter === 'all') return items;
@@ -112,6 +115,52 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
     setSnChecks({});
     setExpandedSnItemId(null);
     setOnlyDiff(false);
+    setLastScannedMsg('');
+  };
+
+  const handleOpnameScan = (rawCode: string): { ok: boolean; message: string } => {
+    const q = rawCode.trim().toLowerCase();
+    if (!q) return { ok: false, message: 'Kode kosong.' };
+
+    // 1. Check exact serial unit match first
+    for (const item of scopedItems) {
+      const snUnit = (item.serialUnits ?? []).find(
+        (u) => u.serialNumber.trim().toLowerCase() === q,
+      );
+      if (snUnit) {
+        const currentMap = snChecks[item.id] ?? {};
+        const nextMap = { ...currentMap, [snUnit.serialNumber]: true };
+        setSnChecks((prev) => ({ ...prev, [item.id]: nextMap }));
+        const checkedTotal = (item.serialUnits ?? []).filter(
+          (u) => nextMap[u.serialNumber],
+        ).length;
+        setCounts((prev) => ({ ...prev, [item.id]: String(checkedTotal) }));
+        setExpandedSnItemId(item.id);
+        setSearch(item.code || item.name);
+        const msg = `SN ${snUnit.serialNumber} terverifikasi (${item.name}: ${checkedTotal}/${item.serialUnits?.length ?? 0}).`;
+        setLastScannedMsg(msg);
+        return { ok: true, message: msg };
+      }
+    }
+
+    // 2. Match barcode, code, serialNumber, or name
+    const hit = scopedItems.find(
+      (it) =>
+        (it.barcode ?? '').trim().toLowerCase() === q ||
+        it.code.trim().toLowerCase() === q ||
+        (it.serialNumber ?? '').trim().toLowerCase() === q ||
+        it.name.trim().toLowerCase() === q,
+    );
+    if (!hit) {
+      return { ok: false, message: `Item dengan kode "${rawCode}" tidak ditemukan di gudang ini.` };
+    }
+    const prevRaw = counts[hit.id];
+    const nextCount = prevRaw !== undefined && prevRaw !== '' ? (Number(prevRaw) || 0) + 1 : 1;
+    setCounts((prev) => ({ ...prev, [hit.id]: String(nextCount) }));
+    setSearch(hit.code || hit.name);
+    const msg = `${hit.name}: stok fisik dihitung ${nextCount} ${hit.unit} (sistem: ${hit.stock}).`;
+    setLastScannedMsg(msg);
+    return { ok: true, message: msg };
   };
 
   const handleApply = () => {
@@ -219,6 +268,16 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
                 className="h-8 w-full rounded-md border border-slate-200 bg-white pl-7 pr-2 text-xs focus:border-[#163A6C] focus:outline-none"
               />
             </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#163A6C]/30 bg-[#163A6C]/5 px-2.5 text-xs font-bold text-[#163A6C] hover:bg-[#163A6C]/10 cursor-pointer"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                Scan
+              </button>
+            )}
             <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -230,6 +289,11 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
             </label>
           </div>
         </div>
+        {lastScannedMsg && (
+          <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800">
+            Scan terakhir: {lastScannedMsg}
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[740px] border-collapse border border-slate-200 text-left text-xs">
@@ -520,6 +584,13 @@ export const InventoryStockOpnamePanel: React.FC<InventoryStockOpnamePanelProps>
           </div>
         )}
       </section>
+      <BarcodeQrScannerModal
+        open={scannerOpen}
+        title="Scan Stock Opname"
+        subtitle="Scan label barang untuk menghitung (+1 per scan) atau scan Serial Number untuk verifikasi 1/1."
+        onClose={() => setScannerOpen(false)}
+        onScan={handleOpnameScan}
+      />
     </div>
   );
 };

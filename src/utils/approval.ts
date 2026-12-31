@@ -16,6 +16,7 @@ export const APPROVAL_MODULE_ORDER: ApprovalModule[] = [
   'reimburse',
   'purchase_request',
   'po',
+  'quotation',
 ];
 
 export const APPROVAL_MODULE_META: Record<
@@ -56,6 +57,11 @@ export const APPROVAL_MODULE_META: Record<
     label: 'Purchase Order (PO)',
     shortLabel: 'PO Inventory',
     description: 'Jika diaktifkan, PO berstatus Draft wajib melewati persetujuan sebelum menjadi Dipesan.',
+  },
+  quotation: {
+    label: 'Penawaran Harga (Quotation)',
+    shortLabel: 'Penawaran',
+    description: 'Penawaran dengan nilai minimal sesuai ambang batas wajib disetujui sebelum menjadi Deal / PO Pelanggan.',
   },
 };
 
@@ -121,6 +127,16 @@ export const DEFAULT_APPROVAL_WORKFLOWS: ApprovalWorkflowConfig[] = [
     levels: [
       { level: 1, label: 'Leader Gudang / Operasional', role: 'Supervisor' },
       { level: 2, label: 'Manajemen / Finance', role: 'Admin' },
+    ],
+  },
+  {
+    module: 'quotation',
+    label: 'Penawaran Harga (Quotation)',
+    enabled: true,
+    minAmount: 10_000_000,
+    levels: [
+      { level: 1, label: 'Leader Sales / Operasional', role: 'Supervisor' },
+      { level: 2, label: 'Manajemen / Direktur', role: 'Admin' },
     ],
   },
 ];
@@ -231,14 +247,21 @@ export function resolveApprovalWorkflows(raw: unknown): ApprovalWorkflowConfig[]
     const baseEnabled = typeof found.enabled === 'boolean' ? found.enabled : def.enabled;
     const baseLevels = sanitizeLevels(found.levels, def.levels);
     const divisionOverrides =
-      def.module === 'po'
+      def.module === 'po' || def.module === 'quotation'
         ? undefined
         : sanitizeDivisionOverrides(found.divisionOverrides, baseLevels, baseEnabled);
+    const minAmount =
+      def.module === 'quotation'
+        ? typeof found.minAmount === 'number' && Number.isFinite(found.minAmount) && found.minAmount >= 0
+          ? Math.round(found.minAmount)
+          : def.minAmount ?? 10_000_000
+        : undefined;
     return {
       module: def.module,
       label: APPROVAL_MODULE_META[def.module].label,
       enabled: baseEnabled,
       levels: baseLevels,
+      ...(typeof minAmount === 'number' ? { minAmount } : {}),
       ...(divisionOverrides ? { divisionOverrides } : {}),
     };
   });
@@ -272,7 +295,7 @@ export function resolveEffectiveWorkflow(
   divisions?: Division[],
 ): EffectiveWorkflowResult {
   const overrides = baseWorkflow.divisionOverrides;
-  if (!divisionId || !overrides || baseWorkflow.module === 'po') {
+  if (!divisionId || !overrides || baseWorkflow.module === 'po' || baseWorkflow.module === 'quotation') {
     return {
       workflow: baseWorkflow,
       sourceType: 'global',

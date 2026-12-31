@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Database,
+  FileSpreadsheet,
   FolderOpen,
   History,
   LayoutDashboard,
@@ -97,6 +98,15 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Penjadwalan tugas, pelanggan, tim, tool/material, deteksi bentrok, dan status kerja',
         icon: Briefcase,
+        roles: ['Admin', 'Supervisor'],
+      },
+      {
+        id: 'penjualan',
+        label: 'Penjualan & BoQ',
+        title: 'BoQ, Penawaran, PO & Laba Proyek',
+        subtitle:
+          'Susun BoQ dari katalog inventory, terbitkan penawaran harga, catat PO pelanggan, tagih termin invoice, dan pantau laba proyek vs HPP',
+        icon: FileSpreadsheet,
         roles: ['Admin', 'Supervisor'],
       },
       {
@@ -301,6 +311,7 @@ interface SidebarProps {
   pendingLeaveCount: number;
   pendingOvertimeSwapCount: number;
   overdueLoanCount: number;
+  pendingWarehouseRequestCount?: number;
   openTicketCount?: number;
   expiringContractCount?: number;
   pendingReimburseCount?: number;
@@ -331,6 +342,7 @@ interface SidebarContentProps {
   pendingLeaveCount: number;
   pendingOvertimeSwapCount: number;
   overdueLoanCount: number;
+  pendingWarehouseRequestCount?: number;
   openTicketCount?: number;
   expiringContractCount?: number;
   pendingReimburseCount?: number;
@@ -362,6 +374,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   pendingLeaveCount,
   pendingOvertimeSwapCount,
   overdueLoanCount,
+  pendingWarehouseRequestCount = 0,
   openTicketCount = 0,
   expiringContractCount = 0,
   pendingReimburseCount = 0,
@@ -407,8 +420,11 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     if (id === 'lembur' && pendingOvertimeSwapCount > 0) {
       return { count: pendingOvertimeSwapCount, tone: 'amber' };
     }
-    if (id === 'tool' && overdueLoanCount > 0) {
-      return { count: overdueLoanCount, tone: 'rose' };
+    if (id === 'tool') {
+      const total = overdueLoanCount + pendingWarehouseRequestCount;
+      if (total > 0) {
+        return { count: total, tone: overdueLoanCount > 0 ? 'rose' : 'amber' };
+      }
     }
     return null;
   };
@@ -634,13 +650,13 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           <button
             type="button"
             onClick={onOpenSettings}
-            title={isCollapsed ? 'Cadangan & Reset Data' : undefined}
+            title={isCollapsed ? 'Pengaturan & Telegram' : undefined}
             className={`flex w-full items-center rounded-lg text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer ${
               isCollapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-2.5 py-2'
             }`}
           >
             <Database className="h-4 w-4 shrink-0" />
-            {!isCollapsed && <span className="truncate">Cadangan & Reset Data</span>}
+            {!isCollapsed && <span className="truncate">Pengaturan &amp; Telegram</span>}
           </button>
         )}
       </div>
@@ -658,6 +674,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pendingLeaveCount,
   pendingOvertimeSwapCount,
   overdueLoanCount,
+  pendingWarehouseRequestCount = 0,
   openTicketCount = 0,
   expiringContractCount = 0,
   pendingReimburseCount = 0,
@@ -727,6 +744,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           pendingLeaveCount={pendingLeaveCount}
           pendingOvertimeSwapCount={pendingOvertimeSwapCount}
           overdueLoanCount={overdueLoanCount}
+          pendingWarehouseRequestCount={pendingWarehouseRequestCount}
           openTicketCount={openTicketCount}
           expiringContractCount={expiringContractCount}
           pendingReimburseCount={pendingReimburseCount}
@@ -769,6 +787,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               pendingLeaveCount={pendingLeaveCount}
               pendingOvertimeSwapCount={pendingOvertimeSwapCount}
               overdueLoanCount={overdueLoanCount}
+              pendingWarehouseRequestCount={pendingWarehouseRequestCount}
               openTicketCount={openTicketCount}
               expiringContractCount={expiringContractCount}
               pendingReimburseCount={pendingReimburseCount}

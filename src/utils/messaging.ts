@@ -1,5 +1,12 @@
-import { Employee, IncidentTicket, WorkTask } from '../types';
+import {
+  Employee,
+  IncidentTicket,
+  ProjectInvoiceRecord,
+  QuotationRecord,
+  WorkTask,
+} from '../types';
 import { formatDisplayDateID } from './date';
+import { resolveGoogleMapsUrl } from './maps';
 import { formatRupiah, PayrollRow } from './payroll';
 
 export function normalizeIndoPhone(raw?: string): string {
@@ -62,6 +69,9 @@ export function formatTaskAssignmentMessage(
       `• Prioritas : ${task.priority}`,
       task.customerName ? `• Pelanggan : ${task.customerName}` : '',
       task.customerAddress ? `• Lokasi    : ${task.customerAddress}` : '',
+      resolveGoogleMapsUrl(task.customerMapsUrl)
+        ? `• Maps      : ${resolveGoogleMapsUrl(task.customerMapsUrl)}`
+        : '',
       task.toolsMaterials ? `• Alat/Mat. : ${task.toolsMaterials}` : '',
       task.notes ? `• Catatan   : ${task.notes}` : '',
       '',
@@ -161,3 +171,55 @@ export function formatExpiryReminderMessage(
     ].join('\n'),
   };
 }
+
+export function formatQuotationMessage(
+  companyName: string,
+  quotation: QuotationRecord,
+  grandTotal: number,
+): { subject: string; body: string } {
+  return {
+    subject: `[${companyName}] Penawaran Harga ${quotation.quotationNumber} — ${quotation.title}`,
+    body: [
+      `Yth. ${quotation.customerPic || 'Bapak/Ibu'} (${quotation.customerName}),`,
+      '',
+      `Bersama ini kami sampaikan penawaran harga dari ${companyName}:`,
+      `• No. Penawaran : ${quotation.quotationNumber}`,
+      `• Pekerjaan     : ${quotation.title}`,
+      `• Total Harga   : ${formatRupiah(grandTotal)} (termasuk PPN ${quotation.ppnPercent}%)`,
+      `• Berlaku s/d   : ${formatDisplayDateID(quotation.validUntil)}`,
+      quotation.paymentTerms ? `• Termin Bayar  : ${quotation.paymentTerms}` : '',
+      quotation.notes ? `• Catatan       : ${quotation.notes}` : '',
+      '',
+      'Apabila penawaran disetujui, mohon konfirmasi beserta nomor PO/SPK agar tim kami dapat segera menjadwalkan pengerjaan. Terima kasih.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}
+
+export function formatProjectInvoiceMessage(
+  companyName: string,
+  invoice: ProjectInvoiceRecord,
+): { subject: string; body: string } {
+  return {
+    subject: `[${companyName}] Invoice ${invoice.invoiceNumber} (${invoice.type}) — ${invoice.customerName}`,
+    body: [
+      `Yth. ${invoice.customerPic || 'Tim Finance'} (${invoice.customerName}),`,
+      '',
+      `Berikut rincian tagihan ${invoice.type} dari ${companyName}:`,
+      `• No. Invoice   : ${invoice.invoiceNumber}`,
+      `• Ref. PO       : ${invoice.poNumber}`,
+      `• Pekerjaan     : ${invoice.title}`,
+      `• Porsi Termin  : ${invoice.percentOfContract}%`,
+      `• Total Tagihan : ${formatRupiah(invoice.totalAmount)} (termasuk PPN ${invoice.ppnPercent}%)`,
+      `• Jatuh Tempo   : ${formatDisplayDateID(invoice.dueDate)}`,
+      invoice.bankInfo ? `• Rekening      : ${invoice.bankInfo}` : '',
+      invoice.notes ? `• Catatan       : ${invoice.notes}` : '',
+      '',
+      'Mohon konfirmasi bukti transfer setelah pembayaran dilakukan. Terima kasih atas kerja samanya.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}
+

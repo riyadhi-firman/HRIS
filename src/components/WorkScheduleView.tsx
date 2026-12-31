@@ -14,6 +14,8 @@ import {
   FileText,
   LayoutGrid,
   ListChecks,
+  MapPin,
+  PackageCheck,
   Pencil,
   Plus,
   Printer,
@@ -35,6 +37,7 @@ import {
   Holiday,
   ScheduleMap,
   TaskRoutinePreset,
+  TaskToolRequest,
   ToolMaterialItem,
   ToolMaterialType,
   WorkTask,
@@ -42,6 +45,7 @@ import {
   WorkTaskStatus,
 } from '../types';
 import { formatSpkNumber } from '../utils/spk';
+import { getGoogleMapsLabel, resolveGoogleMapsUrl } from '../utils/maps';
 import {
   ChecklistProgressModal,
   RecurringTaskModal,
@@ -86,6 +90,7 @@ import {
   getInventoryTypeStyle,
   resolveInventoryTypes,
 } from '../utils/inventoryTypes';
+import { TASK_TOOL_REQUEST_STATUS_STYLE } from '../utils/taskToolRequest';
 
 interface WorkScheduleViewProps {
   company: CompanyProfile;
@@ -98,6 +103,9 @@ interface WorkScheduleViewProps {
   inventoryTypes?: string[];
   customersCatalog: CustomerItem[];
   taskPresets: TaskRoutinePreset[];
+  taskToolRequests?: TaskToolRequest[];
+  onSendTaskToolRequest?: (task: WorkTask) => void;
+  onOpenWarehouseRequests?: () => void;
   onUpdateCompany: (company: CompanyProfile) => void;
   onAddToolMaterial: (item: Omit<ToolMaterialItem, 'id'>) => void;
   onAddCustomer: (item: Omit<CustomerItem, 'id'>) => void;
@@ -188,6 +196,9 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   inventoryTypes,
   customersCatalog,
   taskPresets,
+  taskToolRequests = [],
+  onSendTaskToolRequest,
+  onOpenWarehouseRequests,
   onUpdateCompany,
   onAddToolMaterial,
   onAddCustomer,
@@ -228,6 +239,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   const [quickCustomerName, setQuickCustomerName] = useState('');
   const [quickCustomerPic, setQuickCustomerPic] = useState('');
   const [quickCustomerAddress, setQuickCustomerAddress] = useState('');
+  const [quickCustomerMapsUrl, setQuickCustomerMapsUrl] = useState('');
   const [quickCustomerService, setQuickCustomerService] = useState('');
   const [quickDivId, setQuickDivId] = useState('');
   const [quickTeamIds, setQuickTeamIds] = useState<string[]>([]);
@@ -299,6 +311,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   const [formCustomerName, setFormCustomerName] = useState('');
   const [formCustomerPic, setFormCustomerPic] = useState('');
   const [formCustomerAddress, setFormCustomerAddress] = useState('');
+  const [formCustomerMapsUrl, setFormCustomerMapsUrl] = useState('');
   const [formCustomerService, setFormCustomerService] = useState('');
   const [formDivisionId, setFormDivisionId] = useState('');
   const [formAssigneeIds, setFormAssigneeIds] = useState<string[]>([]);
@@ -464,6 +477,12 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     return map;
   }, [employees]);
 
+  const taskToolRequestByTaskId = useMemo(() => {
+    const map = new Map<string, TaskToolRequest>();
+    taskToolRequests.forEach((r) => map.set(r.taskId, r));
+    return map;
+  }, [taskToolRequests]);
+
   const holidayMap = useMemo(() => {
     const map = new Map<string, Holiday>();
     holidays.forEach((h) => map.set(h.date, h));
@@ -496,6 +515,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
         pic: string;
         address: string;
         service: string;
+        mapsUrl?: string;
         sortKey: string;
         inCatalog: boolean;
       }
@@ -508,6 +528,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
         pic: c.pic.trim(),
         address: c.address.trim(),
         service: c.service.trim(),
+        mapsUrl: c.mapsUrl?.trim() || undefined,
         sortKey: '9999-99-99|z',
         inCatalog: true,
       });
@@ -525,6 +546,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
           pic: existing.pic || t.customerPic.trim(),
           address: existing.address || t.customerAddress.trim(),
           service: existing.service || t.customerService.trim(),
+          mapsUrl: existing.mapsUrl || t.customerMapsUrl?.trim() || undefined,
         });
       } else if (!existing || sortKey >= existing.sortKey) {
         map.set(key, {
@@ -532,6 +554,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
           pic: t.customerPic.trim() || existing?.pic || '',
           address: t.customerAddress.trim() || existing?.address || '',
           service: t.customerService.trim() || existing?.service || '',
+          mapsUrl: t.customerMapsUrl?.trim() || existing?.mapsUrl || undefined,
           sortKey,
           inCatalog: false,
         });
@@ -879,11 +902,13 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     pic: string;
     address: string;
     service: string;
+    mapsUrl?: string;
   }) => {
     setQuickCustomerName(cust.name);
     setQuickCustomerPic(cust.pic);
     setQuickCustomerAddress(cust.address);
     setQuickCustomerService(cust.service);
+    if (cust.mapsUrl) setQuickCustomerMapsUrl(cust.mapsUrl);
     setCustomerPopoverRect(null);
   };
 
@@ -892,11 +917,13 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     pic: string;
     address: string;
     service: string;
+    mapsUrl?: string;
   }) => {
     setFormCustomerName(cust.name);
     setFormCustomerPic(cust.pic);
     setFormCustomerAddress(cust.address);
     setFormCustomerService(cust.service);
+    if (cust.mapsUrl) setFormCustomerMapsUrl(cust.mapsUrl);
   };
 
   const handleSaveQuickMasterCustomer = () => {
@@ -1060,6 +1087,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
       customerName: quickCustomerName.trim(),
       customerPic: quickCustomerPic.trim(),
       customerAddress: quickCustomerAddress.trim(),
+      customerMapsUrl: quickCustomerMapsUrl.trim() || undefined,
       customerService: quickCustomerService.trim(),
       divisionId: quickDivId,
       assigneeIds: quickTeamIds,
@@ -1073,6 +1101,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     setQuickCustomerName('');
     setQuickCustomerPic('');
     setQuickCustomerAddress('');
+    setQuickCustomerMapsUrl('');
     setQuickCustomerService('');
     setQuickTeamIds([]);
     setQuickTools('');
@@ -1092,6 +1121,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     setFormCustomerName('');
     setFormCustomerPic('');
     setFormCustomerAddress('');
+    setFormCustomerMapsUrl('');
     setFormCustomerService('');
     setFormDivisionId(filterDivisionId !== 'all' ? filterDivisionId : '');
     setFormAssigneeIds([]);
@@ -1121,6 +1151,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     setFormCustomerName(task.customerName);
     setFormCustomerPic(task.customerPic);
     setFormCustomerAddress(task.customerAddress);
+    setFormCustomerMapsUrl(task.customerMapsUrl ?? '');
     setFormCustomerService(task.customerService);
     setFormDivisionId(task.divisionId);
     setFormAssigneeIds([...task.assigneeIds]);
@@ -1150,6 +1181,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     setFormCustomerName(task.customerName);
     setFormCustomerPic(task.customerPic);
     setFormCustomerAddress(task.customerAddress);
+    setFormCustomerMapsUrl(task.customerMapsUrl ?? '');
     setFormCustomerService(task.customerService);
     setFormDivisionId(task.divisionId);
     setFormAssigneeIds(task.assigneeIds);
@@ -1194,6 +1226,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
       customerName: formCustomerName.trim(),
       customerPic: formCustomerPic.trim(),
       customerAddress: formCustomerAddress.trim(),
+      customerMapsUrl: formCustomerMapsUrl.trim() || undefined,
       customerService: formCustomerService.trim(),
       divisionId: formDivisionId,
       assigneeIds: formAssigneeIds,
@@ -1223,6 +1256,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
       'Pelanggan (Nama)',
       'PIC Pelanggan',
       'Alamat Pelanggan',
+      'Koordinat / Google Maps',
       'Layanan',
       'Divisi',
       'Tim',
@@ -1238,6 +1272,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
       t.customerName || '-',
       t.customerPic || '-',
       t.customerAddress || '-',
+      resolveGoogleMapsUrl(t.customerMapsUrl) || t.customerMapsUrl || '-',
       t.customerService || '-',
       divisionMap.get(t.divisionId)?.name ?? '-',
       t.assigneeIds
@@ -1253,11 +1288,13 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   };
 
   const renderCustomerCell = (task: WorkTask) => {
+    const mapsUrl = resolveGoogleMapsUrl(task.customerMapsUrl);
     const hasAny =
       task.customerName ||
       task.customerPic ||
       task.customerAddress ||
-      task.customerService;
+      task.customerService ||
+      mapsUrl;
     if (!hasAny) {
       return <span className="text-slate-400">-</span>;
     }
@@ -1283,6 +1320,19 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
             <span className="font-semibold text-slate-600">Layanan:</span>{' '}
             {task.customerService}
           </p>
+        )}
+        {mapsUrl && (
+          <a
+            href={mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="mt-1 inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#163A6C] hover:bg-blue-100"
+            title={task.customerMapsUrl}
+          >
+            <MapPin className="h-3 w-3 shrink-0" />
+            <span>{getGoogleMapsLabel(task.customerMapsUrl)}</span>
+          </a>
         )}
       </div>
     );
@@ -1863,6 +1913,37 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                                 ))}
                               </div>
                             )}
+                            {task.toolsMaterials.trim() && (() => {
+                              const req = taskToolRequestByTaskId.get(task.id);
+                              if (req) {
+                                const st = TASK_TOOL_REQUEST_STATUS_STYLE[req.status];
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenWarehouseRequests?.()}
+                                    title={`Permintaan Gudang ${req.requestNumber}: ${st.label}`}
+                                    className={`no-print mt-1.5 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-bold cursor-pointer hover:opacity-85 ${st.badge}`}
+                                  >
+                                    <PackageCheck className="h-2.5 w-2.5" />
+                                    {st.shortLabel}
+                                  </button>
+                                );
+                              }
+                              if (onSendTaskToolRequest) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSendTaskToolRequest(task)}
+                                    title="Kirim permintaan tool/material ini ke antrian Admin Gudang"
+                                    className="no-print mt-1.5 inline-flex items-center gap-1 rounded border border-dashed border-[#163A6C]/50 bg-blue-50/70 px-1.5 py-0.5 text-[9px] font-bold text-[#163A6C] hover:bg-[#163A6C] hover:text-white cursor-pointer"
+                                  >
+                                    <PackageCheck className="h-2.5 w-2.5" />
+                                    Kirim ke Gudang
+                                  </button>
+                                );
+                              }
+                              return null;
+                            })()}
                           </td>
                           <td className="border border-black px-2.5 py-2 break-words whitespace-normal leading-snug text-slate-700">
                             {task.notes || <span className="text-slate-400">-</span>}
@@ -2062,6 +2143,14 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                           onChange={(e) => setQuickCustomerAddress(e.target.value)}
                           placeholder="Alamat..."
                           aria-label="Alamat pelanggan"
+                          className="h-7 w-full rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={quickCustomerMapsUrl}
+                          onChange={(e) => setQuickCustomerMapsUrl(e.target.value)}
+                          placeholder="Koordinat / Link Maps (opsional)"
+                          aria-label="Koordinat atau link Google Maps"
                           className="h-7 w-full rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-900 focus:border-[#163A6C] focus:outline-none"
                         />
                         <input
@@ -3821,6 +3910,31 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
                     />
                   </div>
+                  <div className="sm:col-span-2">
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Koordinat / Link Google Maps (opsional)
+                      </label>
+                      {resolveGoogleMapsUrl(formCustomerMapsUrl) && (
+                        <a
+                          href={resolveGoogleMapsUrl(formCustomerMapsUrl) ?? undefined}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#163A6C] hover:underline"
+                        >
+                          <MapPin className="h-3 w-3" />
+                          Tes Buka Maps
+                        </a>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={formCustomerMapsUrl}
+                      onChange={(e) => setFormCustomerMapsUrl(e.target.value)}
+                      placeholder="Contoh: -6.2088, 106.8456 atau https://maps.app.goo.gl/..."
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -4248,6 +4362,14 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                   placeholder={'Tulis 1 item per baris atau pilih dari master di atas, contoh:\nObeng set\nMultimeter\nKabel NYM 3x2.5mm (10m)'}
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-snug text-slate-900 focus:border-[#163A6C] focus:outline-none"
                 />
+                {formToolsMaterials.trim() && (
+                  <p className="mt-1.5 flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/60 px-2.5 py-1.5 text-[10px] leading-snug text-[#163A6C]">
+                    <PackageCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Daftar ini otomatis masuk ke antrian <strong>Admin Gudang (Inventory &amp; Aset → Permintaan Gudang)</strong>. Stok baru dipotong saat Admin mencatat barang keluar dan bertambah kembali saat barang dikembalikan.
+                    </span>
+                  </p>
+                )}
                 {(() => {
                   const uniqueMissing = Array.from(
                     new Map(
@@ -4807,6 +4929,12 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                         <td className="py-0.5 font-semibold text-slate-700">Layanan</td>
                         <td className="py-0.5 break-words">: {spkTask.customerService || '-'}</td>
                       </tr>
+                      {spkTask.customerMapsUrl && (
+                        <tr>
+                          <td className="py-0.5 font-semibold text-slate-700">Maps</td>
+                          <td className="py-0.5 break-all">: {spkTask.customerMapsUrl}</td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>

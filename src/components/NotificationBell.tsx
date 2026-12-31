@@ -6,13 +6,14 @@ import {
   CalendarOff,
   CheckCircle2,
   Clock,
+  PackageCheck,
   Wrench,
 } from 'lucide-react';
 import { NavPage } from '../types';
 
 export interface NotificationItem {
   id: string;
-  category: 'overdue' | 'conflict' | 'loan' | 'stock' | 'leave' | 'overtime' | 'swap';
+  category: 'overdue' | 'conflict' | 'loan' | 'stock' | 'warehouse' | 'leave' | 'overtime' | 'swap';
   title: string;
   detail: string;
   page: NavPage;
@@ -20,7 +21,7 @@ export interface NotificationItem {
 
 interface NotificationBellProps {
   items: NotificationItem[];
-  onNavigate: (page: NavPage) => void;
+  onNavigate: (page: NavPage, category?: NotificationItem['category']) => void;
 }
 
 const CATEGORY_META: Record<
@@ -46,6 +47,11 @@ const CATEGORY_META: Record<
     label: 'Stok',
     icon: Wrench,
     tone: 'bg-amber-50 text-amber-800',
+  },
+  warehouse: {
+    label: 'Gudang',
+    icon: PackageCheck,
+    tone: 'bg-sky-50 text-sky-700',
   },
   leave: {
     label: 'Cuti',
@@ -134,7 +140,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        onNavigate(item.page);
+                        onNavigate(item.page, item.category);
                         setOpen(false);
                       }}
                       className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-slate-50 cursor-pointer"
