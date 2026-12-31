@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Check, X, Trash2, Search } from 'lucide-react';
-import { Division, Employee, LeaveRequest, LeaveStatus, LeaveType } from '../types';
+import { ApprovalWorkflowConfig, Division, Employee, LeaveRequest, LeaveStatus, LeaveType } from '../types';
 import { countDaysInclusive, formatDisplayDateID } from '../utils/date';
+import { ApprovalStepsBadge } from './ApprovalStepsBadge';
 
 interface LeaveViewProps {
   divisions: Division[];
@@ -13,6 +14,7 @@ interface LeaveViewProps {
   canCreate?: boolean;
   canApprove?: boolean;
   canDelete?: boolean;
+  approvalWorkflow?: ApprovalWorkflowConfig;
 }
 
 type LeaveTab = 'all' | LeaveStatus | 'saldo';
@@ -27,6 +29,7 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
   canCreate = true,
   canApprove = true,
   canDelete = true,
+  approvalWorkflow,
 }) => {
   const [activeTab, setActiveTab] = useState<LeaveTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -332,6 +335,12 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
                         </td>
                         <td className={`px-3 py-3 text-xs font-bold ${statusColor}`}>
                           {req.status}
+                          <ApprovalStepsBadge
+                            steps={req.approvalSteps}
+                            workflow={approvalWorkflow}
+                            status={req.status}
+                            rejectionReason={req.rejectionReason}
+                          />
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1">

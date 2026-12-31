@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { Employee, ToolLoan, ToolMaterialItem, WorkTask } from '../types';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
+import { isAssetServiceType } from '../utils/inventoryTypes';
 
 interface ToolLoansPanelProps {
   tools: ToolMaterialItem[];
@@ -34,7 +35,7 @@ export const ToolLoansPanel: React.FC<ToolLoansPanelProps> = ({
   const toolItems = useMemo(
     () =>
       tools
-        .filter((t) => t.type === 'Tool')
+        .filter((t) => isAssetServiceType(t.type))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [tools],
   );

@@ -67,6 +67,15 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         icon: UserCircle2,
         roles: ['Admin', 'Supervisor', 'Karyawan'],
       },
+      {
+        id: 'approval',
+        label: 'Persetujuan',
+        title: 'Pusat Persetujuan Berjenjang',
+        subtitle:
+          'Kotak masuk approval berjenjang lintas modul (Cuti, Lembur, Tukar Shift, Koreksi Absensi, Reimbursement, PO) beserta pengaturan alur',
+        icon: ClipboardCheck,
+        roles: ['Admin', 'Supervisor'],
+      },
     ],
   },
   {
@@ -159,10 +168,10 @@ export const NAV_GROUPS: NavGroupConfig[] = [
       },
       {
         id: 'tool',
-        label: 'Tool & Material',
-        title: 'Master Data Tool, Stok & Peminjaman',
+        label: 'Inventory & Aset',
+        title: 'Manajemen Inventory & Aset',
         subtitle:
-          'Katalog alat & bahan kerja, batas stok minimum, kartu stok, dan peminjaman alat',
+          'Katalog barang, multi-gudang, supplier, Purchase Order, stock opname, barcode/QR, dan peminjaman aset',
         icon: Wrench,
         roles: ['Admin', 'Supervisor'],
       },
@@ -285,6 +294,7 @@ interface SidebarProps {
   openTicketCount?: number;
   expiringContractCount?: number;
   pendingReimburseCount?: number;
+  pendingApprovalCount?: number;
   activeOnboardingCount?: number;
   role: UserRole;
   rolePermissions: RolePermissionMatrix;
@@ -313,6 +323,7 @@ interface SidebarContentProps {
   openTicketCount?: number;
   expiringContractCount?: number;
   pendingReimburseCount?: number;
+  pendingApprovalCount?: number;
   activeOnboardingCount?: number;
   role: UserRole;
   rolePermissions: RolePermissionMatrix;
@@ -342,6 +353,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   openTicketCount = 0,
   expiringContractCount = 0,
   pendingReimburseCount = 0,
+  pendingApprovalCount = 0,
   activeOnboardingCount = 0,
   role,
   rolePermissions,
@@ -357,6 +369,9 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const getBadge = (id: NavPage): { count: number; tone: 'rose' | 'amber' } | null => {
     if (id === 'ringkasan' && overdueTaskCount > 0) {
       return { count: overdueTaskCount, tone: 'rose' };
+    }
+    if (id === 'approval' && pendingApprovalCount > 0) {
+      return { count: pendingApprovalCount, tone: 'amber' };
     }
     if (id === 'tiket' && openTicketCount > 0) {
       return { count: openTicketCount, tone: 'rose' };
@@ -397,7 +412,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
       >
         {!isCollapsed && (
           <span className="truncate text-lg font-extrabold tracking-tight text-[#163A6C]">
-            KelolaKerja
+            NetKerja
           </span>
         )}
         {isMobile ? (
@@ -630,6 +645,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   openTicketCount = 0,
   expiringContractCount = 0,
   pendingReimburseCount = 0,
+  pendingApprovalCount = 0,
   activeOnboardingCount = 0,
   role,
   rolePermissions,
@@ -697,6 +713,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           openTicketCount={openTicketCount}
           expiringContractCount={expiringContractCount}
           pendingReimburseCount={pendingReimburseCount}
+          pendingApprovalCount={pendingApprovalCount}
           activeOnboardingCount={activeOnboardingCount}
           role={role}
           rolePermissions={rolePermissions}
@@ -737,6 +754,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               openTicketCount={openTicketCount}
               expiringContractCount={expiringContractCount}
               pendingReimburseCount={pendingReimburseCount}
+              pendingApprovalCount={pendingApprovalCount}
               activeOnboardingCount={activeOnboardingCount}
               role={role}
               rolePermissions={rolePermissions}

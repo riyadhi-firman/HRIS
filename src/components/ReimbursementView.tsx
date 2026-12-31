@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  ApprovalWorkflowConfig,
   CustomerItem,
   Employee,
   ExpenseClaim,
@@ -25,6 +26,7 @@ import {
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
 import { formatRupiah } from '../utils/payroll';
 import { compressSelfieFile, isSafeImageDataUrl } from '../utils/attendance';
+import { ApprovalStepsBadge } from './ApprovalStepsBadge';
 
 interface ReimbursementViewProps {
   role: UserRole;
@@ -40,6 +42,7 @@ interface ReimbursementViewProps {
   canApprove?: boolean;
   canDelete?: boolean;
   canExport?: boolean;
+  approvalWorkflow?: ApprovalWorkflowConfig;
 }
 
 const CLAIM_TYPES: ExpenseClaimType[] = [
@@ -73,6 +76,7 @@ export const ReimbursementView: React.FC<ReimbursementViewProps> = ({
   canApprove = false,
   canDelete = false,
   canExport = true,
+  approvalWorkflow,
 }) => {
   const todayISO = useMemo(() => {
     const now = new Date();
@@ -404,6 +408,14 @@ export const ReimbursementView: React.FC<ReimbursementViewProps> = ({
                         >
                           {claim.status}
                         </span>
+                        <div className="flex justify-center">
+                          <ApprovalStepsBadge
+                            steps={claim.approvalSteps}
+                            workflow={approvalWorkflow}
+                            status={claim.status}
+                            rejectionReason={claim.rejectionReason}
+                          />
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 text-center">
                         <div className="inline-flex items-center gap-1">

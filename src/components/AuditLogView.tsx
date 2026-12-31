@@ -23,6 +23,7 @@ const CATEGORIES: AuditCategory[] = [
   'KPI & Kontrak',
   'PM & BAST',
   'Reimbursement',
+  'Persetujuan',
   'Onboarding',
   'Dokumen',
   'Payroll',
@@ -42,6 +43,7 @@ const CATEGORY_STYLE: Record<AuditCategory, string> = {
   'KPI & Kontrak': 'bg-cyan-50 text-cyan-800 border-cyan-200',
   'PM & BAST': 'bg-blue-50 text-blue-900 border-blue-200',
   Reimbursement: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  Persetujuan: 'bg-amber-50 text-amber-800 border-amber-200',
   Onboarding: 'bg-indigo-50 text-indigo-800 border-indigo-200',
   Dokumen: 'bg-slate-100 text-slate-800 border-slate-300',
   Payroll: 'bg-rose-50 text-rose-800 border-rose-200',
@@ -98,7 +100,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({
       e.detail,
     ]);
     const today = new Date().toISOString().slice(0, 10);
-    downloadCSV(`log-audit-kelolakerja-${today}.csv`, [header, ...rows]);
+    downloadCSV(`log-audit-netkerja-${today}.csv`, [header, ...rows]);
   };
 
   return (

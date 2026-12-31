@@ -18,6 +18,7 @@ export interface RbacPageMeta {
 export const RBAC_PAGES: RbacPageMeta[] = [
   { id: 'ringkasan', label: 'Ringkasan', group: 'Utama', actions: ['view'] },
   { id: 'portal', label: 'Portal Karyawan', group: 'Utama', actions: ['view', 'create', 'edit'] },
+  { id: 'approval', label: 'Persetujuan Berjenjang', group: 'Operasional', actions: ['view', 'edit', 'approve'] },
   { id: 'jadwal', label: 'Jadwal Kerja', group: 'Operasional', actions: ['view', 'create', 'edit', 'export'] },
   { id: 'pekerjaan', label: 'Jadwal Pekerjaan', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'export'] },
   { id: 'tiket', label: 'Tiket & SLA', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'export'] },
@@ -27,7 +28,7 @@ export const RBAC_PAGES: RbacPageMeta[] = [
   { id: 'laporan', label: 'Laporan', group: 'Operasional', actions: ['view', 'export'] },
   { id: 'payroll', label: 'Rekap Payroll', group: 'Operasional', actions: ['view', 'edit', 'export'] },
   { id: 'pelanggan', label: 'Data Pelanggan', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete', 'export'] },
-  { id: 'tool', label: 'Tool & Material', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete', 'export'] },
+  { id: 'tool', label: 'Inventory & Aset', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete', 'export'] },
   { id: 'preset', label: 'Preset Jadwal Rutin', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete'] },
   { id: 'dokumen', label: 'Dokumen & SOP', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete'] },
   { id: 'struktur', label: 'Struktur & Divisi', group: 'SDM & Organisasi', actions: ['view', 'create', 'edit', 'delete'] },
@@ -82,6 +83,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMatrix = {
   Admin: {
     ringkasan: { ...ALL_TRUE },
     portal: { ...ALL_TRUE },
+    approval: { ...ALL_TRUE },
     jadwal: { ...ALL_TRUE },
     pekerjaan: { ...ALL_TRUE },
     tiket: { ...ALL_TRUE },
@@ -106,6 +108,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMatrix = {
   Supervisor: {
     ringkasan: makePerm({ view: true }),
     portal: makePerm({ view: true, create: true, edit: true }),
+    approval: makePerm({ view: true, approve: true }),
     jadwal: makePerm({ view: true, create: true, edit: true, export: true }),
     pekerjaan: makePerm({ view: true, create: true, edit: true, delete: true, export: true }),
     tiket: makePerm({ view: true, create: true, edit: true, delete: true, export: true }),
@@ -130,6 +133,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMatrix = {
   Karyawan: {
     ringkasan: { ...ALL_FALSE },
     portal: makePerm({ view: true, create: true, edit: true }),
+    approval: { ...ALL_FALSE },
     jadwal: makePerm({ view: true }),
     pekerjaan: { ...ALL_FALSE },
     tiket: makePerm({ view: true, create: true }),

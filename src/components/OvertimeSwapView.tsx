@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ApprovalWorkflowConfig,
   Division,
   Employee,
   OvertimeRequest,
@@ -16,8 +17,11 @@ import {
   ShiftCode,
   ShiftSwapRequest,
   UserRole,
+  WorkHourSettings,
 } from '../types';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
+import { getShiftDisplayName } from '../utils/attendance';
+import { ApprovalStepsBadge } from './ApprovalStepsBadge';
 
 interface OvertimeSwapViewProps {
   role: UserRole;
@@ -25,6 +29,7 @@ interface OvertimeSwapViewProps {
   divisions: Division[];
   employees: Employee[];
   schedules: ScheduleMap;
+  workHourSettings?: WorkHourSettings;
   overtimeRequests: OvertimeRequest[];
   shiftSwapRequests: ShiftSwapRequest[];
   onAddOvertime: (req: Omit<OvertimeRequest, 'id' | 'status' | 'createdAt'>) => void;
@@ -36,6 +41,8 @@ interface OvertimeSwapViewProps {
   canCreateOverride?: boolean;
   canApproveOverride?: boolean;
   canDeleteOverride?: boolean;
+  overtimeWorkflow?: ApprovalWorkflowConfig;
+  shiftSwapWorkflow?: ApprovalWorkflowConfig;
 }
 
 const SHIFT_NAMES: Record<ShiftCode, string> = {
@@ -62,6 +69,7 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
   divisions,
   employees,
   schedules,
+  workHourSettings,
   overtimeRequests,
   shiftSwapRequests,
   onAddOvertime,
@@ -73,6 +81,8 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
   canCreateOverride,
   canApproveOverride,
   canDeleteOverride,
+  overtimeWorkflow,
+  shiftSwapWorkflow,
 }) => {
   const canCreate = canCreateOverride ?? true;
   const canApprove = canApproveOverride ?? (role === 'Admin' || role === 'Supervisor');
@@ -382,6 +392,14 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                             >
                               {req.status}
                             </span>
+                            <div className="flex justify-center">
+                              <ApprovalStepsBadge
+                                steps={req.approvalSteps}
+                                workflow={overtimeWorkflow}
+                                status={req.status}
+                                rejectionReason={req.rejectionReason}
+                              />
+                            </div>
                           </td>
                           <td className="border border-slate-200 px-2 py-2 text-center">
                             <div className="inline-flex items-center gap-1">
@@ -487,13 +505,13 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                 <div>
                   <p className="font-semibold text-slate-500">Shift Pemohon</p>
                   <p className="mt-0.5 font-bold text-[#163A6C]">
-                    {SHIFT_NAMES[previewReqShift]}
+                    {getShiftDisplayName(previewReqShift, workHourSettings)}
                   </p>
                 </div>
                 <div>
                   <p className="font-semibold text-slate-500">Shift Rekan</p>
                   <p className="mt-0.5 font-bold text-indigo-700">
-                    {SHIFT_NAMES[previewTargetShift]}
+                    {getShiftDisplayName(previewTargetShift, workHourSettings)}
                   </p>
                 </div>
               </div>
@@ -577,10 +595,10 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                             {formatDisplayDateID(sw.date)}
                           </td>
                           <td className="border border-slate-200 px-2.5 py-2.5 text-center text-[11px] font-semibold">
-                            <span>{SHIFT_NAMES[sw.requesterShift]}</span>
+                            <span>{getShiftDisplayName(sw.requesterShift, workHourSettings)}</span>
                             <span className="mx-1 text-slate-400">↔</span>
                             <span className="text-indigo-700">
-                              {SHIFT_NAMES[sw.targetShift]}
+                              {getShiftDisplayName(sw.targetShift, workHourSettings)}
                             </span>
                           </td>
                           <td className="border border-slate-200 px-3 py-2.5 text-slate-700">
@@ -592,6 +610,14 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                             >
                               {sw.status}
                             </span>
+                            <div className="flex justify-center">
+                              <ApprovalStepsBadge
+                                steps={sw.approvalSteps}
+                                workflow={shiftSwapWorkflow}
+                                status={sw.status}
+                                rejectionReason={sw.rejectionReason}
+                              />
+                            </div>
                           </td>
                           <td className="border border-slate-200 px-2 py-2 text-center">
                             <div className="inline-flex items-center gap-1">

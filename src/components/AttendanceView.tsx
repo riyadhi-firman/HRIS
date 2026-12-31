@@ -11,13 +11,16 @@ import {
   ExternalLink,
   FileSpreadsheet,
   MapPin,
+  Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Trash2,
   Upload,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -27,12 +30,16 @@ import {
   AttendanceStatus,
   Division,
   Employee,
+  GeofenceLocation,
   GeofenceSettings,
   Holiday,
   RequestApprovalStatus,
   ScheduleMap,
   ShiftCode,
+  WorkHourSettings,
+  WorkHourSlot,
 } from '../types';
+import { cloneDefaultWorkHourSettings } from '../data/seed';
 import {
   MONTH_NAMES_TITLE_ID,
   downloadCSV,
@@ -49,15 +56,17 @@ import {
 import {
   ATTENDANCE_MATRIX_STYLE,
   ATTENDANCE_SHORT_CODE,
-  SHIFT_DEFAULT_HOURS,
   addDaysISO,
   buildOpenStreetMapUrl,
   computeLateMinutes,
   computeWorkDurationMinutes,
+  findNearestGeofenceLocation,
   formatDistanceMeters,
   formatDurationShort,
   getCurrentTimeHHMM,
+  getGeofenceLocations,
   isSafeImageDataUrl,
+  resolveShiftHours,
   shiftCodeToDefaultAttendance,
 } from '../utils/attendance';
 
@@ -80,6 +89,8 @@ interface AttendanceViewProps {
   onClearDate?: (dateISO: string) => void;
   geofenceSettings?: GeofenceSettings;
   onUpdateGeofenceSettings?: (settings: GeofenceSettings) => void;
+  workHourSettings?: WorkHourSettings;
+  onUpdateWorkHourSettings?: (settings: WorkHourSettings) => void;
   attendanceCorrections?: AttendanceCorrectionRequest[];
   onUpdateCorrectionStatus?: (id: string, status: RequestApprovalStatus) => void;
   onDeleteCorrection?: (id: string) => void;
@@ -119,6 +130,20 @@ const DEFAULT_GEO: GeofenceSettings = {
   lng: 106.816666,
   radiusMeters: 200,
 };
+
+const DEFAULT_WORK_HOURS: WorkHourSettings = cloneDefaultWorkHourSettings();
+
+const WORK_HOUR_ROWS: Array<{
+  key: Exclude<keyof WorkHourSettings, 'lateToleranceMinutes'>;
+  label: string;
+  hint: string;
+}> = [
+  { key: 'reguler', label: 'Reguler', hint: 'Jadwal default / tanpa kode shift' },
+  { key: 'shift1', label: 'Shift 1 (Pagi)', hint: 'Kode jadwal: 1' },
+  { key: 'shift2', label: 'Shift 2 (Siang)', hint: 'Kode jadwal: 2' },
+  { key: 'shift3', label: 'Shift 3 (Malam)', hint: 'Kode jadwal: 3' },
+  { key: 'piket', label: 'Piket (M)', hint: 'Kode jadwal: M' },
+];
 
 function normalizeStatusInput(raw: string): AttendanceStatus | null {
   const s = raw.trim().toLowerCase();
@@ -178,6 +203,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   onClearDate,
   geofenceSettings = DEFAULT_GEO,
   onUpdateGeofenceSettings,
+  workHourSettings = DEFAULT_WORK_HOURS,
+  onUpdateWorkHourSettings,
   attendanceCorrections = [],
   onUpdateCorrectionStatus,
   onDeleteCorrection,
@@ -195,8 +222,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [confirmSyncMonth, setConfirmSyncMonth] = useState(false);
   const [proofModalEmpId, setProofModalEmpId] = useState<string | null>(null);
   const [geoModalOpen, setGeoModalOpen] = useState(false);
-  const [geoDraft, setGeoDraft] = useState<GeofenceSettings>(geofenceSettings);
+  const [geoDraftEnabled, setGeoDraftEnabled] = useState<boolean>(geofenceSettings.enabled);
+  const [geoDraftLocations, setGeoDraftLocations] = useState<GeofenceLocation[]>(() =>
+    getGeofenceLocations(geofenceSettings),
+  );
   const [geoMessage, setGeoMessage] = useState('');
+  const [geoBusyLocId, setGeoBusyLocId] = useState<string | null>(null);
+  const [expandedGeoLocId, setExpandedGeoLocId] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<{
     fileName: string;
     records: AttendanceRecord[];
@@ -205,7 +237,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [importError, setImportError] = useState('');
   const importInputRef = useRef<HTMLInputElement>(null);
   const [correctionFilter, setCorrectionFilter] = useState<'all' | RequestApprovalStatus>('all');
+  const [workHourModalOpen, setWorkHourModalOpen] = useState(false);
+  const [workHourDraft, setWorkHourDraft] = useState<WorkHourSettings>(() => ({
+    ...workHourSettings,
+    reguler: { ...workHourSettings.reguler },
+    shift1: { ...workHourSettings.shift1 },
+    shift2: { ...workHourSettings.shift2 },
+    shift3: { ...workHourSettings.shift3 },
+    piket: { ...workHourSettings.piket },
+  }));
   const [lateTolerance, setLateTolerance] = useState<number>(() => {
+    if (Number.isFinite(workHourSettings.lateToleranceMinutes)) {
+      return Math.max(0, Math.min(120, workHourSettings.lateToleranceMinutes));
+    }
     try {
       const saved = Number(window.localStorage.getItem(TOLERANCE_STORAGE_KEY));
       return Number.isFinite(saved) && saved >= 0 && saved <= 120 ? saved : 15;
@@ -215,8 +259,23 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   });
 
   useEffect(() => {
-    setGeoDraft(geofenceSettings);
+    setGeoDraftEnabled(geofenceSettings.enabled);
+    setGeoDraftLocations(getGeofenceLocations(geofenceSettings));
   }, [geofenceSettings]);
+
+  useEffect(() => {
+    if (Number.isFinite(workHourSettings.lateToleranceMinutes)) {
+      setLateTolerance(Math.max(0, Math.min(120, workHourSettings.lateToleranceMinutes)));
+    }
+    setWorkHourDraft({
+      lateToleranceMinutes: workHourSettings.lateToleranceMinutes,
+      reguler: { ...workHourSettings.reguler },
+      shift1: { ...workHourSettings.shift1 },
+      shift2: { ...workHourSettings.shift2 },
+      shift3: { ...workHourSettings.shift3 },
+      piket: { ...workHourSettings.piket },
+    });
+  }, [workHourSettings]);
 
   useEffect(() => {
     try {
@@ -314,6 +373,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           rec.checkIn,
           schedCode,
           lateTolerance,
+          workHourSettings,
         );
       }
     }
@@ -323,7 +383,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         ? Math.round(((counts.Hadir + counts.Terlambat) / workLogged) * 100)
         : null;
     return { ...counts, rate };
-  }, [orderedEmployees, dayAttendance, monthSchedule, dayNum, lateTolerance]);
+  }, [orderedEmployees, dayAttendance, monthSchedule, dayNum, lateTolerance, workHourSettings]);
 
   const monthDays = useMemo(() => getMonthDays(year, monthIndex), [year, monthIndex]);
 
@@ -351,6 +411,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             rec.checkIn,
             schedCode,
             lateTolerance,
+            workHourSettings,
           );
         }
       }
@@ -361,7 +422,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           : null;
       return { emp, counts, totalWorkMinutes, totalLateMinutes, pct };
     });
-  }, [orderedEmployees, monthDays, attendance, monthSchedule, lateTolerance]);
+  }, [orderedEmployees, monthDays, attendance, monthSchedule, lateTolerance, workHourSettings]);
 
   const handleMarkAllUnrecordedPresent = () => {
     if (!onBulkUpdateAttendance) return;
@@ -369,7 +430,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     for (const emp of orderedEmployees) {
       if (dayAttendance[emp.id]) continue;
       const schedCode = monthSchedule[emp.id]?.[String(dayNum)] ?? '';
-      const def = shiftCodeToDefaultAttendance(schedCode);
+      const def = shiftCodeToDefaultAttendance(schedCode, workHourSettings);
       records.push({
         employeeId: emp.id,
         date: selectedDate,
@@ -612,26 +673,43 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     XLSX.writeFile(wb, `template-import-absensi-${selectedDate}.xlsx`);
   };
 
-  const handleUseCurrentLocationForGeo = () => {
+  const handleUseCurrentLocationForGeo = (locId: string) => {
     if (!navigator.geolocation) {
       setGeoMessage('Browser tidak mendukung geolokasi.');
       return;
     }
+    setGeoBusyLocId(locId);
     setGeoMessage('Mengambil koordinat GPS...');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setGeoDraft((prev) => ({
-          ...prev,
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-        }));
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setGeoDraftLocations((prev) =>
+          prev.map((loc) => (loc.id === locId ? { ...loc, lat, lng } : loc)),
+        );
+        setGeoBusyLocId(null);
         setGeoMessage('Koordinat lokasi saat ini berhasil diambil.');
       },
       () => {
+        setGeoBusyLocId(null);
         setGeoMessage('Gagal mengambil lokasi. Pastikan izin GPS diaktifkan.');
       },
       { enableHighAccuracy: true, timeout: 10000 },
     );
+  };
+
+  const handleAddGeoLocation = () => {
+    const nextIdx = geoDraftLocations.length + 1;
+    setGeoDraftLocations((prev) => [
+      ...prev,
+      {
+        id: `geo-${Date.now()}`,
+        label: `Kantor Cabang ${nextIdx}`,
+        lat: prev[0]?.lat ?? -6.2,
+        lng: prev[0]?.lng ?? 106.816666,
+        radiusMeters: prev[0]?.radiusMeters ?? 200,
+      },
+    ]);
   };
 
   const employeeMap = useMemo(() => {
@@ -828,11 +906,34 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   Import Excel
                 </button>
               )}
+              {onUpdateWorkHourSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkHourDraft({
+                      lateToleranceMinutes: workHourSettings.lateToleranceMinutes,
+                      reguler: { ...workHourSettings.reguler },
+                      shift1: { ...workHourSettings.shift1 },
+                      shift2: { ...workHourSettings.shift2 },
+                      shift3: { ...workHourSettings.shift3 },
+                      piket: { ...workHourSettings.piket },
+                    });
+                    setWorkHourModalOpen(true);
+                  }}
+                  title="Pengaturan Nama & Jam Kerja per Shift"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Clock className="h-3.5 w-3.5 text-[#163A6C]" />
+                  Jam Kerja
+                </button>
+              )}
               {onUpdateGeofenceSettings && (
                 <button
                   type="button"
                   onClick={() => {
-                    setGeoDraft(geofenceSettings);
+                    setGeoDraftEnabled(geofenceSettings.enabled);
+                    setGeoDraftLocations(getGeofenceLocations(geofenceSettings));
+                    setExpandedGeoLocId(null);
                     setGeoMessage('');
                     setGeoModalOpen(true);
                   }}
@@ -844,7 +945,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   }`}
                 >
                   <MapPin className="h-3.5 w-3.5" />
-                  Geofence {geofenceSettings.enabled ? 'Aktif' : ''}
+                  {(() => {
+                    const count = getGeofenceLocations(geofenceSettings).length;
+                    if (!geofenceSettings.enabled) {
+                      return count > 1 ? `Geofence (${count})` : 'Geofence';
+                    }
+                    return count > 1 ? `Geofence Aktif (${count})` : 'Geofence Aktif';
+                  })()}
                 </button>
               )}
               {onBulkUpdateAttendance && dailySummary.Belum > 0 && (
@@ -1102,9 +1209,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 min={0}
                 max={120}
                 value={lateTolerance}
-                onChange={(e) =>
-                  setLateTolerance(Math.max(0, Math.min(120, Number(e.target.value) || 0)))
-                }
+                onChange={(e) => {
+                  const val = Math.max(0, Math.min(120, Number(e.target.value) || 0));
+                  setLateTolerance(val);
+                  if (onUpdateWorkHourSettings && canEdit) {
+                    onUpdateWorkHourSettings({
+                      ...workHourSettings,
+                      lateToleranceMinutes: val,
+                    });
+                  }
+                }}
                 className="h-7 w-14 rounded-md border border-slate-200 bg-white px-2 text-center font-mono text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none"
               />
               <span>menit</span>
@@ -1137,12 +1251,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   ) : (
                     filteredDailyEmployees.map((emp, idx) => {
                       const schedCode = (monthSchedule[emp.id]?.[String(dayNum)] ?? '') as ShiftCode;
-                      const shiftMeta = SHIFT_DEFAULT_HOURS[schedCode];
+                      const shiftMeta = resolveShiftHours(schedCode, workHourSettings);
                       const existing = dayAttendance[emp.id];
                       const rec: AttendanceRecord = existing ?? {
                         employeeId: emp.id,
                         date: selectedDate,
-                        status: shiftCodeToDefaultAttendance(schedCode).status,
+                        status: shiftCodeToDefaultAttendance(schedCode, workHourSettings).status,
                         checkIn: '',
                         checkOut: '',
                         note: '',
@@ -1150,7 +1264,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       const isRecorded = Boolean(existing);
                       const lateMin =
                         isRecorded && (rec.status === 'Hadir' || rec.status === 'Terlambat')
-                          ? computeLateMinutes(rec.checkIn, schedCode, lateTolerance)
+                          ? computeLateMinutes(rec.checkIn, schedCode, lateTolerance, workHourSettings)
                           : 0;
                       const workMin =
                         isRecorded && (rec.status === 'Hadir' || rec.status === 'Terlambat')
@@ -1169,7 +1283,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
                       const handleCheckInChange = (timeVal: string) => {
                         if (!canEdit) return;
-                        const lm = computeLateMinutes(timeVal, schedCode, lateTolerance);
+                        const lm = computeLateMinutes(timeVal, schedCode, lateTolerance, workHourSettings);
                         let nextStatus: AttendanceStatus = rec.status;
                         if (timeVal) {
                           if (lm > 0) {
@@ -1746,11 +1860,22 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 const dist = isIn
                   ? proofRecord.checkInDistanceM
                   : proofRecord.checkOutDistanceM;
+                const savedLabel = isIn
+                  ? proofRecord.checkInLocationLabel
+                  : proofRecord.checkOutLocationLabel;
                 const hasCoords = typeof lat === 'number' && typeof lng === 'number';
+                const matchedGeo = hasCoords
+                  ? findNearestGeofenceLocation(lat, lng, geofenceSettings, proofEmp.id)
+                  : null;
+                const displayLabel =
+                  savedLabel || matchedGeo?.location.label || geofenceSettings.label;
+                const displayDist =
+                  typeof dist === 'number' ? dist : matchedGeo?.distanceM;
                 const outsideFence =
                   geofenceSettings.enabled &&
-                  typeof dist === 'number' &&
-                  dist > geofenceSettings.radiusMeters;
+                  (matchedGeo
+                    ? !matchedGeo.inside
+                    : typeof dist === 'number' && dist > geofenceSettings.radiusMeters);
 
                 return (
                   <div
@@ -1779,13 +1904,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                         <p className="font-mono text-[11px] text-slate-600">
                           {lat.toFixed(6)}, {lng.toFixed(6)}
                         </p>
-                        {typeof dist === 'number' && (
+                        {typeof displayDist === 'number' && (
                           <p
                             className={`text-[11px] font-semibold ${
                               outsideFence ? 'text-rose-600' : 'text-emerald-700'
                             }`}
                           >
-                            Jarak dari {geofenceSettings.label}: {formatDistanceMeters(dist)}{' '}
+                            Jarak dari {displayLabel}: {formatDistanceMeters(displayDist)}{' '}
                             {outsideFence ? '(di luar radius!)' : '(dalam radius)'}
                           </p>
                         )}
@@ -1817,13 +1942,15 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           onClick={() => setGeoModalOpen(false)}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
               <div className="flex items-center gap-2">
                 <Settings className="h-4 w-4" />
-                <h3 className="text-sm font-bold">Pengaturan Geofence Absensi</h3>
+                <h3 className="text-sm font-bold">
+                  Pengaturan Lokasi Absen ({geoDraftLocations.length} Kantor)
+                </h3>
               </div>
               <button
                 type="button"
@@ -1833,86 +1960,307 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-3.5 p-5 text-xs">
+            <div className="flex-1 space-y-3.5 overflow-y-auto p-5 text-xs">
               <label className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer">
-                <span className="font-semibold text-slate-800">Aktifkan Validasi Radius GPS</span>
+                <div>
+                  <span className="block font-semibold text-slate-800">
+                    Aktifkan Validasi Radius GPS
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Karyawan dianggap dalam radius jika berada di salah satu lokasi kantor di bawah.
+                  </span>
+                </div>
                 <input
                   type="checkbox"
-                  checked={geoDraft.enabled}
-                  onChange={(e) =>
-                    setGeoDraft((p) => ({ ...p, enabled: e.target.checked }))
-                  }
-                  className="h-4 w-4 accent-[#163A6C]"
+                  checked={geoDraftEnabled}
+                  onChange={(e) => setGeoDraftEnabled(e.target.checked)}
+                  className="ml-3 h-4 w-4 shrink-0 accent-[#163A6C]"
                 />
               </label>
 
-              <label className="block">
-                <span className="mb-1 block font-semibold text-slate-700">Nama Lokasi / Kantor</span>
-                <input
-                  type="text"
-                  value={geoDraft.label}
-                  onChange={(e) => setGeoDraft((p) => ({ ...p, label: e.target.value }))}
-                  className="h-9 w-full rounded-lg border border-slate-300 px-3 focus:border-[#163A6C] focus:outline-none"
-                />
-              </label>
+              <div className="space-y-3">
+                {geoDraftLocations.map((loc, idx) => (
+                  <div
+                    key={loc.id}
+                    className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-[#163A6C]">
+                        Lokasi {idx + 1}
+                        {idx === 0 ? ' (Utama)' : ''}
+                      </span>
+                      {geoDraftLocations.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGeoDraftLocations((prev) =>
+                              prev.filter((item) => item.id !== loc.id),
+                            )
+                          }
+                          title={`Hapus ${loc.label}`}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-700">Latitude</span>
-                  <input
-                    type="number"
-                    step="0.000001"
-                    value={geoDraft.lat}
-                    onChange={(e) =>
-                      setGeoDraft((p) => ({ ...p, lat: Number(e.target.value) || 0 }))
-                    }
-                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-700">Longitude</span>
-                  <input
-                    type="number"
-                    step="0.000001"
-                    value={geoDraft.lng}
-                    onChange={(e) =>
-                      setGeoDraft((p) => ({ ...p, lng: Number(e.target.value) || 0 }))
-                    }
-                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
-                  />
-                </label>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <label className="block sm:col-span-2">
+                        <span className="mb-1 block font-semibold text-slate-700">
+                          Nama Kantor / Lokasi
+                        </span>
+                        <input
+                          type="text"
+                          value={loc.label}
+                          onChange={(e) =>
+                            setGeoDraftLocations((prev) =>
+                              prev.map((item) =>
+                                item.id === loc.id ? { ...item, label: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          placeholder="Mis. Kantor Cabang Bandung"
+                          className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-slate-700">
+                          Radius (meter)
+                        </span>
+                        <input
+                          type="number"
+                          min={20}
+                          max={50000}
+                          value={loc.radiusMeters}
+                          onChange={(e) =>
+                            setGeoDraftLocations((prev) =>
+                              prev.map((item) =>
+                                item.id === loc.id
+                                  ? {
+                                      ...item,
+                                      radiusMeters: Math.max(20, Number(e.target.value) || 200),
+                                    }
+                                  : item,
+                              ),
+                            )
+                          }
+                          className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-slate-700">Latitude</span>
+                        <input
+                          type="number"
+                          step="0.000001"
+                          value={loc.lat}
+                          onChange={(e) =>
+                            setGeoDraftLocations((prev) =>
+                              prev.map((item) =>
+                                item.id === loc.id
+                                  ? { ...item, lat: Number(e.target.value) || 0 }
+                                  : item,
+                              ),
+                            )
+                          }
+                          className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-slate-700">Longitude</span>
+                        <input
+                          type="number"
+                          step="0.000001"
+                          value={loc.lng}
+                          onChange={(e) =>
+                            setGeoDraftLocations((prev) =>
+                              prev.map((item) =>
+                                item.id === loc.id
+                                  ? { ...item, lng: Number(e.target.value) || 0 }
+                                  : item,
+                              ),
+                            )
+                          }
+                          className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleUseCurrentLocationForGeo(loc.id)}
+                        className="col-span-2 inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-semibold text-[#163A6C] hover:bg-blue-100 cursor-pointer whitespace-nowrap sm:col-span-1"
+                      >
+                        <MapPin className="h-3.5 w-3.5" />
+                        {geoBusyLocId === loc.id ? 'Mengambil...' : 'Lokasi Saat Ini'}
+                      </button>
+                    </div>
+
+                    {/* Per-office allowed employees */}
+                    {(() => {
+                      const activeList = employees
+                        .filter((e) => e.status === 'Aktif')
+                        .slice()
+                        .sort((a, b) => a.name.localeCompare(b.name));
+                      const assignedIds = Array.isArray(loc.allowedEmployeeIds)
+                        ? loc.allowedEmployeeIds
+                        : [];
+                      const isRestricted = assignedIds.length > 0;
+                      const isExpanded = expandedGeoLocId === loc.id;
+                      const assignedNames = assignedIds
+                        .map((id) => employeeMap.get(id)?.name)
+                        .filter(Boolean) as string[];
+
+                      return (
+                        <div className="border-t border-slate-200/80 pt-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-700">
+                              <Users className="h-3.5 w-3.5 shrink-0 text-[#163A6C]" />
+                              {isRestricted ? (
+                                <span className="truncate font-semibold text-[#163A6C]">
+                                  {assignedIds.length} karyawan dipilih
+                                  {assignedNames.length > 0
+                                    ? `: ${assignedNames.slice(0, 2).join(', ')}${assignedNames.length > 2 ? ` +${assignedNames.length - 2}` : ''}`
+                                    : ''}
+                                </span>
+                              ) : (
+                                <span className="font-medium text-slate-600">
+                                  Semua karyawan boleh absen di sini
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedGeoLocId((prev) => (prev === loc.id ? null : loc.id))
+                              }
+                              className="shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              {isExpanded
+                                ? 'Tutup Daftar'
+                                : isRestricted
+                                  ? 'Ubah Karyawan'
+                                  : 'Pilih Karyawan'}
+                            </button>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                                <span className="text-slate-500">
+                                  Kosongkan centang agar semua karyawan boleh absen di lokasi ini.
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setGeoDraftLocations((prev) =>
+                                        prev.map((item) =>
+                                          item.id === loc.id
+                                            ? {
+                                                ...item,
+                                                allowedEmployeeIds: activeList.map((e) => e.id),
+                                              }
+                                            : item,
+                                        ),
+                                      )
+                                    }
+                                    className="font-bold text-[#163A6C] hover:underline cursor-pointer"
+                                  >
+                                    Pilih Semua
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setGeoDraftLocations((prev) =>
+                                        prev.map((item) =>
+                                          item.id === loc.id
+                                            ? { ...item, allowedEmployeeIds: undefined }
+                                            : item,
+                                        ),
+                                      )
+                                    }
+                                    className="font-bold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                                  >
+                                    Semua Boleh
+                                  </button>
+                                </div>
+                              </div>
+
+                              {activeList.length === 0 ? (
+                                <p className="py-2 text-center text-[11px] text-slate-400">
+                                  Belum ada karyawan aktif.
+                                </p>
+                              ) : (
+                                <div className="grid max-h-40 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
+                                  {activeList.map((emp) => {
+                                    const checked = assignedIds.includes(emp.id);
+                                    const divCode = divisionMap.get(emp.divisionId)?.code;
+                                    return (
+                                      <label
+                                        key={emp.id}
+                                        className={`flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-[11px] transition-colors select-none ${
+                                          checked
+                                            ? 'border-[#163A6C] bg-blue-50/70 font-semibold text-slate-900'
+                                            : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={() =>
+                                            setGeoDraftLocations((prev) =>
+                                              prev.map((item) => {
+                                                if (item.id !== loc.id) return item;
+                                                const cur = Array.isArray(item.allowedEmployeeIds)
+                                                  ? item.allowedEmployeeIds
+                                                  : [];
+                                                const next = cur.includes(emp.id)
+                                                  ? cur.filter((id) => id !== emp.id)
+                                                  : [...cur, emp.id];
+                                                return {
+                                                  ...item,
+                                                  allowedEmployeeIds:
+                                                    next.length > 0 ? next : undefined,
+                                                };
+                                              }),
+                                            )
+                                          }
+                                          className="h-3.5 w-3.5 shrink-0 accent-[#163A6C]"
+                                        />
+                                        <span className="truncate">{emp.name}</span>
+                                        {divCode && (
+                                          <span className="ml-auto shrink-0 font-mono text-[9px] font-bold text-slate-400">
+                                            {divCode}
+                                          </span>
+                                        )}
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                ))}
               </div>
 
               <button
                 type="button"
-                onClick={handleUseCurrentLocationForGeo}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-[#163A6C] hover:bg-blue-100 cursor-pointer"
+                onClick={handleAddGeoLocation}
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#163A6C]/40 bg-blue-50/50 text-xs font-bold text-[#163A6C] hover:bg-blue-50 cursor-pointer"
               >
-                <MapPin className="h-3.5 w-3.5" />
-                Gunakan Lokasi Saat Ini
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Lokasi Kantor
               </button>
+
               {geoMessage && <p className="text-[11px] text-slate-600">{geoMessage}</p>}
 
-              <label className="block">
-                <span className="mb-1 block font-semibold text-slate-700">
-                  Radius Maksimal (meter)
-                </span>
-                <input
-                  type="number"
-                  min={20}
-                  max={50000}
-                  value={geoDraft.radiusMeters}
-                  onChange={(e) =>
-                    setGeoDraft((p) => ({
-                      ...p,
-                      radiusMeters: Math.max(20, Number(e.target.value) || 200),
-                    }))
-                  }
-                  className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
-                />
-              </label>
-
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
                 <button
                   type="button"
                   onClick={() => setGeoModalOpen(false)}
@@ -1923,7 +2271,26 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onUpdateGeofenceSettings(geoDraft);
+                    const cleaned: GeofenceLocation[] = geoDraftLocations.map((loc, idx) => {
+                      const allowed = Array.isArray(loc.allowedEmployeeIds)
+                        ? Array.from(new Set(loc.allowedEmployeeIds.filter(Boolean)))
+                        : [];
+                      return {
+                        ...loc,
+                        label: loc.label.trim() || `Kantor ${idx + 1}`,
+                        radiusMeters: Math.max(20, Number(loc.radiusMeters) || 200),
+                        allowedEmployeeIds: allowed.length > 0 ? allowed : undefined,
+                      };
+                    });
+                    const primary = cleaned[0];
+                    onUpdateGeofenceSettings({
+                      enabled: geoDraftEnabled,
+                      label: primary.label,
+                      lat: primary.lat,
+                      lng: primary.lng,
+                      radiusMeters: primary.radiusMeters,
+                      locations: cleaned,
+                    });
                     setGeoModalOpen(false);
                   }}
                   className="h-9 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
@@ -2032,6 +2399,179 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                     className="h-9 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
                   >
                     Impor Sekarang
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {workHourModalOpen && onUpdateWorkHourSettings && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          onClick={() => setWorkHourModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#163A6C] px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4" />
+                <h3 className="text-sm font-bold">Pengaturan Nama &amp; Jam Kerja per Shift</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWorkHourModalOpen(false)}
+                className="rounded p-1 hover:bg-white/15 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5 text-xs">
+              <p className="text-slate-600">
+                Ubah <strong>nama shift</strong> maupun jam masuk &amp; pulang di bawah ini. Perubahan
+                langsung diterapkan di <strong>Jadwal Kerja</strong>, <strong>Absensi</strong>,{' '}
+                <strong>Lembur &amp; Tukar Shift</strong>, serta <strong>Portal Karyawan</strong>.
+              </p>
+
+              <div className="space-y-2.5">
+                {WORK_HOUR_ROWS.map((row) => {
+                  const slot: WorkHourSlot = workHourDraft[row.key];
+                  const durMin = computeWorkDurationMinutes(slot.start, slot.end);
+                  const isOvernight =
+                    slot.start && slot.end && slot.end <= slot.start;
+                  return (
+                    <div
+                      key={row.key}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-[165px] flex-1">
+                        <input
+                          type="text"
+                          value={slot.label ?? ''}
+                          placeholder={row.label}
+                          maxLength={40}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setWorkHourDraft((prev) => ({
+                              ...prev,
+                              [row.key]: { ...prev[row.key], label: e.target.value },
+                            }))
+                          }
+                          aria-label={`Nama ${row.label}`}
+                          className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
+                        />
+                        <p className="mt-1 text-[10px] text-slate-500">{row.hint}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                          <span>Masuk</span>
+                          <input
+                            type="time"
+                            value={slot.start}
+                            disabled={!canEdit}
+                            onChange={(e) =>
+                              setWorkHourDraft((prev) => ({
+                                ...prev,
+                                [row.key]: { ...prev[row.key], start: e.target.value },
+                              }))
+                            }
+                            className="h-8 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
+                          />
+                        </label>
+                        <span className="text-slate-400">–</span>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                          <span>Pulang</span>
+                          <input
+                            type="time"
+                            value={slot.end}
+                            disabled={!canEdit}
+                            onChange={(e) =>
+                              setWorkHourDraft((prev) => ({
+                                ...prev,
+                                [row.key]: { ...prev[row.key], end: e.target.value },
+                              }))
+                            }
+                            className="h-8 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
+                          />
+                        </label>
+                        <span
+                          className={`inline-flex min-w-[74px] items-center justify-center rounded-md border px-2 py-1 font-mono text-[10px] font-semibold ${
+                            isOvernight
+                              ? 'border-violet-200 bg-violet-50 text-violet-800'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          {formatDurationShort(durMin)}
+                          {isOvernight ? ' · +1h' : ''}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5">
+                <div>
+                  <p className="text-xs font-bold text-amber-900">Toleransi Keterlambatan</p>
+                  <p className="text-[11px] text-amber-800/80">
+                    Batas waktu setelah jam masuk sebelum status berubah menjadi Terlambat.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    disabled={!canEdit}
+                    value={workHourDraft.lateToleranceMinutes}
+                    onChange={(e) =>
+                      setWorkHourDraft((prev) => ({
+                        ...prev,
+                        lateToleranceMinutes: Math.max(
+                          0,
+                          Math.min(120, Number(e.target.value) || 0),
+                        ),
+                      }))
+                    }
+                    className="h-8 w-16 rounded-lg border border-amber-300 bg-white px-2 text-center font-mono text-xs font-bold text-slate-900 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
+                  />
+                  <span>menit</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() => setWorkHourDraft(cloneDefaultWorkHourSettings())}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset Default
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWorkHourModalOpen(false)}
+                    className="h-9 rounded-lg border border-slate-200 px-3 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => {
+                      onUpdateWorkHourSettings(workHourDraft);
+                      setLateTolerance(workHourDraft.lateToleranceMinutes);
+                      setWorkHourModalOpen(false);
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Simpan Jam Kerja
                   </button>
                 </div>
               </div>

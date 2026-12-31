@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileDown,
   FileSpreadsheet,
   FileText,
   LayoutGrid,
@@ -68,6 +69,10 @@ import {
   parseWorkTasksExcelFile,
 } from '../utils/workTaskExcel';
 import {
+  exportWorkTasksMatrixPdf,
+  exportWorkTasksTablePdf,
+} from '../utils/pdfExport';
+import {
   ensureToolLineSelected,
   findToolLineQty,
   isLowStock,
@@ -77,6 +82,10 @@ import {
   splitToolLines,
   toggleToolLine,
 } from '../utils/toolUsage';
+import {
+  getInventoryTypeStyle,
+  resolveInventoryTypes,
+} from '../utils/inventoryTypes';
 
 interface WorkScheduleViewProps {
   company: CompanyProfile;
@@ -86,6 +95,7 @@ interface WorkScheduleViewProps {
   holidays: Holiday[];
   workTasks: WorkTask[];
   toolsCatalog: ToolMaterialItem[];
+  inventoryTypes?: string[];
   customersCatalog: CustomerItem[];
   taskPresets: TaskRoutinePreset[];
   onUpdateCompany: (company: CompanyProfile) => void;
@@ -175,6 +185,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
   holidays,
   workTasks,
   toolsCatalog,
+  inventoryTypes,
   customersCatalog,
   taskPresets,
   onUpdateCompany,
@@ -241,6 +252,10 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
     left: number;
   } | null>(null);
   const [quickToolSearch, setQuickToolSearch] = useState('');
+  const allInventoryTypes = useMemo(
+    () => resolveInventoryTypes(inventoryTypes, toolsCatalog),
+    [inventoryTypes, toolsCatalog],
+  );
   const [quickToolTypeFilter, setQuickToolTypeFilter] = useState<'all' | ToolMaterialType>('all');
   const [showQuickCreateTool, setShowQuickCreateTool] = useState(false);
   const [newQuickToolCode, setNewQuickToolCode] = useState('');
@@ -1010,7 +1025,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
 
   const openQuickCreateToolInline = (presetName?: string) => {
     setNewQuickToolName((presetName ?? quickToolSearch).trim());
-    setNewQuickToolType(quickToolTypeFilter === 'Material' ? 'Material' : 'Tool');
+    setNewQuickToolType(quickToolTypeFilter !== 'all' ? quickToolTypeFilter : (allInventoryTypes[0] ?? 'Tool'));
     setNewQuickToolCode('');
     setNewQuickToolUnit('Unit');
     setNewQuickToolStock('1');
@@ -1020,7 +1035,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
 
   const openFormCreateToolInline = (presetName?: string) => {
     setNewFormToolName((presetName ?? formToolSearch).trim());
-    setNewFormToolType(formToolTypeFilter === 'Material' ? 'Material' : 'Tool');
+    setNewFormToolType(formToolTypeFilter !== 'all' ? formToolTypeFilter : (allInventoryTypes[0] ?? 'Tool'));
     setNewFormToolCode('');
     setNewFormToolUnit('Unit');
     setNewFormToolStock('1');
@@ -1622,11 +1637,40 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => {
+              if (viewMode === 'matrix') {
+                exportWorkTasksMatrixPdf({
+                  companyName: company.name,
+                  year: monthYear,
+                  monthIndex,
+                  monthDays,
+                  tasks: matrixTasks,
+                  divisionMap,
+                  employeeMap,
+                  holidayMap,
+                });
+              } else {
+                exportWorkTasksTablePdf({
+                  companyName: company.name,
+                  tasks: filteredTasks,
+                  divisionMap,
+                  employeeMap,
+                });
+              }
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#163A6C]/30 bg-[#163A6C]/5 px-3 text-xs font-semibold text-[#163A6C] hover:bg-[#163A6C]/10 whitespace-nowrap cursor-pointer"
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            Download PDF
+          </button>
+          <button
+            type="button"
             onClick={() => window.print()}
+            title="Buka dialog cetak browser (Ctrl+P)"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
-            Cetak / PDF
+            Cetak
           </button>
           <button
             type="button"
@@ -1646,7 +1690,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
             <h2 className="text-center text-base font-extrabold tracking-wide text-black sm:text-lg">
               TABEL JADWAL PEKERJAAN
             </h2>
-            <p className="text-[11px] text-slate-500">
+            <p className="no-print text-[11px] text-slate-500">
               Isi baris paling bawah untuk tambah cepat langsung di tabel. Kolom <strong>Tim</strong> mendukung pemilihan lebih dari 1 karyawan.
             </p>
           </div>
@@ -3029,14 +3073,17 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                 className="h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
               />
               <div className="grid grid-cols-2 gap-1.5">
-                <select
+                  <select
                   value={newQuickToolType}
-                  onChange={(e) => setNewQuickToolType(e.target.value as ToolMaterialType)}
+                  onChange={(e) => setNewQuickToolType(e.target.value)}
                   aria-label="Jenis master data"
                   className="h-7 rounded-md border border-slate-300 bg-white px-1.5 text-[11px] text-slate-900 focus:border-[#163A6C] focus:outline-none cursor-pointer"
                 >
-                  <option value="Tool">Tool</option>
-                  <option value="Material">Material</option>
+                  {allInventoryTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
                 </select>
                 <input
                   type="text"
@@ -3097,22 +3144,19 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                   className="h-8 w-full rounded-md border border-slate-200 pl-7 pr-2 text-xs focus:border-[#163A6C] focus:outline-none"
                 />
               </div>
-              <div className="mb-2 grid grid-cols-3 gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5">
-                {(['all', 'Tool', 'Material'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setQuickToolTypeFilter(t)}
-                    className={`rounded py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
-                      quickToolTypeFilter === t
-                        ? 'bg-[#163A6C] text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {t === 'all' ? 'Semua' : t}
-                  </button>
+              <select
+                value={quickToolTypeFilter}
+                onChange={(e) => setQuickToolTypeFilter(e.target.value)}
+                aria-label="Filter jenis item"
+                className="mb-2 h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 focus:border-[#163A6C] focus:outline-none"
+              >
+                <option value="all">Semua Jenis</option>
+                {allInventoryTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
                 ))}
-              </div>
+              </select>
               <div className="flex-1 space-y-1 overflow-y-auto">
                 {quickToolCandidates.length === 0 ? (
                   <div className="space-y-2 py-3 text-center">
@@ -3174,11 +3218,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                               </div>
                             </div>
                             <span
-                              className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold ${
-                                item.type === 'Tool'
-                                  ? 'border-blue-200 bg-blue-50 text-blue-800'
-                                  : 'border-amber-200 bg-amber-50 text-amber-900'
-                              }`}
+                              className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold ${getInventoryTypeStyle(item.type)}`}
                             >
                               {item.type}
                             </span>
@@ -3976,12 +4016,15 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                       />
                       <select
                         value={newFormToolType}
-                        onChange={(e) => setNewFormToolType(e.target.value as ToolMaterialType)}
-                        aria-label="Jenis master tool atau material"
+                        onChange={(e) => setNewFormToolType(e.target.value)}
+                        aria-label="Jenis item inventory"
                         className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none cursor-pointer"
                       >
-                        <option value="Tool">Tool</option>
-                        <option value="Material">Material</option>
+                        {allInventoryTypes.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
@@ -4053,22 +4096,19 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                           className="h-8 w-full rounded-md border border-slate-200 bg-white pl-8 pr-2 text-xs focus:border-[#163A6C] focus:outline-none"
                         />
                       </div>
-                      <div className="grid grid-cols-3 gap-0.5 rounded-md border border-slate-200 bg-white p-0.5">
-                        {(['all', 'Tool', 'Material'] as const).map((t) => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => setFormToolTypeFilter(t)}
-                            className={`rounded px-2.5 py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
-                              formToolTypeFilter === t
-                                ? 'bg-[#163A6C] text-white'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {t === 'all' ? 'Semua' : t}
-                          </button>
+                      <select
+                        value={formToolTypeFilter}
+                        onChange={(e) => setFormToolTypeFilter(e.target.value)}
+                        aria-label="Filter jenis item inventory"
+                        className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 focus:border-[#163A6C] focus:outline-none"
+                      >
+                        <option value="all">Semua Jenis</option>
+                        {allInventoryTypes.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
                         ))}
-                      </div>
+                      </select>
                     </div>
                     <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
                       {formToolCandidates.length === 0 ? (
@@ -4133,11 +4173,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
                                     </div>
                                   </div>
                                   <span
-                                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold ${
-                                      item.type === 'Tool'
-                                        ? 'border-blue-200 bg-blue-50 text-blue-800'
-                                        : 'border-amber-200 bg-amber-50 text-amber-900'
-                                    }`}
+                                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold ${getInventoryTypeStyle(item.type)}`}
                                   >
                                     {item.type}
                                   </span>

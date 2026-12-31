@@ -23,6 +23,7 @@ import {
   parseToolLine,
   splitToolLines,
 } from '../utils/toolUsage';
+import { getInventoryTypeStyle } from '../utils/inventoryTypes';
 
 interface ReportsViewProps {
   companyName: string;
@@ -452,7 +453,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       { wch: 18 },
       { wch: 14 },
     ];
-    XLSX.utils.book_append_sheet(wb, toolSheet, 'Tool & Material');
+    XLSX.utils.book_append_sheet(wb, toolSheet, 'Inventory & Aset');
 
     const suffix = periodMode === 'all' ? 'semua-periode' : selectedMonth;
     XLSX.writeFile(wb, `laporan-pekerjaan-${suffix}.xlsx`);
@@ -906,7 +907,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="border-b border-slate-200 bg-[#163A6C] px-4 py-3 text-center">
           <h3 className="inline-flex items-center justify-center gap-2 text-sm font-bold text-white">
             <Wrench className="h-4 w-4" />
-            <span>Tool & Material Paling Sering Dipakai</span>
+            <span>Inventory &amp; Aset Paling Sering Dipakai</span>
           </h3>
         </div>
         <div className="overflow-x-auto">
@@ -959,11 +960,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <td className="border border-slate-200 px-3 py-2.5 text-center align-middle">
                         <span
                           className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                            row.typeLabel === 'Tool'
-                              ? 'border-blue-200 bg-blue-50 text-blue-800'
-                              : row.typeLabel === 'Material'
-                                ? 'border-amber-200 bg-amber-50 text-amber-900'
-                                : 'border-slate-200 bg-slate-50 text-slate-600'
+                            row.typeLabel && row.typeLabel !== '-'
+                              ? getInventoryTypeStyle(row.typeLabel)
+                              : 'border-slate-200 bg-slate-50 text-slate-600'
                           }`}
                         >
                           {row.typeLabel}

@@ -36,7 +36,7 @@ interface OnboardingViewProps {
 const DEFAULT_ONBOARDING_ITEMS: Array<{ category: string; label: string; pic: string }> = [
   { category: 'Administrasi', label: 'Tanda tangan kontrak kerja & pengumpulan berkas (KTP/KK/NPWP/Ijazah)', pic: 'HR' },
   { category: 'Atribut', label: 'Serah terima seragam kerja, ID card, dan APD / perlengkapan K3', pic: 'HR / GA' },
-  { category: 'Akses Sistem', label: 'Pembuatan akun email, KelolaKerja, dan akses grup koordinasi', pic: 'Admin IT' },
+  { category: 'Akses Sistem', label: 'Pembuatan akun email, NetKerja, dan akses grup koordinasi', pic: 'Admin IT' },
   { category: 'Aset & Alat', label: 'Serah terima laptop, HP operasional, atau toolset teknisi lapangan', pic: 'Gudang / Supervisor' },
   { category: 'Orientasi', label: 'Pengenalan SOP NOC/lapangan, jalur eskalasi tiket, dan tata tertib K3', pic: 'Supervisor' },
   { category: 'Jadwal', label: 'Penempatan divisi, pola shift, dan penugasan pendamping (buddy)', pic: 'Supervisor' },
@@ -46,7 +46,7 @@ const DEFAULT_OFFBOARDING_ITEMS: Array<{ category: string; label: string; pic: s
   { category: 'Administrasi', label: 'Surat pengunduran diri / akhir kontrak & exit interview', pic: 'HR' },
   { category: 'Aset & Alat', label: 'Pengembalian laptop, alat ukur (OTDR/Splicer), dan kendaraan operasional', pic: 'Gudang / Supervisor' },
   { category: 'Atribut', label: 'Pengembalian ID card, seragam, dan kunci POP/kantor', pic: 'HR / GA' },
-  { category: 'Akses Sistem', label: 'Nonaktifkan akun KelolaKerja, email, VPN, dan akses perangkat jaringan', pic: 'Admin IT / NOC' },
+  { category: 'Akses Sistem', label: 'Nonaktifkan akun NetKerja, email, VPN, dan akses perangkat jaringan', pic: 'Admin IT / NOC' },
   { category: 'Serah Terima', label: 'Serah terima tiket terbuka, dokumentasi pekerjaan, dan kontak pelanggan', pic: 'Supervisor' },
   { category: 'Keuangan', label: 'Penyelesaian klaim reimbursement, kasbon, dan hak gaji terakhir', pic: 'HR / Finance' },
 ];

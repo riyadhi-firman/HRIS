@@ -20,7 +20,7 @@ import { formatDisplayDateID } from '../utils/date';
 
 interface SearchResult {
   id: string;
-  group: 'Menu' | 'Karyawan' | 'Pelanggan' | 'Pekerjaan' | 'Tool & Material';
+  group: 'Menu' | 'Karyawan' | 'Pelanggan' | 'Pekerjaan' | 'Inventory & Aset';
   title: string;
   subtitle: string;
   page: NavPage;
@@ -154,15 +154,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           (it) =>
             it.name.toLowerCase().includes(q) ||
             it.code.toLowerCase().includes(q) ||
-            it.type.toLowerCase().includes(q),
+            it.type.toLowerCase().includes(q) ||
+            (it.barcode ?? '').toLowerCase().includes(q) ||
+            (it.serialNumber ?? '').toLowerCase().includes(q),
         )
         .slice(0, 6)
         .forEach((it) => {
           out.push({
             id: `tool-${it.id}`,
-            group: 'Tool & Material',
+            group: 'Inventory & Aset',
             title: it.name,
-            subtitle: `${it.code || it.type} · Stok ${it.stock} ${it.unit}`,
+            subtitle: `${it.code || it.type} · Stok ${it.stock} ${it.unit}${it.serialNumber ? ` · SN ${it.serialNumber}` : ''}`,
             page: 'tool',
           });
         });
@@ -206,7 +208,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (group === 'Karyawan') return <Users className="h-3.5 w-3.5 text-indigo-600" />;
     if (group === 'Pelanggan') return <Building2 className="h-3.5 w-3.5 text-emerald-600" />;
     if (group === 'Pekerjaan') return <Briefcase className="h-3.5 w-3.5 text-blue-600" />;
-    if (group === 'Tool & Material') return <Wrench className="h-3.5 w-3.5 text-amber-600" />;
+    if (group === 'Inventory & Aset') return <Wrench className="h-3.5 w-3.5 text-amber-600" />;
     return <ArrowRight className="h-3.5 w-3.5 text-slate-400" />;
   };
 

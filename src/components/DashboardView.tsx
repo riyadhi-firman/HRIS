@@ -33,6 +33,7 @@ import {
   WorkTask,
   WorkTaskStatus,
 } from '../types';
+import { isAssetServiceType } from '../utils/inventoryTypes';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
 import { detectAllTaskConflicts } from '../utils/conflicts';
 import { getMinStockThreshold, isLowStock, isOutOfStock, splitToolLines } from '../utils/toolUsage';
@@ -147,7 +148,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       return d !== null && d <= 30;
     }).length;
     const toolServiceDue = toolsCatalog.filter((t) => {
-      if (t.type !== 'Tool') return false;
+      if (!isAssetServiceType(t.type)) return false;
       if (t.condition === 'Perlu Servis' || t.condition === 'Rusak') return true;
       const d = daysLeft(t.nextServiceDate);
       return d !== null && d <= 30;

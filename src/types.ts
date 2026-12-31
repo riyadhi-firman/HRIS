@@ -1,6 +1,7 @@
 export type NavPage =
   | 'ringkasan'
   | 'portal'
+  | 'approval'
   | 'jadwal'
   | 'pekerjaan'
   | 'lembur'
@@ -156,6 +157,9 @@ export interface LeaveRequest {
   status: LeaveStatus;
   createdAt: string;
   reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
 }
 
 export interface AttendanceRecord {
@@ -175,6 +179,18 @@ export interface AttendanceRecord {
   checkOutLng?: number;
   checkOutAccuracy?: number;
   checkOutDistanceM?: number;
+  checkInLocationLabel?: string;
+  checkOutLocationLabel?: string;
+}
+
+export interface GeofenceLocation {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  /** Empty or undefined means all employees are allowed to check in here. */
+  allowedEmployeeIds?: string[];
 }
 
 export interface GeofenceSettings {
@@ -183,6 +199,22 @@ export interface GeofenceSettings {
   lat: number;
   lng: number;
   radiusMeters: number;
+  locations?: GeofenceLocation[];
+}
+
+export interface WorkHourSlot {
+  label?: string; // custom display name
+  start: string; // HH:mm
+  end: string; // HH:mm
+}
+
+export interface WorkHourSettings {
+  lateToleranceMinutes: number;
+  reguler: WorkHourSlot;
+  shift1: WorkHourSlot;
+  shift2: WorkHourSlot;
+  shift3: WorkHourSlot;
+  piket: WorkHourSlot;
 }
 
 export interface AttendanceCorrectionRequest {
@@ -196,6 +228,9 @@ export interface AttendanceCorrectionRequest {
   status: RequestApprovalStatus;
   createdAt: string;
   reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
 }
 
 export type AnnouncementCategory = 'Umum' | 'Operasional' | 'HR' | 'Penting';
@@ -280,7 +315,7 @@ export interface WorkTask {
   updatedAt?: string;
 }
 
-export type ToolMaterialType = 'Tool' | 'Material';
+export type ToolMaterialType = string;
 export type ToolCondition = 'Baik' | 'Perlu Servis' | 'Rusak';
 
 export interface ToolMaterialItem {
@@ -293,10 +328,89 @@ export interface ToolMaterialItem {
   minStock?: number;
   note: string;
   serialNumber?: string;
+  barcode?: string;
+  unitPrice?: number;
+  warehouseId?: string;
   condition?: ToolCondition;
   location?: string;
   lastCalibrationDate?: string; // YYYY-MM-DD
   nextServiceDate?: string; // YYYY-MM-DD
+}
+
+export interface Warehouse {
+  id: string;
+  code: string;
+  name: string;
+  address: string;
+  picName: string;
+  note: string;
+}
+
+export interface Supplier {
+  id: string;
+  code: string;
+  name: string;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  address: string;
+  note: string;
+}
+
+export type PurchaseOrderStatus = 'Draft' | 'Dipesan' | 'Diterima' | 'Dibatalkan';
+
+export interface PurchaseOrderItem {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  unit: string;
+  qty: number;
+  unitPrice: number;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  poNumber: string;
+  supplierId: string;
+  supplierName: string;
+  warehouseId?: string;
+  date: string; // YYYY-MM-DD
+  expectedDate?: string; // YYYY-MM-DD
+  status: PurchaseOrderStatus;
+  items: PurchaseOrderItem[];
+  totalAmount: number;
+  note: string;
+  receivedAt?: string;
+  createdAt: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
+}
+
+export interface StockOpnameEntry {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  unit: string;
+  systemStock: number;
+  physicalStock: number;
+  diff: number;
+  unitPrice: number;
+  note: string;
+}
+
+export interface StockOpnameRecord {
+  id: string;
+  opnameNumber: string;
+  date: string; // YYYY-MM-DD
+  warehouseId?: string;
+  warehouseName: string;
+  conductedBy: string;
+  entries: StockOpnameEntry[];
+  totalDiffItems: number;
+  totalDiffValue: number;
+  note: string;
+  createdAt: string;
 }
 
 export type TicketSeverity = 'P1 - Kritis' | 'P2 - Tinggi' | 'P3 - Sedang' | 'P4 - Rendah';
@@ -386,6 +500,38 @@ export interface CustomerItem {
 
 export type RequestApprovalStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
 
+export type ApprovalModule =
+  | 'cuti'
+  | 'lembur'
+  | 'tukar_shift'
+  | 'koreksi_absensi'
+  | 'reimburse'
+  | 'po';
+
+export interface ApprovalLevelRule {
+  level: number;
+  label: string;
+  role: UserRole;
+}
+
+export interface ApprovalWorkflowConfig {
+  module: ApprovalModule;
+  label: string;
+  enabled: boolean;
+  levels: ApprovalLevelRule[];
+}
+
+export interface ApprovalStepRecord {
+  level: number;
+  label: string;
+  requiredRole: UserRole;
+  status: 'Menunggu' | 'Disetujui' | 'Ditolak';
+  actorName?: string;
+  actorRole?: UserRole;
+  timestamp?: string;
+  note?: string;
+}
+
 export interface OvertimeRequest {
   id: string;
   employeeId: string;
@@ -395,6 +541,9 @@ export interface OvertimeRequest {
   status: RequestApprovalStatus;
   createdAt: string;
   reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
 }
 
 export interface ShiftSwapRequest {
@@ -408,6 +557,9 @@ export interface ShiftSwapRequest {
   status: RequestApprovalStatus;
   createdAt: string;
   reviewedAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
 }
 
 export type AuditCategory =
@@ -424,6 +576,7 @@ export type AuditCategory =
   | 'KPI & Kontrak'
   | 'PM & BAST'
   | 'Reimbursement'
+  | 'Persetujuan'
   | 'Onboarding'
   | 'Dokumen'
   | 'Sistem';
@@ -495,6 +648,8 @@ export interface PmChecklistEntry {
   note: string;
 }
 
+export type PmCounterpartySignerType = 'customer' | 'leader';
+
 export interface PmBastRecord {
   id: string;
   docNumber: string; // BAST-YYYYMM-NNN
@@ -513,6 +668,10 @@ export interface PmBastRecord {
   status: 'Draft' | 'Selesai';
   techSignatureDataUrl?: string;
   customerSignatureDataUrl?: string;
+  counterpartySignerType?: PmCounterpartySignerType;
+  counterpartySignerEmployeeId?: string;
+  counterpartySignerName?: string;
+  counterpartySignerTitle?: string;
   signedAt?: string;
   createdAt: string;
 }
@@ -543,6 +702,9 @@ export interface ExpenseClaim {
   createdAt: string;
   reviewedAt?: string;
   paidAt?: string;
+  approvalSteps?: ApprovalStepRecord[];
+  currentApprovalLevel?: number;
+  rejectionReason?: string;
 }
 
 export type LifecycleType = 'Onboarding' | 'Offboarding';
@@ -608,6 +770,11 @@ export interface AppState {
   toolsMaterialsCatalog: ToolMaterialItem[];
   stockMovements: StockMovement[];
   toolLoans: ToolLoan[];
+  warehouses?: Warehouse[];
+  suppliers?: Supplier[];
+  purchaseOrders?: PurchaseOrder[];
+  stockOpnames?: StockOpnameRecord[];
+  inventoryItemTypes?: string[];
   customersCatalog: CustomerItem[];
   shiftRosterPresets: ShiftRosterPreset[];
   taskRoutinePresets: TaskRoutinePreset[];
@@ -617,6 +784,7 @@ export interface AppState {
   rolePermissions: RolePermissionMatrix;
   userAccounts: UserAccount[];
   geofenceSettings: GeofenceSettings;
+  workHourSettings?: WorkHourSettings;
   attendanceCorrections: AttendanceCorrectionRequest[];
   announcements: Announcement[];
   employeeCertifications: EmployeeCertification[];
@@ -627,4 +795,5 @@ export interface AppState {
   expenseClaims: ExpenseClaim[];
   lifecyclePlans: EmployeeLifecyclePlan[];
   documents: DocumentRecord[];
+  approvalWorkflows?: ApprovalWorkflowConfig[];
 }

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { ToolCondition, ToolMaterialItem } from '../types';
+import { isAssetServiceType } from '../utils/inventoryTypes';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
 
 interface ToolAssetsPanelProps {
@@ -60,12 +61,12 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
   const [nextServiceDate, setNextServiceDate] = useState('');
 
   const scopedItems = useMemo(
-    () => (onlyTools ? items.filter((i) => i.type === 'Tool') : items),
+    () => (onlyTools ? items.filter((i) => isAssetServiceType(i.type)) : items),
     [items, onlyTools],
   );
 
   const stats = useMemo(() => {
-    const toolItems = items.filter((i) => i.type === 'Tool');
+    const toolItems = items.filter((i) => isAssetServiceType(i.type));
     const goodCount = toolItems.filter((i) => (i.condition || 'Baik') === 'Baik').length;
     const attentionCount = toolItems.filter(
       (i) => i.condition === 'Perlu Servis' || i.condition === 'Rusak',

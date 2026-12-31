@@ -1,0 +1,392 @@
+import {
+  ApprovalLevelRule,
+  ApprovalModule,
+  ApprovalStepRecord,
+  ApprovalWorkflowConfig,
+  UserRole,
+} from '../types';
+
+export const APPROVAL_MODULE_ORDER: ApprovalModule[] = [
+  'cuti',
+  'lembur',
+  'tukar_shift',
+  'koreksi_absensi',
+  'reimburse',
+  'po',
+];
+
+export const APPROVAL_MODULE_META: Record<
+  ApprovalModule,
+  { label: string; shortLabel: string; description: string }
+> = {
+  cuti: {
+    label: 'Manajemen Cuti & Izin',
+    shortLabel: 'Cuti & Izin',
+    description: 'Saat tahap akhir disetujui, kode cuti (C/S/I) otomatis tersinkron ke Jadwal Kerja.',
+  },
+  lembur: {
+    label: 'Pengajuan Lembur',
+    shortLabel: 'Lembur',
+    description: 'Saat tahap akhir disetujui, jam lembur otomatis masuk ke estimasi Payroll.',
+  },
+  tukar_shift: {
+    label: 'Tukar Shift',
+    shortLabel: 'Tukar Shift',
+    description: 'Saat tahap akhir disetujui, kode shift kedua karyawan otomatis ditukar.',
+  },
+  koreksi_absensi: {
+    label: 'Koreksi Absensi',
+    shortLabel: 'Koreksi Absensi',
+    description: 'Saat tahap akhir disetujui, data kehadiran tanggal terkait langsung diperbarui.',
+  },
+  reimburse: {
+    label: 'Reimbursement & Kasbon',
+    shortLabel: 'Reimbursement',
+    description: 'Saat tahap akhir disetujui, klaim siap diproses ke status Dibayar.',
+  },
+  po: {
+    label: 'Purchase Order (PO)',
+    shortLabel: 'PO Inventory',
+    description: 'Jika diaktifkan, PO berstatus Draft wajib melewati persetujuan sebelum menjadi Dipesan.',
+  },
+};
+
+export const DEFAULT_APPROVAL_WORKFLOWS: ApprovalWorkflowConfig[] = [
+  {
+    module: 'cuti',
+    label: 'Manajemen Cuti & Izin',
+    enabled: true,
+    levels: [
+      { level: 1, label: 'Leader Divisi', role: 'Supervisor' },
+      { level: 2, label: 'Admin / HR', role: 'Admin' },
+    ],
+  },
+  {
+    module: 'lembur',
+    label: 'Pengajuan Lembur',
+    enabled: true,
+    levels: [
+      { level: 1, label: 'Leader Divisi', role: 'Supervisor' },
+      { level: 2, label: 'Admin / HR', role: 'Admin' },
+    ],
+  },
+  {
+    module: 'tukar_shift',
+    label: 'Tukar Shift',
+    enabled: true,
+    levels: [
+      { level: 1, label: 'Leader Divisi', role: 'Supervisor' },
+      { level: 2, label: 'Admin / HR', role: 'Admin' },
+    ],
+  },
+  {
+    module: 'koreksi_absensi',
+    label: 'Koreksi Absensi',
+    enabled: true,
+    levels: [
+      { level: 1, label: 'Leader Divisi', role: 'Supervisor' },
+      { level: 2, label: 'Admin / HR', role: 'Admin' },
+    ],
+  },
+  {
+    module: 'reimburse',
+    label: 'Reimbursement & Kasbon',
+    enabled: true,
+    levels: [
+      { level: 1, label: 'Leader Divisi', role: 'Supervisor' },
+      { level: 2, label: 'Manajemen / Finance', role: 'Admin' },
+    ],
+  },
+  {
+    module: 'po',
+    label: 'Purchase Order (PO)',
+    enabled: false,
+    levels: [
+      { level: 1, label: 'Leader Gudang / Operasional', role: 'Supervisor' },
+      { level: 2, label: 'Manajemen / Finance', role: 'Admin' },
+    ],
+  },
+];
+
+function sanitizeLevels(levels: unknown, fallback: ApprovalLevelRule[]): ApprovalLevelRule[] {
+  if (!Array.isArray(levels) || levels.length === 0) {
+    return fallback.map((l) => ({ ...l }));
+  }
+  const cleaned = levels
+    .filter((item) => item && typeof item === 'object')
+    .slice(0, 3)
+    .map((item, idx) => {
+      const obj = item as Partial<ApprovalLevelRule>;
+      const role: UserRole =
+        obj.role === 'Supervisor' || obj.role === 'Admin' ? obj.role : 'Admin';
+      const label =
+        typeof obj.label === 'string' && obj.label.trim()
+          ? obj.label.trim().slice(0, 40)
+          : role === 'Supervisor'
+            ? 'Leader Divisi'
+            : 'Admin / Manajemen';
+      return {
+        level: idx + 1,
+        label,
+        role,
+      };
+    });
+  return cleaned.length > 0 ? cleaned : fallback.map((l) => ({ ...l }));
+}
+
+export function cloneDefaultApprovalWorkflows(): ApprovalWorkflowConfig[] {
+  return DEFAULT_APPROVAL_WORKFLOWS.map((wf) => ({
+    ...wf,
+    levels: wf.levels.map((l) => ({ ...l })),
+  }));
+}
+
+export function resolveApprovalWorkflows(raw: unknown): ApprovalWorkflowConfig[] {
+  const defaults = cloneDefaultApprovalWorkflows();
+  if (!Array.isArray(raw) || raw.length === 0) return defaults;
+
+  const byModule = new Map<ApprovalModule, Partial<ApprovalWorkflowConfig>>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<ApprovalWorkflowConfig>;
+    if (obj.module && APPROVAL_MODULE_ORDER.includes(obj.module)) {
+      byModule.set(obj.module, obj);
+    }
+  }
+
+  return defaults.map((def) => {
+    const found = byModule.get(def.module);
+    if (!found) return def;
+    return {
+      module: def.module,
+      label: APPROVAL_MODULE_META[def.module].label,
+      enabled: typeof found.enabled === 'boolean' ? found.enabled : def.enabled,
+      levels: sanitizeLevels(found.levels, def.levels),
+    };
+  });
+}
+
+export function getWorkflowForModule(
+  workflows: ApprovalWorkflowConfig[] | undefined,
+  module: ApprovalModule,
+): ApprovalWorkflowConfig {
+  const list = resolveApprovalWorkflows(workflows);
+  return list.find((w) => w.module === module) ?? cloneDefaultApprovalWorkflows()[0];
+}
+
+export function createInitialApprovalSteps(
+  workflow: ApprovalWorkflowConfig,
+): ApprovalStepRecord[] {
+  if (!workflow.enabled || workflow.levels.length === 0) return [];
+  return workflow.levels.map((lvl, idx) => ({
+    level: idx + 1,
+    label: lvl.label,
+    requiredRole: lvl.role,
+    status: 'Menunggu',
+  }));
+}
+
+export function ensureRequestApprovalSteps(
+  existingSteps: ApprovalStepRecord[] | undefined,
+  workflow: ApprovalWorkflowConfig,
+  overallStatus: 'Menunggu' | 'Disetujui' | 'Ditolak' | 'Dibayar' | 'Draft' | 'Dipesan' | 'Diterima' | 'Dibatalkan',
+): ApprovalStepRecord[] {
+  if (Array.isArray(existingSteps) && existingSteps.length > 0) {
+    return existingSteps;
+  }
+  if (!workflow.enabled || workflow.levels.length === 0) return [];
+  if (overallStatus === 'Disetujui' || overallStatus === 'Dibayar' || overallStatus === 'Dipesan' || overallStatus === 'Diterima') {
+    return workflow.levels.map((lvl, idx) => ({
+      level: idx + 1,
+      label: lvl.label,
+      requiredRole: lvl.role,
+      status: 'Disetujui',
+    }));
+  }
+  if (overallStatus === 'Ditolak' || overallStatus === 'Dibatalkan') {
+    return workflow.levels.map((lvl, idx) => ({
+      level: idx + 1,
+      label: lvl.label,
+      requiredRole: lvl.role,
+      status: idx === 0 ? 'Ditolak' : 'Menunggu',
+    }));
+  }
+  return createInitialApprovalSteps(workflow);
+}
+
+export function getActiveApprovalStep(
+  steps: ApprovalStepRecord[],
+): ApprovalStepRecord | null {
+  return steps.find((s) => s.status === 'Menunggu') ?? null;
+}
+
+export function canActorApproveStep(
+  step: ApprovalStepRecord | null,
+  actorRole: UserRole,
+): { allowed: boolean; isOverride: boolean; reason?: string } {
+  if (!step) {
+    return { allowed: false, isOverride: false, reason: 'Tidak ada tahap yang menunggu.' };
+  }
+  if (actorRole === 'Karyawan') {
+    return { allowed: false, isOverride: false, reason: 'Peran Karyawan tidak dapat menyetujui.' };
+  }
+  if (step.requiredRole === actorRole) {
+    return { allowed: true, isOverride: false };
+  }
+  if (actorRole === 'Admin' && step.requiredRole === 'Supervisor') {
+    return { allowed: true, isOverride: true };
+  }
+  return {
+    allowed: false,
+    isOverride: false,
+    reason: `Tahap ${step.level} (${step.label}) memerlukan peran ${step.requiredRole}.`,
+  };
+}
+
+export interface AdvanceApprovalResult {
+  allowed: boolean;
+  denyReason?: string;
+  nextSteps: ApprovalStepRecord[];
+  nextLevel: number;
+  finalStatus: 'Menunggu' | 'Disetujui' | 'Ditolak';
+  actedLevel: number;
+  actedLabel: string;
+  totalLevels: number;
+  isOverride: boolean;
+  rejectionReason?: string;
+}
+
+export function advanceApprovalSteps(params: {
+  existingSteps?: ApprovalStepRecord[];
+  workflow: ApprovalWorkflowConfig;
+  actorRole: UserRole;
+  actorName: string;
+  decision: 'Disetujui' | 'Ditolak';
+  note?: string;
+  timestamp?: string;
+}): AdvanceApprovalResult {
+  const {
+    existingSteps,
+    workflow,
+    actorRole,
+    actorName,
+    decision,
+    note,
+    timestamp = new Date().toISOString(),
+  } = params;
+
+  // If workflow is disabled, single-step direct approval/rejection
+  if (!workflow.enabled || workflow.levels.length === 0) {
+    return {
+      allowed: actorRole !== 'Karyawan',
+      denyReason: actorRole === 'Karyawan' ? 'Peran Karyawan tidak dapat menyetujui.' : undefined,
+      nextSteps: [],
+      nextLevel: 0,
+      finalStatus: decision,
+      actedLevel: 1,
+      actedLabel: 'Persetujuan',
+      totalLevels: 1,
+      isOverride: false,
+      rejectionReason: decision === 'Ditolak' ? note?.trim() || undefined : undefined,
+    };
+  }
+
+  const steps = ensureRequestApprovalSteps(existingSteps, workflow, 'Menunggu').map((s) => ({ ...s }));
+  const activeIdx = steps.findIndex((s) => s.status === 'Menunggu');
+
+  if (activeIdx === -1) {
+    return {
+      allowed: false,
+      denyReason: 'Seluruh tahap persetujuan sudah diproses.',
+      nextSteps: steps,
+      nextLevel: steps.length,
+      finalStatus: steps.some((s) => s.status === 'Ditolak') ? 'Ditolak' : 'Disetujui',
+      actedLevel: steps.length,
+      actedLabel: steps[steps.length - 1]?.label ?? 'Selesai',
+      totalLevels: steps.length,
+      isOverride: false,
+    };
+  }
+
+  const activeStep = steps[activeIdx];
+  const check = canActorApproveStep(activeStep, actorRole);
+  if (!check.allowed) {
+    return {
+      allowed: false,
+      denyReason: check.reason,
+      nextSteps: steps,
+      nextLevel: activeStep.level,
+      finalStatus: 'Menunggu',
+      actedLevel: activeStep.level,
+      actedLabel: activeStep.label,
+      totalLevels: steps.length,
+      isOverride: false,
+    };
+  }
+
+  const cleanNote = note?.trim();
+  steps[activeIdx] = {
+    ...activeStep,
+    status: decision,
+    actorName,
+    actorRole,
+    timestamp,
+    note:
+      cleanNote ||
+      (check.isOverride && decision === 'Disetujui'
+        ? `Disetujui langsung oleh ${actorRole} (bypass tahap ${activeStep.requiredRole})`
+        : undefined),
+  };
+
+  if (decision === 'Ditolak') {
+    return {
+      allowed: true,
+      nextSteps: steps,
+      nextLevel: activeStep.level,
+      finalStatus: 'Ditolak',
+      actedLevel: activeStep.level,
+      actedLabel: activeStep.label,
+      totalLevels: steps.length,
+      isOverride: check.isOverride,
+      rejectionReason: cleanNote || undefined,
+    };
+  }
+
+  const nextPendingIdx = steps.findIndex((s) => s.status === 'Menunggu');
+  if (nextPendingIdx !== -1) {
+    return {
+      allowed: true,
+      nextSteps: steps,
+      nextLevel: steps[nextPendingIdx].level,
+      finalStatus: 'Menunggu',
+      actedLevel: activeStep.level,
+      actedLabel: activeStep.label,
+      totalLevels: steps.length,
+      isOverride: check.isOverride,
+    };
+  }
+
+  return {
+    allowed: true,
+    nextSteps: steps,
+    nextLevel: steps.length,
+    finalStatus: 'Disetujui',
+    actedLevel: activeStep.level,
+    actedLabel: activeStep.label,
+    totalLevels: steps.length,
+    isOverride: check.isOverride,
+  };
+}
+
+export function getApprovalBadgeText(
+  steps: ApprovalStepRecord[] | undefined,
+  workflow: ApprovalWorkflowConfig,
+  overallStatus: 'Menunggu' | 'Disetujui' | 'Ditolak' | 'Dibayar' | 'Draft' | 'Dipesan' | 'Diterima' | 'Dibatalkan',
+): string | null {
+  if (!workflow.enabled || workflow.levels.length === 0) return null;
+  if (overallStatus !== 'Menunggu' && overallStatus !== 'Draft') return null;
+  const resolved = ensureRequestApprovalSteps(steps, workflow, overallStatus);
+  const active = getActiveApprovalStep(resolved);
+  if (!active) return null;
+  return `Tahap ${active.level}/${resolved.length} · ${active.label}`;
+}

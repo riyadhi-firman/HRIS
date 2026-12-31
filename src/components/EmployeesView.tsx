@@ -5,6 +5,7 @@ import {
   Pencil,
   Trash2,
   Download,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import { Division, Employee, LeaveRequest } from '../types';
@@ -22,6 +23,7 @@ interface EmployeesViewProps {
   onAddEmployee: (emp: Omit<Employee, 'id'>) => void;
   onUpdateEmployee: (emp: Employee) => void;
   onDeleteEmployee: (employeeId: string) => void;
+  onLoadDefaultDivisions?: () => void;
   canCreate?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
@@ -35,6 +37,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
   onAddEmployee,
   onUpdateEmployee,
   onDeleteEmployee,
+  onLoadDefaultDivisions,
   canCreate = true,
   canEdit = true,
   canDelete = true,
@@ -424,7 +427,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-600">
-                    Unit / Tim (Level 3)
+                    Divisi / Unit
                   </label>
                   <select
                     value={divisionId}
@@ -432,14 +435,22 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                     className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#163A6C] focus:outline-none cursor-pointer"
                   >
                     <option value="">— Belum ditempatkan —</option>
-                    {sortedDivisions
-                      .filter((d) => d.level === 3)
-                      .map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({d.code})
-                        </option>
-                      ))}
+                    {sortedDivisions.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {formatDivisionOptionLabel(d)} ({d.code})
+                      </option>
+                    ))}
                   </select>
+                  {sortedDivisions.length === 0 && onLoadDefaultDivisions && (
+                    <button
+                      type="button"
+                      onClick={onLoadDefaultDivisions}
+                      className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#163A6C] hover:underline cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Muat data divisi default
+                    </button>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-600">Jabatan</label>

@@ -7,6 +7,8 @@ import {
 import {
   AccessProfile,
   Announcement,
+  ApprovalModule,
+  ApprovalWorkflowConfig,
   AppState,
   AttendanceCorrectionRequest,
   AttendanceRecord,
@@ -35,22 +37,30 @@ import {
   PermissionAction,
   PmBastRecord,
   PmChecklistTemplate,
+  PurchaseOrder,
+  PurchaseOrderStatus,
   RequestApprovalStatus,
   ShiftCode,
   ShiftRosterPreset,
   ShiftSwapRequest,
   StockMovement,
+  StockOpnameRecord,
+  Supplier,
   TaskRoutinePreset,
   ToolLoan,
   ToolMaterialItem,
   UserAccount,
   UserRole,
+  Warehouse,
+  WorkHourSettings,
   WorkTask,
   WorkTaskStatus,
 } from './types';
 import {
+  cloneDefaultDivisions,
   cloneDefaultShiftRosterPresets,
   cloneDefaultTaskRoutinePresets,
+  cloneDefaultWorkHourSettings,
   createInitialState,
 } from './data/seed';
 import {
@@ -67,13 +77,27 @@ import {
   getMonthDays,
 } from './utils/date';
 import { shiftCodeToDefaultAttendance } from './utils/attendance';
+import { getDivisionSubtreeIds } from './utils/division';
 import {
   applyStockDeltaWithMovements,
   computeDesiredDeductions,
   isLowStock,
   isOutOfStock,
 } from './utils/toolUsage';
+import {
+  DEFAULT_INVENTORY_TYPES,
+  resolveInventoryTypes,
+} from './utils/inventoryTypes';
 import { detectAllTaskConflicts } from './utils/conflicts';
+import {
+  advanceApprovalSteps,
+  canActorApproveStep,
+  createInitialApprovalSteps,
+  ensureRequestApprovalSteps,
+  getActiveApprovalStep,
+  getWorkflowForModule,
+  resolveApprovalWorkflows,
+} from './utils/approval';
 import {
   ACTION_LABELS,
   cloneDefaultRolePermissions,
@@ -110,6 +134,7 @@ import { PmBastView } from './components/PmBastView';
 import { ReimbursementView } from './components/ReimbursementView';
 import { OnboardingView } from './components/OnboardingView';
 import { DocumentsView } from './components/DocumentsView';
+import { ApprovalCenterView } from './components/ApprovalCenterView';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
 import { NotificationBell, NotificationItem } from './components/NotificationBell';
@@ -205,6 +230,110 @@ export default function App() {
   const allowedNavItems = useMemo(
     () => getAllowedNavItems(accessProfile.role, state.rolePermissions),
     [accessProfile.role, state.rolePermissions],
+  );
+
+  // Automatic division scoping for Supervisor / Leader Divisi
+  const isSupervisorRole = accessProfile.role === 'Supervisor';
+  const supervisorEmployeeId =
+    currentUser?.role === 'Supervisor' && currentUser.employeeId
+      ? currentUser.employeeId
+      : accessProfile.employeeId;
+  const supervisorEmployee = useMemo(
+    () =>
+      isSupervisorRole && supervisorEmployeeId
+        ? (state.employees.find((e) => e.id === supervisorEmployeeId) ?? null)
+        : null,
+    [isSupervisorRole, supervisorEmployeeId, state.employees],
+  );
+  const supervisorRootDivision = useMemo(
+    () =>
+      supervisorEmployee?.divisionId
+        ? (state.divisions.find((d) => d.id === supervisorEmployee.divisionId) ?? null)
+        : null,
+    [supervisorEmployee, state.divisions],
+  );
+  const isSupervisorUnlinked =
+    isSupervisorRole && currentUser?.role === 'Supervisor' && !supervisorRootDivision;
+
+  const supervisorScopeDivisionIds = useMemo(() => {
+    if (!isSupervisorRole) return null;
+    if (supervisorRootDivision) {
+      return getDivisionSubtreeIds(state.divisions, supervisorRootDivision.id);
+    }
+    if (isSupervisorUnlinked) {
+      return new Set<string>();
+    }
+    return null;
+  }, [isSupervisorRole, supervisorRootDivision, isSupervisorUnlinked, state.divisions]);
+
+  const scopedDivisions = useMemo(
+    () =>
+      supervisorScopeDivisionIds
+        ? state.divisions.filter((d) => supervisorScopeDivisionIds.has(d.id))
+        : state.divisions,
+    [state.divisions, supervisorScopeDivisionIds],
+  );
+
+  const scopedEmployees = useMemo(
+    () =>
+      supervisorScopeDivisionIds
+        ? state.employees.filter((e) => supervisorScopeDivisionIds.has(e.divisionId))
+        : state.employees,
+    [state.employees, supervisorScopeDivisionIds],
+  );
+
+  const scopedEmployeeIds = useMemo(
+    () => (supervisorScopeDivisionIds ? new Set(scopedEmployees.map((e) => e.id)) : null),
+    [supervisorScopeDivisionIds, scopedEmployees],
+  );
+
+  const scopedLeaveRequests = useMemo(
+    () =>
+      scopedEmployeeIds
+        ? state.leaveRequests.filter((r) => scopedEmployeeIds.has(r.employeeId))
+        : state.leaveRequests,
+    [state.leaveRequests, scopedEmployeeIds],
+  );
+
+  const scopedOvertimeRequests = useMemo(
+    () =>
+      scopedEmployeeIds
+        ? state.overtimeRequests.filter((r) => scopedEmployeeIds.has(r.employeeId))
+        : state.overtimeRequests,
+    [state.overtimeRequests, scopedEmployeeIds],
+  );
+
+  const scopedShiftSwapRequests = useMemo(
+    () =>
+      scopedEmployeeIds
+        ? state.shiftSwapRequests.filter(
+            (r) =>
+              scopedEmployeeIds.has(r.requesterId) ||
+              scopedEmployeeIds.has(r.targetEmployeeId),
+          )
+        : state.shiftSwapRequests,
+    [state.shiftSwapRequests, scopedEmployeeIds],
+  );
+
+  const scopedAttendanceCorrections = useMemo(
+    () =>
+      scopedEmployeeIds
+        ? state.attendanceCorrections.filter((c) => scopedEmployeeIds.has(c.employeeId))
+        : state.attendanceCorrections,
+    [state.attendanceCorrections, scopedEmployeeIds],
+  );
+
+  const scopedExpenseClaims = useMemo(
+    () =>
+      scopedEmployeeIds
+        ? state.expenseClaims.filter((c) => scopedEmployeeIds.has(c.employeeId))
+        : state.expenseClaims,
+    [state.expenseClaims, scopedEmployeeIds],
+  );
+
+  const activeApprovalWorkflows = useMemo(
+    () => resolveApprovalWorkflows(state.approvalWorkflows),
+    [state.approvalWorkflows],
   );
 
   // Redirect if current page is not allowed for active role
@@ -707,9 +836,60 @@ export default function App() {
   }, [state.employees, state.employeeCertifications]);
 
   const pendingReimburseCount = useMemo(
-    () => state.expenseClaims.filter((c) => c.status === 'Menunggu').length,
-    [state.expenseClaims],
+    () => scopedExpenseClaims.filter((c) => c.status === 'Menunggu').length,
+    [scopedExpenseClaims],
   );
+
+  const pendingApprovalCount = useMemo(() => {
+    const canApproveRole =
+      hasPermission(state.rolePermissions, accessProfile.role, 'approval', 'approve') ||
+      accessProfile.role !== 'Karyawan';
+    if (!canApproveRole) return 0;
+    const isActionable = (
+      module: ApprovalModule,
+      steps: LeaveRequest['approvalSteps'],
+      status: 'Menunggu' | 'Draft',
+    ): boolean => {
+      const wf = getWorkflowForModule(activeApprovalWorkflows, module);
+      if (!wf.enabled || wf.levels.length === 0) return true;
+      const resolved = ensureRequestApprovalSteps(steps, wf, status);
+      const active = getActiveApprovalStep(resolved);
+      return canActorApproveStep(active, accessProfile.role).allowed;
+    };
+    let count = 0;
+    for (const r of scopedLeaveRequests) {
+      if (r.status === 'Menunggu' && isActionable('cuti', r.approvalSteps, 'Menunggu')) count++;
+    }
+    for (const r of scopedOvertimeRequests) {
+      if (r.status === 'Menunggu' && isActionable('lembur', r.approvalSteps, 'Menunggu')) count++;
+    }
+    for (const r of scopedShiftSwapRequests) {
+      if (r.status === 'Menunggu' && isActionable('tukar_shift', r.approvalSteps, 'Menunggu')) count++;
+    }
+    for (const r of scopedAttendanceCorrections) {
+      if (r.status === 'Menunggu' && isActionable('koreksi_absensi', r.approvalSteps, 'Menunggu')) count++;
+    }
+    for (const r of scopedExpenseClaims) {
+      if (r.status === 'Menunggu' && isActionable('reimburse', r.approvalSteps, 'Menunggu')) count++;
+    }
+    const wfPo = getWorkflowForModule(activeApprovalWorkflows, 'po');
+    if (wfPo.enabled) {
+      for (const po of state.purchaseOrders ?? []) {
+        if (po.status === 'Draft' && isActionable('po', po.approvalSteps, 'Draft')) count++;
+      }
+    }
+    return count;
+  }, [
+    state.rolePermissions,
+    accessProfile.role,
+    activeApprovalWorkflows,
+    scopedLeaveRequests,
+    scopedOvertimeRequests,
+    scopedShiftSwapRequests,
+    scopedAttendanceCorrections,
+    scopedExpenseClaims,
+    state.purchaseOrders,
+  ]);
 
   const activeOnboardingCount = useMemo(
     () =>
@@ -1173,6 +1353,59 @@ export default function App() {
     showToast(`Divisi "${division.name}" ditambahkan.`);
   };
 
+  const handleLoadDefaultDivisions = () => {
+    const defaults = cloneDefaultDivisions();
+    const existingIds = new Set(state.divisions.map((d) => d.id));
+    const existingCodeToId = new Map(
+      state.divisions.map((d) => [d.code.trim().toUpperCase(), d.id]),
+    );
+    const defaultById = new Map(defaults.map((d) => [d.id, d]));
+    const toAdd: Division[] = [];
+
+    // Add in level order (L1 -> L2 -> L3) so parent references resolve cleanly
+    for (const def of defaults.slice().sort((a, b) => a.level - b.level || a.order - b.order)) {
+      const codeKey = def.code.trim().toUpperCase();
+      if (existingIds.has(def.id) || existingCodeToId.has(codeKey)) {
+        continue;
+      }
+      let resolvedParentId = def.parentId;
+      if (def.level > 1 && def.parentId) {
+        const parentDef = defaultById.get(def.parentId);
+        if (parentDef) {
+          const matchedParentId = existingCodeToId.get(parentDef.code.trim().toUpperCase());
+          if (matchedParentId) resolvedParentId = matchedParentId;
+        }
+      }
+      const nextDiv: Division = {
+        ...def,
+        parentId: def.level === 1 ? null : resolvedParentId,
+      };
+      toAdd.push(nextDiv);
+      existingIds.add(nextDiv.id);
+      existingCodeToId.set(codeKey, nextDiv.id);
+    }
+
+    if (toAdd.length === 0) {
+      showToast('Semua divisi default sudah tersedia.');
+      return;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      divisions: [
+        ...prev.divisions,
+        ...toAdd.filter((d) => !prev.divisions.some((p) => p.id === d.id)),
+      ],
+      auditLogs: appendAudit(
+        prev,
+        'Karyawan',
+        'Muat Divisi Default',
+        `${toAdd.length} divisi default ditambahkan`,
+      ),
+    }));
+    showToast(`${toAdd.length} divisi default berhasil dimuat.`);
+  };
+
   const handleUpdateDivision = (division: Division) => {
     setState((prev) => ({
       ...prev,
@@ -1360,11 +1593,15 @@ export default function App() {
 
   // Leave handlers (auto-sync approved leave to Schedule matrix!)
   const handleAddLeave = (req: Omit<LeaveRequest, 'id' | 'createdAt' | 'status'>) => {
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'cuti');
+    const steps = createInitialApprovalSteps(wf);
     const newReq: LeaveRequest = {
       ...req,
       id: `lv-${Date.now()}`,
       status: 'Menunggu',
       createdAt: new Date().toISOString(),
+      approvalSteps: steps.length > 0 ? steps : undefined,
+      currentApprovalLevel: steps.length > 0 ? 1 : undefined,
     };
     setState((prev) => {
       const empName = prev.employees.find((e) => e.id === req.employeeId)?.name ?? 'Karyawan';
@@ -1382,18 +1619,46 @@ export default function App() {
     showToast('Pengajuan cuti / izin berhasil dikirim.');
   };
 
-  const handleUpdateLeaveStatus = (leaveId: string, status: LeaveStatus) => {
+  const handleUpdateLeaveStatus = (leaveId: string, status: LeaveStatus, note?: string) => {
+    if (status === 'Menunggu') return;
+    const current = state.leaveRequests.find((r) => r.id === leaveId);
+    if (!current) return;
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'cuti');
+    const actorName = currentUser?.displayName || accessProfile.role;
+    const res = advanceApprovalSteps({
+      existingSteps: current.approvalSteps,
+      workflow: wf,
+      actorRole: accessProfile.role,
+      actorName,
+      decision: status,
+      note,
+    });
+    if (!res.allowed) {
+      showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan ini.');
+      return;
+    }
+
+    const nowISO = new Date().toISOString();
     setState((prev) => {
       const target = prev.leaveRequests.find((r) => r.id === leaveId);
       if (!target) return prev;
       const empName = prev.employees.find((e) => e.id === target.employeeId)?.name ?? 'Karyawan';
 
       const updatedRequests = prev.leaveRequests.map((r) =>
-        r.id === leaveId ? { ...r, status, reviewedAt: new Date().toISOString() } : r,
+        r.id === leaveId
+          ? {
+              ...r,
+              status: res.finalStatus,
+              approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : r.approvalSteps,
+              currentApprovalLevel: res.nextLevel || r.currentApprovalLevel,
+              rejectionReason: res.rejectionReason ?? r.rejectionReason,
+              reviewedAt: res.finalStatus !== 'Menunggu' ? nowISO : r.reviewedAt,
+            }
+          : r,
       );
 
       let nextSchedules = prev.schedules;
-      if (status === 'Disetujui') {
+      if (res.finalStatus === 'Disetujui') {
         const code = leaveTypeToShiftCode(target.type);
         nextSchedules = { ...prev.schedules };
         const dates = enumerateDates(target.startDate, target.endDate);
@@ -1408,6 +1673,11 @@ export default function App() {
         }
       }
 
+      const auditAction =
+        res.finalStatus === 'Menunggu'
+          ? `Setujui Cuti Tahap ${res.actedLevel}/${res.totalLevels}`
+          : `${res.finalStatus} Pengajuan Cuti${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`;
+
       return {
         ...prev,
         leaveRequests: updatedRequests,
@@ -1415,16 +1685,18 @@ export default function App() {
         auditLogs: appendAudit(
           prev,
           'Cuti',
-          `${status} Pengajuan Cuti`,
-          `${empName} · ${target.type} (${target.startDate} s/d ${target.endDate})`,
+          auditAction,
+          `${empName} · ${target.type} (${target.startDate} s/d ${target.endDate})${note ? ` · ${note}` : ''}`,
         ),
       };
     });
 
-    if (status === 'Disetujui') {
-      showToast('Pengajuan disetujui & disinkronkan ke Jadwal Kerja.');
+    if (res.finalStatus === 'Menunggu') {
+      showToast(`Tahap ${res.actedLevel}/${res.totalLevels} disetujui — menunggu tahap berikutnya.`);
+    } else if (res.finalStatus === 'Disetujui') {
+      showToast('Pengajuan disetujui final & disinkronkan ke Jadwal Kerja.');
     } else {
-      showToast('Pengajuan ditolak.');
+      showToast(`Pengajuan ditolak pada tahap ${res.actedLevel}/${res.totalLevels}.`);
     }
   };
 
@@ -1448,11 +1720,15 @@ export default function App() {
 
   // Overtime & Shift Swap handlers
   const handleAddOvertime = (req: Omit<OvertimeRequest, 'id' | 'status' | 'createdAt'>) => {
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'lembur');
+    const steps = createInitialApprovalSteps(wf);
     const newReq: OvertimeRequest = {
       ...req,
       id: `ot-${Date.now()}`,
       status: 'Menunggu',
       createdAt: new Date().toISOString(),
+      approvalSteps: steps.length > 0 ? steps : undefined,
+      currentApprovalLevel: steps.length > 0 ? 1 : undefined,
     };
     setState((prev) => {
       const empName = prev.employees.find((e) => e.id === req.employeeId)?.name ?? 'Karyawan';
@@ -1470,29 +1746,67 @@ export default function App() {
     showToast('Pengajuan lembur berhasil dikirim.');
   };
 
-  const handleUpdateOvertimeStatus = (id: string, status: RequestApprovalStatus) => {
+  const handleUpdateOvertimeStatus = (
+    id: string,
+    status: RequestApprovalStatus,
+    note?: string,
+  ) => {
+    if (status === 'Menunggu') return;
+    const current = state.overtimeRequests.find((r) => r.id === id);
+    if (!current) return;
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'lembur');
+    const actorName = currentUser?.displayName || accessProfile.role;
+    const res = advanceApprovalSteps({
+      existingSteps: current.approvalSteps,
+      workflow: wf,
+      actorRole: accessProfile.role,
+      actorName,
+      decision: status,
+      note,
+    });
+    if (!res.allowed) {
+      showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan ini.');
+      return;
+    }
+
+    const nowISO = new Date().toISOString();
     setState((prev) => {
       const target = prev.overtimeRequests.find((r) => r.id === id);
       if (!target) return prev;
       const empName = prev.employees.find((e) => e.id === target.employeeId)?.name ?? 'Karyawan';
+      const auditAction =
+        res.finalStatus === 'Menunggu'
+          ? `Setujui Lembur Tahap ${res.actedLevel}/${res.totalLevels}`
+          : `${res.finalStatus} Lembur${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`;
       return {
         ...prev,
         overtimeRequests: prev.overtimeRequests.map((r) =>
-          r.id === id ? { ...r, status, reviewedAt: new Date().toISOString() } : r,
+          r.id === id
+            ? {
+                ...r,
+                status: res.finalStatus,
+                approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : r.approvalSteps,
+                currentApprovalLevel: res.nextLevel || r.currentApprovalLevel,
+                rejectionReason: res.rejectionReason ?? r.rejectionReason,
+                reviewedAt: res.finalStatus !== 'Menunggu' ? nowISO : r.reviewedAt,
+              }
+            : r,
         ),
         auditLogs: appendAudit(
           prev,
           'Lembur & Shift',
-          `${status} Lembur`,
-          `${empName} · ${target.date} (${target.hours} jam)`,
+          auditAction,
+          `${empName} · ${target.date} (${target.hours} jam)${note ? ` · ${note}` : ''}`,
         ),
       };
     });
-    showToast(
-      status === 'Disetujui'
-        ? 'Lembur disetujui & otomatis masuk ke estimasi Payroll.'
-        : 'Pengajuan lembur ditolak.',
-    );
+    if (res.finalStatus === 'Menunggu') {
+      showToast(`Lembur disetujui Tahap ${res.actedLevel}/${res.totalLevels} — menunggu tahap berikutnya.`);
+    } else if (res.finalStatus === 'Disetujui') {
+      showToast('Lembur disetujui final & otomatis masuk ke estimasi Payroll.');
+    } else {
+      showToast(`Pengajuan lembur ditolak pada tahap ${res.actedLevel}/${res.totalLevels}.`);
+    }
   };
 
   const handleDeleteOvertime = (id: string) => {
@@ -1514,11 +1828,15 @@ export default function App() {
   };
 
   const handleAddShiftSwap = (req: Omit<ShiftSwapRequest, 'id' | 'status' | 'createdAt'>) => {
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'tukar_shift');
+    const steps = createInitialApprovalSteps(wf);
     const newReq: ShiftSwapRequest = {
       ...req,
       id: `sw-${Date.now()}`,
       status: 'Menunggu',
       createdAt: new Date().toISOString(),
+      approvalSteps: steps.length > 0 ? steps : undefined,
+      currentApprovalLevel: steps.length > 0 ? 1 : undefined,
     };
     setState((prev) => {
       const reqName = prev.employees.find((e) => e.id === req.requesterId)?.name ?? 'Karyawan';
@@ -1537,7 +1855,30 @@ export default function App() {
     showToast('Pengajuan tukar shift berhasil dikirim.');
   };
 
-  const handleUpdateShiftSwapStatus = (id: string, status: RequestApprovalStatus) => {
+  const handleUpdateShiftSwapStatus = (
+    id: string,
+    status: RequestApprovalStatus,
+    note?: string,
+  ) => {
+    if (status === 'Menunggu') return;
+    const current = state.shiftSwapRequests.find((r) => r.id === id);
+    if (!current) return;
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'tukar_shift');
+    const actorName = currentUser?.displayName || accessProfile.role;
+    const res = advanceApprovalSteps({
+      existingSteps: current.approvalSteps,
+      workflow: wf,
+      actorRole: accessProfile.role,
+      actorName,
+      decision: status,
+      note,
+    });
+    if (!res.allowed) {
+      showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan ini.');
+      return;
+    }
+
+    const nowISO = new Date().toISOString();
     setState((prev) => {
       const target = prev.shiftSwapRequests.find((r) => r.id === id);
       if (!target) return prev;
@@ -1545,7 +1886,7 @@ export default function App() {
       const tgtName = prev.employees.find((e) => e.id === target.targetEmployeeId)?.name ?? 'Rekan';
 
       let nextSchedules = prev.schedules;
-      if (status === 'Disetujui' && target.status !== 'Disetujui') {
+      if (res.finalStatus === 'Disetujui' && target.status !== 'Disetujui') {
         const [y, m, d] = target.date.split('-').map(Number);
         const mk = formatMonthKey(y, m - 1);
         const dayKey = String(d);
@@ -1574,25 +1915,41 @@ export default function App() {
         };
       }
 
+      const auditAction =
+        res.finalStatus === 'Menunggu'
+          ? `Setujui Tukar Shift Tahap ${res.actedLevel}/${res.totalLevels}`
+          : `${res.finalStatus} Tukar Shift${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`;
+
       return {
         ...prev,
         shiftSwapRequests: prev.shiftSwapRequests.map((r) =>
-          r.id === id ? { ...r, status, reviewedAt: new Date().toISOString() } : r,
+          r.id === id
+            ? {
+                ...r,
+                status: res.finalStatus,
+                approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : r.approvalSteps,
+                currentApprovalLevel: res.nextLevel || r.currentApprovalLevel,
+                rejectionReason: res.rejectionReason ?? r.rejectionReason,
+                reviewedAt: res.finalStatus !== 'Menunggu' ? nowISO : r.reviewedAt,
+              }
+            : r,
         ),
         schedules: nextSchedules,
         auditLogs: appendAudit(
           prev,
           'Lembur & Shift',
-          `${status} Tukar Shift`,
-          `${reqName} ↔ ${tgtName} tgl ${target.date}`,
+          auditAction,
+          `${reqName} ↔ ${tgtName} tgl ${target.date}${note ? ` · ${note}` : ''}`,
         ),
       };
     });
-    showToast(
-      status === 'Disetujui'
-        ? 'Tukar shift disetujui & Jadwal Kerja otomatis ditukar.'
-        : 'Pengajuan tukar shift ditolak.',
-    );
+    if (res.finalStatus === 'Menunggu') {
+      showToast(`Tukar shift disetujui Tahap ${res.actedLevel}/${res.totalLevels} — menunggu tahap berikutnya.`);
+    } else if (res.finalStatus === 'Disetujui') {
+      showToast('Tukar shift disetujui final & Jadwal Kerja otomatis ditukar.');
+    } else {
+      showToast(`Pengajuan tukar shift ditolak pada tahap ${res.actedLevel}/${res.totalLevels}.`);
+    }
   };
 
   const handleDeleteShiftSwap = (id: string) => {
@@ -1643,44 +2000,19 @@ export default function App() {
       };
       for (const emp of prev.employees) {
         if (emp.status !== 'Aktif') continue;
-        const code = monthSched[emp.id]?.[String(d)] ?? '';
-        let status: AttendanceStatus = 'Hadir';
-        let checkIn = '08:00';
-        let checkOut = '17:00';
-
-        if (code === 'L') {
-          status = 'Libur';
-          checkIn = '';
-          checkOut = '';
-        } else if (code === 'C') {
-          status = 'Cuti';
-          checkIn = '';
-          checkOut = '';
-        } else if (code === 'S') {
-          status = 'Sakit';
-          checkIn = '';
-          checkOut = '';
-        } else if (code === 'I') {
-          status = 'Izin';
-          checkIn = '';
-          checkOut = '';
-        } else if (code === '2') {
-          status = 'Hadir';
-          checkIn = '14:00';
-          checkOut = '22:00';
-        } else if (code === '3') {
-          status = 'Hadir';
-          checkIn = '22:00';
-          checkOut = '06:00';
+        if (supervisorScopeDivisionIds && !supervisorScopeDivisionIds.has(emp.divisionId)) {
+          continue;
         }
+        const code = (monthSched[emp.id]?.[String(d)] ?? '') as ShiftCode;
+        const def = shiftCodeToDefaultAttendance(code, prev.workHourSettings);
 
         nextDateMap[emp.id] = {
           employeeId: emp.id,
           date: dateISO,
-          status,
-          checkIn,
-          checkOut,
-          note: nextDateMap[emp.id]?.note ?? (code === 'M' ? 'Piket / Lembur Libur' : ''),
+          status: def.status,
+          checkIn: def.checkIn,
+          checkOut: def.checkOut,
+          note: nextDateMap[emp.id]?.note ?? def.note,
         };
       }
       return {
@@ -1713,9 +2045,12 @@ export default function App() {
         let changed = false;
         for (const emp of prev.employees) {
           if (emp.status !== 'Aktif') continue;
+          if (supervisorScopeDivisionIds && !supervisorScopeDivisionIds.has(emp.divisionId)) {
+            continue;
+          }
           if (currentDay[emp.id]) continue;
           const code = (monthSched[emp.id]?.[String(dayMeta.day)] ?? '') as ShiftCode;
-          const def = shiftCodeToDefaultAttendance(code);
+          const def = shiftCodeToDefaultAttendance(code, prev.workHourSettings);
           currentDay[emp.id] = {
             employeeId: emp.id,
             date: dayMeta.dateISO,
@@ -1776,7 +2111,25 @@ export default function App() {
     setState((prev) => {
       if (!prev.attendance[dateISO]) return prev;
       const nextAttendance = { ...prev.attendance };
-      delete nextAttendance[dateISO];
+      if (supervisorScopeDivisionIds) {
+        if (!scopedEmployeeIds || scopedEmployeeIds.size === 0) return prev;
+        const dayCopy = { ...nextAttendance[dateISO] };
+        let removedAny = false;
+        for (const empId of Object.keys(dayCopy)) {
+          if (scopedEmployeeIds.has(empId)) {
+            delete dayCopy[empId];
+            removedAny = true;
+          }
+        }
+        if (!removedAny) return prev;
+        if (Object.keys(dayCopy).length === 0) {
+          delete nextAttendance[dateISO];
+        } else {
+          nextAttendance[dateISO] = dayCopy;
+        }
+      } else {
+        delete nextAttendance[dateISO];
+      }
       return {
         ...prev,
         attendance: nextAttendance,
@@ -1784,11 +2137,17 @@ export default function App() {
           prev,
           'Absensi',
           'Bersihkan Absensi Harian',
-          `Menghapus seluruh catatan absensi tanggal ${dateISO}`,
+          supervisorRootDivision
+            ? `Menghapus catatan absensi divisi ${supervisorRootDivision.name} tanggal ${dateISO}`
+            : `Menghapus seluruh catatan absensi tanggal ${dateISO}`,
         ),
       };
     });
-    showToast(`Catatan absensi tanggal ${dateISO} dibersihkan.`);
+    showToast(
+      supervisorRootDivision
+        ? `Catatan absensi divisi ${supervisorRootDivision.name} tanggal ${dateISO} dibersihkan.`
+        : `Catatan absensi tanggal ${dateISO} dibersihkan.`,
+    );
   };
 
   const handleUpdateGeofenceSettings = (geofenceSettings: GeofenceSettings) => {
@@ -1796,17 +2155,69 @@ export default function App() {
       showToast('Akses ditolak: Anda tidak memiliki izin mengubah pengaturan absensi.');
       return;
     }
+    const locs =
+      Array.isArray(geofenceSettings.locations) && geofenceSettings.locations.length > 0
+        ? geofenceSettings.locations
+        : [
+            {
+              id: 'geo-1',
+              label: geofenceSettings.label,
+              lat: geofenceSettings.lat,
+              lng: geofenceSettings.lng,
+              radiusMeters: geofenceSettings.radiusMeters,
+            },
+          ];
+    const primary = locs[0];
+    const normalized: GeofenceSettings = {
+      enabled: geofenceSettings.enabled,
+      label: primary.label,
+      lat: primary.lat,
+      lng: primary.lng,
+      radiusMeters: primary.radiusMeters,
+      locations: locs,
+    };
+    const summary =
+      locs.length > 1
+        ? `${normalized.enabled ? 'Aktif' : 'Nonaktif'} — ${locs.length} lokasi kantor (${locs.map((l) => l.label).join(', ')})`
+        : `${normalized.enabled ? 'Aktif' : 'Nonaktif'} — ${primary.label} (${primary.radiusMeters} m)`;
     setState((prev) => ({
       ...prev,
-      geofenceSettings,
-      auditLogs: appendAudit(
-        prev,
-        'Absensi',
-        'Ubah Geofence GPS',
-        `${geofenceSettings.enabled ? 'Aktif' : 'Nonaktif'} — ${geofenceSettings.label} (${geofenceSettings.radiusMeters} m)`,
-      ),
+      geofenceSettings: normalized,
+      auditLogs: appendAudit(prev, 'Absensi', 'Ubah Geofence GPS', summary),
     }));
-    showToast('Pengaturan geofence GPS disimpan.');
+    showToast(`Pengaturan geofence GPS disimpan (${locs.length} lokasi).`);
+  };
+
+  const handleUpdateWorkHourSettings = (workHourSettings: WorkHourSettings) => {
+    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit')) {
+      showToast('Akses ditolak: Anda tidak memiliki izin mengubah pengaturan jam kerja.');
+      return;
+    }
+    const defaults = cloneDefaultWorkHourSettings();
+    const cleanSlot = (slot: WorkHourSettings['reguler'] | undefined, fallback: WorkHourSettings['reguler']) => ({
+      label:
+        typeof slot?.label === 'string' && slot.label.trim()
+          ? slot.label.trim().slice(0, 40)
+          : fallback.label,
+      start: slot?.start && /^\d{2}:\d{2}$/.test(slot.start) ? slot.start : fallback.start,
+      end: slot?.end && /^\d{2}:\d{2}$/.test(slot.end) ? slot.end : fallback.end,
+    });
+    const tol = Number(workHourSettings.lateToleranceMinutes);
+    const normalized: WorkHourSettings = {
+      lateToleranceMinutes: Number.isFinite(tol) ? Math.max(0, Math.min(120, Math.round(tol))) : defaults.lateToleranceMinutes,
+      reguler: cleanSlot(workHourSettings.reguler, defaults.reguler),
+      shift1: cleanSlot(workHourSettings.shift1, defaults.shift1),
+      shift2: cleanSlot(workHourSettings.shift2, defaults.shift2),
+      shift3: cleanSlot(workHourSettings.shift3, defaults.shift3),
+      piket: cleanSlot(workHourSettings.piket, defaults.piket),
+    };
+    const summary = `${normalized.reguler.label} ${normalized.reguler.start}–${normalized.reguler.end}, ${normalized.shift1.label} ${normalized.shift1.start}–${normalized.shift1.end}, ${normalized.shift2.label} ${normalized.shift2.start}–${normalized.shift2.end}, ${normalized.shift3.label} ${normalized.shift3.start}–${normalized.shift3.end}, ${normalized.piket.label} ${normalized.piket.start}–${normalized.piket.end}, Toleransi ${normalized.lateToleranceMinutes} menit`;
+    setState((prev) => ({
+      ...prev,
+      workHourSettings: normalized,
+      auditLogs: appendAudit(prev, 'Absensi', 'Ubah Nama & Jam Kerja Shift', summary),
+    }));
+    showToast('Pengaturan nama & jam kerja shift disimpan.');
   };
 
   const handleImportAttendanceRecords = (records: AttendanceRecord[], summary: string) => {
@@ -1836,11 +2247,15 @@ export default function App() {
   const handleAddAttendanceCorrection = (
     req: Omit<AttendanceCorrectionRequest, 'id' | 'createdAt' | 'status'>,
   ) => {
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'koreksi_absensi');
+    const steps = createInitialApprovalSteps(wf);
     const newReq: AttendanceCorrectionRequest = {
       ...req,
       id: `corr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       status: 'Menunggu',
       createdAt: new Date().toISOString(),
+      approvalSteps: steps.length > 0 ? steps : undefined,
+      currentApprovalLevel: steps.length > 0 ? 1 : undefined,
     };
     setState((prev) => {
       const empName = prev.employees.find((e) => e.id === req.employeeId)?.name ?? req.employeeId;
@@ -1861,21 +2276,50 @@ export default function App() {
   const handleUpdateAttendanceCorrectionStatus = (
     id: string,
     status: RequestApprovalStatus,
+    note?: string,
   ) => {
+    if (status === 'Menunggu') return;
     if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'approve')) {
       showToast('Akses ditolak: Anda tidak memiliki izin menyetujui koreksi absensi.');
       return;
     }
+    const current = state.attendanceCorrections.find((c) => c.id === id);
+    if (!current) return;
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'koreksi_absensi');
+    const actorName = currentUser?.displayName || accessProfile.role;
+    const res = advanceApprovalSteps({
+      existingSteps: current.approvalSteps,
+      workflow: wf,
+      actorRole: accessProfile.role,
+      actorName,
+      decision: status,
+      note,
+    });
+    if (!res.allowed) {
+      showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan ini.');
+      return;
+    }
+
+    const nowISO = new Date().toISOString();
     setState((prev) => {
       const target = prev.attendanceCorrections.find((c) => c.id === id);
       if (!target) return prev;
       const empName =
         prev.employees.find((e) => e.id === target.employeeId)?.name ?? target.employeeId;
       const nextCorrections = prev.attendanceCorrections.map((c) =>
-        c.id === id ? { ...c, status, reviewedAt: new Date().toISOString() } : c,
+        c.id === id
+          ? {
+              ...c,
+              status: res.finalStatus,
+              approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : c.approvalSteps,
+              currentApprovalLevel: res.nextLevel || c.currentApprovalLevel,
+              rejectionReason: res.rejectionReason ?? c.rejectionReason,
+              reviewedAt: res.finalStatus !== 'Menunggu' ? nowISO : c.reviewedAt,
+            }
+          : c,
       );
       let nextAttendance = prev.attendance;
-      if (status === 'Disetujui') {
+      if (res.finalStatus === 'Disetujui') {
         const dayBucket = { ...(prev.attendance[target.date] ?? {}) };
         const existing = dayBucket[target.employeeId];
         dayBucket[target.employeeId] = {
@@ -1889,6 +2333,12 @@ export default function App() {
         };
         nextAttendance = { ...prev.attendance, [target.date]: dayBucket };
       }
+      const auditAction =
+        res.finalStatus === 'Menunggu'
+          ? `Setujui Koreksi Tahap ${res.actedLevel}/${res.totalLevels}`
+          : res.finalStatus === 'Disetujui'
+            ? `Setujui Koreksi Absensi${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`
+            : `Tolak Koreksi Absensi${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`;
       return {
         ...prev,
         attendance: nextAttendance,
@@ -1896,16 +2346,18 @@ export default function App() {
         auditLogs: appendAudit(
           prev,
           'Absensi',
-          status === 'Disetujui' ? 'Setujui Koreksi Absensi' : 'Tolak Koreksi Absensi',
-          `${empName} · ${target.date} (${target.requestedStatus})`,
+          auditAction,
+          `${empName} · ${target.date} (${target.requestedStatus})${note ? ` · ${note}` : ''}`,
         ),
       };
     });
-    showToast(
-      status === 'Disetujui'
-        ? 'Koreksi disetujui & absensi diperbarui.'
-        : 'Pengajuan koreksi ditolak.',
-    );
+    if (res.finalStatus === 'Menunggu') {
+      showToast(`Koreksi absensi disetujui Tahap ${res.actedLevel}/${res.totalLevels} — menunggu tahap berikutnya.`);
+    } else if (res.finalStatus === 'Disetujui') {
+      showToast('Koreksi disetujui final & absensi diperbarui.');
+    } else {
+      showToast(`Pengajuan koreksi ditolak pada tahap ${res.actedLevel}/${res.totalLevels}.`);
+    }
   };
 
   const handleDeleteAttendanceCorrection = (id: string) => {
@@ -2200,11 +2652,23 @@ export default function App() {
   const handleAddExpenseClaim = (claim: Omit<ExpenseClaim, 'id' | 'status' | 'createdAt'>) => {
     const id = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const createdAt = new Date().toISOString();
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'reimburse');
+    const steps = createInitialApprovalSteps(wf);
     setState((prev) => {
       const emp = prev.employees.find((e) => e.id === claim.employeeId);
       return {
         ...prev,
-        expenseClaims: [{ ...claim, id, status: 'Menunggu', createdAt }, ...prev.expenseClaims],
+        expenseClaims: [
+          {
+            ...claim,
+            id,
+            status: 'Menunggu',
+            createdAt,
+            approvalSteps: steps.length > 0 ? steps : undefined,
+            currentApprovalLevel: steps.length > 0 ? 1 : undefined,
+          },
+          ...prev.expenseClaims,
+        ],
         auditLogs: appendAudit(
           prev,
           'Reimbursement',
@@ -2222,6 +2686,63 @@ export default function App() {
     reviewerNote?: string,
   ) => {
     const now = new Date().toISOString();
+    if (status === 'Disetujui' || status === 'Ditolak') {
+      const current = state.expenseClaims.find((c) => c.id === id);
+      if (!current) return;
+      const wf = getWorkflowForModule(activeApprovalWorkflows, 'reimburse');
+      const actorName = currentUser?.displayName || accessProfile.role;
+      const res = advanceApprovalSteps({
+        existingSteps: current.approvalSteps,
+        workflow: wf,
+        actorRole: accessProfile.role,
+        actorName,
+        decision: status,
+        note: reviewerNote,
+        timestamp: now,
+      });
+      if (!res.allowed) {
+        showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan ini.');
+        return;
+      }
+
+      setState((prev) => {
+        const target = prev.expenseClaims.find((c) => c.id === id);
+        const emp = target ? prev.employees.find((e) => e.id === target.employeeId) : undefined;
+        const auditAction =
+          res.finalStatus === 'Menunggu'
+            ? `Setujui Klaim Tahap ${res.actedLevel}/${res.totalLevels}`
+            : `Status Klaim: ${res.finalStatus}${res.totalLevels > 1 ? ` (L${res.actedLevel}/${res.totalLevels})` : ''}`;
+        return {
+          ...prev,
+          expenseClaims: prev.expenseClaims.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  status: res.finalStatus,
+                  approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : c.approvalSteps,
+                  currentApprovalLevel: res.nextLevel || c.currentApprovalLevel,
+                  rejectionReason: res.rejectionReason ?? c.rejectionReason,
+                  reviewerNote: reviewerNote ?? c.reviewerNote,
+                  reviewedAt: res.finalStatus !== 'Menunggu' ? now : c.reviewedAt,
+                }
+              : c,
+          ),
+          auditLogs: appendAudit(
+            prev,
+            'Reimbursement',
+            auditAction,
+            `${emp?.name ?? id} — ${target?.type ?? ''}${reviewerNote ? ` · ${reviewerNote}` : ''}`,
+          ),
+        };
+      });
+      if (res.finalStatus === 'Menunggu') {
+        showToast(`Klaim disetujui Tahap ${res.actedLevel}/${res.totalLevels} — menunggu tahap berikutnya.`);
+      } else {
+        showToast(`Status klaim diubah menjadi ${res.finalStatus}.`);
+      }
+      return;
+    }
+
     setState((prev) => {
       const target = prev.expenseClaims.find((c) => c.id === id);
       const emp = target ? prev.employees.find((e) => e.id === target.employeeId) : undefined;
@@ -2233,7 +2754,6 @@ export default function App() {
                 ...c,
                 status,
                 reviewerNote: reviewerNote ?? c.reviewerNote,
-                reviewedAt: status === 'Disetujui' || status === 'Ditolak' ? now : c.reviewedAt,
                 paidAt: status === 'Dibayar' ? now : c.paidAt,
               }
             : c,
@@ -2983,6 +3503,577 @@ export default function App() {
     showToast('Alat berhasil ditandai sudah kembali & stok diperbarui.');
   };
 
+  // Multi-warehouse handlers
+  const handleAddWarehouse = (wh: Omit<Warehouse, 'id'>) => {
+    const newWh: Warehouse = {
+      ...wh,
+      id: `wh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    };
+    setState((prev) => ({
+      ...prev,
+      warehouses: [...(prev.warehouses ?? []), newWh],
+      auditLogs: appendAudit(prev, 'Stok & Alat', 'Tambah Gudang', `${newWh.code} - ${newWh.name}`),
+    }));
+    showToast(`Gudang "${newWh.name}" ditambahkan.`);
+  };
+
+  const handleUpdateWarehouse = (wh: Warehouse) => {
+    setState((prev) => ({
+      ...prev,
+      warehouses: (prev.warehouses ?? []).map((w) => (w.id === wh.id ? wh : w)),
+      auditLogs: appendAudit(prev, 'Stok & Alat', 'Edit Gudang', `${wh.code} - ${wh.name}`),
+    }));
+    showToast(`Gudang "${wh.name}" diperbarui.`);
+  };
+
+  const handleDeleteWarehouse = (whId: string) => {
+    const current = state.warehouses ?? [];
+    if (current.length <= 1) {
+      showToast('Minimal harus ada 1 gudang aktif.');
+      return;
+    }
+    const target = current.find((w) => w.id === whId);
+    setState((prev) => ({
+      ...prev,
+      warehouses: (prev.warehouses ?? []).filter((w) => w.id !== whId),
+      toolsMaterialsCatalog: prev.toolsMaterialsCatalog.map((it) =>
+        it.warehouseId === whId ? { ...it, warehouseId: undefined } : it,
+      ),
+      auditLogs: appendAudit(prev, 'Stok & Alat', 'Hapus Gudang', target?.name ?? whId),
+    }));
+    showToast('Gudang dihapus.');
+  };
+
+  // Supplier handlers
+  const handleAddSupplier = (sup: Omit<Supplier, 'id'>) => {
+    const newSup: Supplier = {
+      ...sup,
+      id: `sup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    };
+    setState((prev) => ({
+      ...prev,
+      suppliers: [...(prev.suppliers ?? []), newSup],
+      auditLogs: appendAudit(prev, 'Stok & Alat', 'Tambah Supplier', `${newSup.code} - ${newSup.name}`),
+    }));
+    showToast(`Supplier "${newSup.name}" ditambahkan.`);
+  };
+
+  const handleUpdateSupplier = (sup: Supplier) => {
+    setState((prev) => ({
+      ...prev,
+      suppliers: (prev.suppliers ?? []).map((s) => (s.id === sup.id ? sup : s)),
+      auditLogs: appendAudit(prev, 'Stok & Alat', 'Edit Supplier', `${sup.code} - ${sup.name}`),
+    }));
+    showToast(`Supplier "${sup.name}" diperbarui.`);
+  };
+
+  const handleDeleteSupplier = (supId: string) => {
+    const target = (state.suppliers ?? []).find((s) => s.id === supId);
+    setState((prev) => ({
+      ...prev,
+      suppliers: (prev.suppliers ?? []).filter((s) => s.id !== supId),
+      auditLogs: appendAudit(prev, 'Stok & Alat', 'Hapus Supplier', target?.name ?? supId),
+    }));
+    showToast('Supplier dihapus.');
+  };
+
+  // Purchase order handlers
+  const handleAddPurchaseOrder = (
+    po: Omit<PurchaseOrder, 'id' | 'poNumber' | 'createdAt' | 'status'>,
+  ) => {
+    const nowISO = new Date().toISOString();
+    const wfPo = getWorkflowForModule(activeApprovalWorkflows, 'po');
+    const steps = wfPo.enabled ? createInitialApprovalSteps(wfPo) : [];
+    setState((prev) => {
+      const seq = (prev.purchaseOrders?.length ?? 0) + 1;
+      const ym = nowISO.slice(0, 7).replace('-', '');
+      const newPo: PurchaseOrder = {
+        ...po,
+        id: `po-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        poNumber: `PO-${ym}-${String(seq).padStart(3, '0')}`,
+        status: 'Draft',
+        createdAt: nowISO,
+        approvalSteps: steps.length > 0 ? steps : undefined,
+        currentApprovalLevel: steps.length > 0 ? 1 : undefined,
+      };
+      return {
+        ...prev,
+        purchaseOrders: [newPo, ...(prev.purchaseOrders ?? [])],
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Buat PO Barang Masuk',
+          `${newPo.poNumber} · ${newPo.supplierName} (Rp ${newPo.totalAmount.toLocaleString('id-ID')})`,
+        ),
+      };
+    });
+    showToast('Purchase Order baru berhasil dibuat.');
+  };
+
+  const handleSaveApprovalWorkflows = (next: ApprovalWorkflowConfig[]) => {
+    const normalized = resolveApprovalWorkflows(next);
+    setState((prev) => ({
+      ...prev,
+      approvalWorkflows: normalized,
+      auditLogs: appendAudit(
+        prev,
+        'Persetujuan',
+        'Ubah Alur Approval Berjenjang',
+        `${normalized.filter((w) => w.enabled).length} modul aktif`,
+      ),
+    }));
+    showToast('Pengaturan alur approval berjenjang disimpan.');
+  };
+
+  const handleApprovePurchaseOrderStep = (
+    poId: string,
+    decision: 'Disetujui' | 'Ditolak',
+    note?: string,
+  ) => {
+    const current = (state.purchaseOrders ?? []).find((p) => p.id === poId);
+    if (!current || current.status !== 'Draft') return;
+    const wf = getWorkflowForModule(activeApprovalWorkflows, 'po');
+    const actorName = currentUser?.displayName || accessProfile.role;
+    const res = advanceApprovalSteps({
+      existingSteps: current.approvalSteps,
+      workflow: wf,
+      actorRole: accessProfile.role,
+      actorName,
+      decision,
+      note,
+    });
+    if (!res.allowed) {
+      showToast(res.denyReason || 'Tidak dapat memproses tahap persetujuan PO.');
+      return;
+    }
+
+    setState((prev) => {
+      const list = prev.purchaseOrders ?? [];
+      const target = list.find((p) => p.id === poId);
+      if (!target) return prev;
+      const nextStatus: PurchaseOrderStatus =
+        res.finalStatus === 'Disetujui'
+          ? 'Dipesan'
+          : res.finalStatus === 'Ditolak'
+            ? 'Dibatalkan'
+            : 'Draft';
+      return {
+        ...prev,
+        purchaseOrders: list.map((p) =>
+          p.id === poId
+            ? {
+                ...p,
+                status: nextStatus,
+                approvalSteps: res.nextSteps.length > 0 ? res.nextSteps : p.approvalSteps,
+                currentApprovalLevel: res.nextLevel || p.currentApprovalLevel,
+                rejectionReason: res.rejectionReason ?? p.rejectionReason,
+              }
+            : p,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Persetujuan',
+          res.finalStatus === 'Menunggu'
+            ? `Setujui PO Tahap ${res.actedLevel}/${res.totalLevels}`
+            : `${res.finalStatus} PO (L${res.actedLevel}/${res.totalLevels})`,
+          `${target.poNumber} → ${nextStatus}${note ? ` · ${note}` : ''}`,
+        ),
+      };
+    });
+    if (res.finalStatus === 'Menunggu') {
+      showToast(`PO disetujui Tahap ${res.actedLevel}/${res.totalLevels} — menunggu tahap berikutnya.`);
+    } else if (res.finalStatus === 'Disetujui') {
+      showToast('PO disetujui final & berubah menjadi Dipesan.');
+    } else {
+      showToast(`PO ditolak & dibatalkan pada tahap ${res.actedLevel}/${res.totalLevels}.`);
+    }
+  };
+
+  const handleUnifiedApprovalAction = (
+    module: ApprovalModule,
+    id: string,
+    decision: 'Disetujui' | 'Ditolak',
+    note?: string,
+  ) => {
+    if (module === 'cuti') handleUpdateLeaveStatus(id, decision, note);
+    else if (module === 'lembur') handleUpdateOvertimeStatus(id, decision, note);
+    else if (module === 'tukar_shift') handleUpdateShiftSwapStatus(id, decision, note);
+    else if (module === 'koreksi_absensi') handleUpdateAttendanceCorrectionStatus(id, decision, note);
+    else if (module === 'reimburse') handleUpdateExpenseClaimStatus(id, decision, note);
+    else if (module === 'po') handleApprovePurchaseOrderStep(id, decision, note);
+  };
+
+  const handleUpdatePurchaseOrderStatus = (poId: string, status: PurchaseOrderStatus) => {
+    const wfPo = getWorkflowForModule(activeApprovalWorkflows, 'po');
+    const existingPo = (state.purchaseOrders ?? []).find((p) => p.id === poId);
+    if (
+      wfPo.enabled &&
+      existingPo?.status === 'Draft' &&
+      (status === 'Dipesan' || status === 'Dibatalkan')
+    ) {
+      handleApprovePurchaseOrderStep(poId, status === 'Dipesan' ? 'Disetujui' : 'Ditolak');
+      return;
+    }
+
+    const nowISO = new Date().toISOString();
+    setState((prev) => {
+      const list = prev.purchaseOrders ?? [];
+      const target = list.find((p) => p.id === poId);
+      if (!target) return prev;
+      if (target.status === 'Diterima') return prev;
+
+      let nextCatalog = prev.toolsMaterialsCatalog;
+      const newMovs: StockMovement[] = [];
+
+      if (status === 'Diterima') {
+        const running = [...prev.toolsMaterialsCatalog];
+        for (const line of target.items) {
+          const idx = running.findIndex((it) => it.id === line.itemId);
+          if (idx === -1) continue;
+          const item = running[idx];
+          const qty = Math.max(0, Number(line.qty) || 0);
+          if (qty <= 0) continue;
+          const nextStock = Math.round((item.stock + qty) * 100) / 100;
+          running[idx] = {
+            ...item,
+            stock: nextStock,
+            unitPrice: line.unitPrice > 0 ? line.unitPrice : item.unitPrice,
+            warehouseId: target.warehouseId || item.warehouseId,
+          };
+          newMovs.push({
+            id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: item.id,
+            itemName: item.name,
+            itemCode: item.code,
+            unit: item.unit,
+            date: nowISO.slice(0, 10),
+            timestamp: nowISO,
+            type: 'in',
+            qtyChange: qty,
+            stockAfter: nextStock,
+            source: `PO ${target.poNumber}`,
+            note: `Barang masuk dari ${target.supplierName}`,
+          });
+        }
+        nextCatalog = running;
+      }
+
+      return {
+        ...prev,
+        toolsMaterialsCatalog: nextCatalog,
+        stockMovements: [...newMovs, ...prev.stockMovements],
+        purchaseOrders: list.map((p) =>
+          p.id === poId
+            ? {
+                ...p,
+                status,
+                receivedAt: status === 'Diterima' ? nowISO : p.receivedAt,
+              }
+            : p,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          status === 'Diterima' ? 'Terima Barang PO' : 'Ubah Status PO',
+          `${target.poNumber} → ${status}`,
+        ),
+      };
+    });
+    showToast(
+      status === 'Diterima'
+        ? 'Barang PO diterima & stok otomatis bertambah.'
+        : `Status PO diubah menjadi ${status}.`,
+    );
+  };
+
+  const handleDeletePurchaseOrder = (poId: string) => {
+    const target = (state.purchaseOrders ?? []).find((p) => p.id === poId);
+    setState((prev) => ({
+      ...prev,
+      purchaseOrders: (prev.purchaseOrders ?? []).filter((p) => p.id !== poId),
+      auditLogs: appendAudit(prev, 'Stok & Alat', 'Hapus PO', target?.poNumber ?? poId),
+    }));
+    showToast('PO dihapus.');
+  };
+
+  // Stock Opname handler
+  const handleSubmitStockOpname = (
+    payload: Omit<StockOpnameRecord, 'id' | 'opnameNumber' | 'createdAt'>,
+  ) => {
+    const nowISO = new Date().toISOString();
+    setState((prev) => {
+      const seq = (prev.stockOpnames?.length ?? 0) + 1;
+      const ym = payload.date.slice(0, 7).replace('-', '');
+      const opnameNumber = `OPN-${ym}-${String(seq).padStart(3, '0')}`;
+      const record: StockOpnameRecord = {
+        ...payload,
+        id: `opn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        opnameNumber,
+        createdAt: nowISO,
+      };
+      const running = [...prev.toolsMaterialsCatalog];
+      const movs: StockMovement[] = [];
+      for (const entry of payload.entries) {
+        if (entry.diff === 0) continue;
+        const idx = running.findIndex((it) => it.id === entry.itemId);
+        if (idx === -1) continue;
+        const item = running[idx];
+        const nextStock = Math.max(0, Math.round(entry.physicalStock * 100) / 100);
+        running[idx] = { ...item, stock: nextStock };
+        movs.push({
+          id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          itemId: item.id,
+          itemName: item.name,
+          itemCode: item.code,
+          unit: item.unit,
+          date: payload.date,
+          timestamp: nowISO,
+          type: entry.diff > 0 ? 'in' : 'out',
+          qtyChange: entry.diff,
+          stockAfter: nextStock,
+          source: `Opname ${opnameNumber}`,
+          note: entry.note || `Penyesuaian fisik (${entry.systemStock} → ${nextStock})`,
+        });
+      }
+      return {
+        ...prev,
+        toolsMaterialsCatalog: running,
+        stockMovements: [...movs, ...prev.stockMovements],
+        stockOpnames: [record, ...(prev.stockOpnames ?? [])],
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Stock Opname',
+          `${opnameNumber} · ${payload.warehouseName} (${payload.totalDiffItems} item berselisih)`,
+        ),
+      };
+    });
+    showToast('Stock opname disimpan & selisih stok berhasil diterapkan.');
+  };
+
+  // Warehouse-to-warehouse transfer handler (full move or partial split/merge)
+  const handleTransferWarehouseStock = (
+    itemId: string,
+    targetWarehouseId: string,
+    qty: number,
+    date: string,
+    note: string,
+  ) => {
+    const nowISO = new Date().toISOString();
+    let toastMsg = '';
+    setState((prev) => {
+      const idx = prev.toolsMaterialsCatalog.findIndex((it) => it.id === itemId);
+      if (idx === -1) return prev;
+      const sourceItem = prev.toolsMaterialsCatalog[idx];
+      if (sourceItem.warehouseId === targetWarehouseId) return prev;
+      const whList = prev.warehouses ?? [];
+      const fromWh = whList.find((w) => w.id === sourceItem.warehouseId);
+      const toWh = whList.find((w) => w.id === targetWarehouseId);
+      if (!toWh) return prev;
+
+      const transferQty = Math.min(
+        sourceItem.stock,
+        Math.max(0, Math.round((Number(qty) || 0) * 100) / 100),
+      );
+      const isFullMove = sourceItem.stock === 0 || transferQty >= sourceItem.stock;
+      const running = [...prev.toolsMaterialsCatalog];
+      const newMovs: StockMovement[] = [];
+      const detailNote =
+        note.trim() || `${fromWh?.name ?? 'Tanpa gudang'} → ${toWh.name}`;
+
+      if (isFullMove) {
+        running[idx] = { ...sourceItem, warehouseId: targetWarehouseId };
+        newMovs.push({
+          id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          itemId: sourceItem.id,
+          itemName: sourceItem.name,
+          itemCode: sourceItem.code,
+          unit: sourceItem.unit,
+          date: date || nowISO.slice(0, 10),
+          timestamp: nowISO,
+          type: 'adjust',
+          qtyChange: 0,
+          stockAfter: sourceItem.stock,
+          source: `Pindah Gudang → ${toWh.code}`,
+          note: detailNote,
+        });
+        toastMsg = `"${sourceItem.name}" dipindahkan ke ${toWh.name}.`;
+      } else {
+        if (transferQty <= 0) return prev;
+        const remainStock = Math.round((sourceItem.stock - transferQty) * 100) / 100;
+        running[idx] = { ...sourceItem, stock: remainStock };
+        newMovs.push({
+          id: `mov-${Date.now()}-a-${Math.random().toString(36).slice(2, 5)}`,
+          itemId: sourceItem.id,
+          itemName: sourceItem.name,
+          itemCode: sourceItem.code,
+          unit: sourceItem.unit,
+          date: date || nowISO.slice(0, 10),
+          timestamp: nowISO,
+          type: 'out',
+          qtyChange: -transferQty,
+          stockAfter: remainStock,
+          source: `Transfer ke ${toWh.code}`,
+          note: detailNote,
+        });
+
+        const destIdx = running.findIndex(
+          (it) =>
+            it.id !== sourceItem.id &&
+            it.warehouseId === targetWarehouseId &&
+            it.name.toLowerCase() === sourceItem.name.toLowerCase() &&
+            (it.code || '').toLowerCase() === (sourceItem.code || '').toLowerCase(),
+        );
+        if (destIdx !== -1) {
+          const destItem = running[destIdx];
+          const destStock = Math.round((destItem.stock + transferQty) * 100) / 100;
+          running[destIdx] = { ...destItem, stock: destStock };
+          newMovs.push({
+            id: `mov-${Date.now()}-b-${Math.random().toString(36).slice(2, 5)}`,
+            itemId: destItem.id,
+            itemName: destItem.name,
+            itemCode: destItem.code,
+            unit: destItem.unit,
+            date: date || nowISO.slice(0, 10),
+            timestamp: nowISO,
+            type: 'in',
+            qtyChange: transferQty,
+            stockAfter: destStock,
+            source: `Transfer dari ${fromWh?.code ?? 'Asal'}`,
+            note: detailNote,
+          });
+        } else {
+          const splitItem: ToolMaterialItem = {
+            ...sourceItem,
+            id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            stock: transferQty,
+            warehouseId: targetWarehouseId,
+          };
+          running.push(splitItem);
+          newMovs.push({
+            id: `mov-${Date.now()}-b-${Math.random().toString(36).slice(2, 5)}`,
+            itemId: splitItem.id,
+            itemName: splitItem.name,
+            itemCode: splitItem.code,
+            unit: splitItem.unit,
+            date: date || nowISO.slice(0, 10),
+            timestamp: nowISO,
+            type: 'in',
+            qtyChange: transferQty,
+            stockAfter: transferQty,
+            source: `Transfer dari ${fromWh?.code ?? 'Asal'}`,
+            note: detailNote,
+          });
+        }
+        toastMsg = `${transferQty} ${sourceItem.unit} "${sourceItem.name}" ditransfer ke ${toWh.name}.`;
+      }
+
+      return {
+        ...prev,
+        toolsMaterialsCatalog: running,
+        stockMovements: [...newMovs, ...prev.stockMovements],
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Transfer Gudang',
+          `${sourceItem.name} (${transferQty} ${sourceItem.unit}): ${fromWh?.name ?? '-'} → ${toWh.name}`,
+        ),
+      };
+    });
+    if (toastMsg) showToast(toastMsg);
+  };
+
+  // Inventory item types (ISP defaults + user-defined custom types)
+  const resolvedInventoryTypes = useMemo(
+    () => resolveInventoryTypes(state.inventoryItemTypes, state.toolsMaterialsCatalog),
+    [state.inventoryItemTypes, state.toolsMaterialsCatalog],
+  );
+
+  const handleAddInventoryType = (label: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    if (resolvedInventoryTypes.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      showToast(`Jenis "${clean}" sudah ada.`);
+      return;
+    }
+    setState((prev) => {
+      const current = resolveInventoryTypes(prev.inventoryItemTypes, prev.toolsMaterialsCatalog);
+      return {
+        ...prev,
+        inventoryItemTypes: [...current, clean],
+        auditLogs: appendAudit(prev, 'Stok & Alat', 'Tambah Jenis Inventory', clean),
+      };
+    });
+    showToast(`Jenis "${clean}" berhasil ditambahkan.`);
+  };
+
+  const handleRenameInventoryType = (oldLabel: string, newLabel: string) => {
+    const clean = newLabel.trim();
+    if (!clean || clean === oldLabel) return;
+    const conflict = resolvedInventoryTypes.some(
+      (t) => t.toLowerCase() === clean.toLowerCase() && t.toLowerCase() !== oldLabel.toLowerCase(),
+    );
+    if (conflict) {
+      showToast(`Jenis "${clean}" sudah digunakan.`);
+      return;
+    }
+    setState((prev) => {
+      const current = resolveInventoryTypes(prev.inventoryItemTypes, prev.toolsMaterialsCatalog);
+      return {
+        ...prev,
+        inventoryItemTypes: current.map((t) => (t === oldLabel ? clean : t)),
+        toolsMaterialsCatalog: prev.toolsMaterialsCatalog.map((it) =>
+          it.type === oldLabel ? { ...it, type: clean } : it,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Ubah Jenis Inventory',
+          `${oldLabel} → ${clean}`,
+        ),
+      };
+    });
+    showToast(`Jenis "${oldLabel}" diubah menjadi "${clean}".`);
+  };
+
+  const handleDeleteInventoryType = (label: string) => {
+    const usedCount = state.toolsMaterialsCatalog.filter((it) => it.type === label).length;
+    if (usedCount > 0) {
+      showToast(`Tidak bisa menghapus "${label}" karena masih dipakai oleh ${usedCount} item.`);
+      return;
+    }
+    if (resolvedInventoryTypes.length <= 1) {
+      showToast('Minimal harus ada 1 jenis item.');
+      return;
+    }
+    setState((prev) => {
+      const current = resolveInventoryTypes(prev.inventoryItemTypes, prev.toolsMaterialsCatalog);
+      return {
+        ...prev,
+        inventoryItemTypes: current.filter((t) => t !== label),
+        auditLogs: appendAudit(prev, 'Stok & Alat', 'Hapus Jenis Inventory', label),
+      };
+    });
+    showToast(`Jenis "${label}" dihapus.`);
+  };
+
+  const handleResetInventoryTypes = () => {
+    setState((prev) => {
+      const merged = resolveInventoryTypes(DEFAULT_INVENTORY_TYPES, prev.toolsMaterialsCatalog);
+      return {
+        ...prev,
+        inventoryItemTypes: merged,
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Reset Jenis Inventory ISP',
+          `${merged.length} jenis aktif`,
+        ),
+      };
+    });
+    showToast('Daftar jenis default ISP dipulihkan (jenis yang sedang dipakai tetap aman).');
+  };
+
   // Payroll settings & per-employee override handlers
   const handleUpdatePayrollSettings = (payrollSettings: PayrollSettings) => {
     setState((prev) => ({
@@ -3083,6 +4174,7 @@ export default function App() {
           openTicketCount={openTicketCount}
           expiringContractCount={expiringContractCount}
           pendingReimburseCount={pendingReimburseCount}
+          pendingApprovalCount={pendingApprovalCount}
           activeOnboardingCount={activeOnboardingCount}
           role={accessProfile.role}
           rolePermissions={state.rolePermissions}
@@ -3189,6 +4281,54 @@ export default function App() {
                 </div>
               )}
 
+            {supervisorScopeDivisionIds &&
+              (activePage === 'jadwal' ||
+                activePage === 'karyawan' ||
+                activePage === 'absensi' ||
+                activePage === 'cuti' ||
+                activePage === 'lembur' ||
+                activePage === 'approval') &&
+              (supervisorRootDivision ? (
+                <div className="no-print mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-medium text-blue-900">
+                  Cakupan Divisi Leader: menampilkan staf di divisi{' '}
+                  <strong>{supervisorRootDivision.name}</strong>
+                  {scopedDivisions.length > 1
+                    ? ` (+${scopedDivisions.length - 1} sub-divisi)`
+                    : ''}
+                  .
+                </div>
+              ) : (
+                <div className="no-print mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900">
+                  Akun Supervisor ini belum terhubung ke data karyawan/divisi. Minta Admin
+                  menghubungkannya di menu <strong>Akun &amp; Hak Akses</strong> agar daftar staf
+                  divisi tampil.
+                </div>
+              ))}
+
+            {activePage === 'approval' && (
+              <ApprovalCenterView
+                role={accessProfile.role}
+                canApprove={canDo('approval', 'approve')}
+                canEditConfig={canDo('approval', 'edit')}
+                employees={state.employees}
+                divisions={state.divisions}
+                leaveRequests={scopedLeaveRequests}
+                overtimeRequests={scopedOvertimeRequests}
+                shiftSwapRequests={scopedShiftSwapRequests}
+                attendanceCorrections={scopedAttendanceCorrections}
+                expenseClaims={scopedExpenseClaims}
+                purchaseOrders={state.purchaseOrders ?? []}
+                workflows={activeApprovalWorkflows}
+                onSaveWorkflows={guardAction(
+                  'approval',
+                  'edit',
+                  handleSaveApprovalWorkflows,
+                  'mengubah alur approval berjenjang',
+                )}
+                onAction={handleUnifiedApprovalAction}
+              />
+            )}
+
             {activePage === 'jadwal' && (
               <ScheduleView
                 year={scheduleYear}
@@ -3198,11 +4338,12 @@ export default function App() {
                   setScheduleMonthIndex(m);
                 }}
                 companyName={state.company.name}
-                divisions={state.divisions}
-                employees={state.employees}
+                divisions={scopedDivisions}
+                employees={scopedEmployees}
                 schedules={state.schedules}
                 holidays={state.holidays}
                 shiftPresets={state.shiftRosterPresets}
+                workHourSettings={state.workHourSettings}
                 onSetCell={guardAction('jadwal', 'edit', handleSetCell, 'mengubah jadwal')}
                 onApplyBatchSchedule={guardAction(
                   'jadwal',
@@ -3292,6 +4433,7 @@ export default function App() {
                 toolLoans={state.toolLoans}
                 leaveRequests={state.leaveRequests}
                 geofenceSettings={state.geofenceSettings}
+                workHourSettings={state.workHourSettings}
                 announcements={state.announcements}
                 attendanceCorrections={state.attendanceCorrections}
                 payrollSettings={state.payrollSettings}
@@ -3314,6 +4456,7 @@ export default function App() {
                 holidays={state.holidays}
                 workTasks={state.workTasks}
                 toolsCatalog={state.toolsMaterialsCatalog}
+                inventoryTypes={resolvedInventoryTypes}
                 customersCatalog={state.customersCatalog}
                 taskPresets={state.taskRoutinePresets}
                 onUpdateCompany={guardAction(
@@ -3414,6 +4557,7 @@ export default function App() {
 
             {activePage === 'tool' && (
               <ToolsMaterialsView
+                companyName={state.company.name}
                 items={state.toolsMaterialsCatalog}
                 stockMovements={state.stockMovements}
                 employees={state.employees}
@@ -3423,19 +4567,19 @@ export default function App() {
                   'tool',
                   'create',
                   handleAddToolMaterial,
-                  'menambah tool/material',
+                  'menambah item inventory',
                 )}
                 onUpdateItem={guardAction(
                   'tool',
                   'edit',
                   handleUpdateToolMaterial,
-                  'mengubah tool/material',
+                  'mengubah item inventory',
                 )}
                 onDeleteItem={guardAction(
                   'tool',
                   'delete',
                   handleDeleteToolMaterial,
-                  'menghapus tool/material',
+                  'menghapus item inventory',
                 )}
                 onAdjustStock={guardAction(
                   'tool',
@@ -3459,8 +4603,33 @@ export default function App() {
                   'tool',
                   'create',
                   handleImportTools,
-                  'mengimpor tool/material',
+                  'mengimpor data inventory',
                 )}
+                onTransferWarehouse={guardAction(
+                  'tool',
+                  'edit',
+                  handleTransferWarehouseStock,
+                  'mentransfer stok antar gudang',
+                )}
+                warehouses={state.warehouses ?? []}
+                suppliers={state.suppliers ?? []}
+                purchaseOrders={state.purchaseOrders ?? []}
+                stockOpnames={state.stockOpnames ?? []}
+                inventoryTypes={resolvedInventoryTypes}
+                onAddInventoryType={guardAction('tool', 'create', handleAddInventoryType, 'menambah jenis inventory')}
+                onRenameInventoryType={guardAction('tool', 'edit', handleRenameInventoryType, 'mengubah jenis inventory')}
+                onDeleteInventoryType={guardAction('tool', 'delete', handleDeleteInventoryType, 'menghapus jenis inventory')}
+                onResetInventoryTypes={guardAction('tool', 'edit', handleResetInventoryTypes, 'mereset jenis inventory')}
+                onAddWarehouse={guardAction('tool', 'create', handleAddWarehouse, 'menambah gudang')}
+                onUpdateWarehouse={guardAction('tool', 'edit', handleUpdateWarehouse, 'mengubah gudang')}
+                onDeleteWarehouse={guardAction('tool', 'delete', handleDeleteWarehouse, 'menghapus gudang')}
+                onAddSupplier={guardAction('tool', 'create', handleAddSupplier, 'menambah supplier')}
+                onUpdateSupplier={guardAction('tool', 'edit', handleUpdateSupplier, 'mengubah supplier')}
+                onDeleteSupplier={guardAction('tool', 'delete', handleDeleteSupplier, 'menghapus supplier')}
+                onAddPurchaseOrder={guardAction('tool', 'create', handleAddPurchaseOrder, 'membuat PO')}
+                onUpdatePurchaseOrderStatus={guardAction('tool', 'edit', handleUpdatePurchaseOrderStatus, 'mengubah status PO')}
+                onDeletePurchaseOrder={guardAction('tool', 'delete', handleDeletePurchaseOrder, 'menghapus PO')}
+                onSubmitStockOpname={guardAction('tool', 'edit', handleSubmitStockOpname, 'menyimpan stock opname')}
                 canEdit={canDo('tool', 'edit')}
                 canExport={canDo('tool', 'export')}
               />
@@ -3624,6 +4793,7 @@ export default function App() {
                 canApprove={canDo('reimburse', 'approve')}
                 canDelete={canDo('reimburse', 'delete')}
                 canExport={canDo('reimburse', 'export')}
+                approvalWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'reimburse')}
               />
             )}
 
@@ -3750,11 +4920,12 @@ export default function App() {
               <OvertimeSwapView
                 role={accessProfile.role}
                 activeEmployeeId={accessProfile.employeeId}
-                divisions={state.divisions}
-                employees={state.employees}
+                divisions={scopedDivisions}
+                employees={scopedEmployees}
                 schedules={state.schedules}
-                overtimeRequests={state.overtimeRequests}
-                shiftSwapRequests={state.shiftSwapRequests}
+                workHourSettings={state.workHourSettings}
+                overtimeRequests={scopedOvertimeRequests}
+                shiftSwapRequests={scopedShiftSwapRequests}
                 onAddOvertime={handleAddOvertime}
                 onUpdateOvertimeStatus={handleUpdateOvertimeStatus}
                 onDeleteOvertime={handleDeleteOvertime}
@@ -3779,6 +4950,8 @@ export default function App() {
                   'lembur',
                   'delete',
                 )}
+                overtimeWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'lembur')}
+                shiftSwapWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'tukar_shift')}
               />
             )}
 
@@ -3825,6 +4998,12 @@ export default function App() {
                   'create',
                   handleAddDivision,
                   'menambah divisi',
+                )}
+                onLoadDefaultDivisions={guardAction(
+                  'struktur',
+                  'create',
+                  handleLoadDefaultDivisions,
+                  'memuat divisi default',
                 )}
                 onUpdateDivision={guardAction(
                   'struktur',
@@ -3885,9 +5064,9 @@ export default function App() {
 
             {activePage === 'karyawan' && (
               <EmployeesView
-                divisions={state.divisions}
-                employees={state.employees}
-                leaveRequests={state.leaveRequests}
+                divisions={scopedDivisions}
+                employees={scopedEmployees}
+                leaveRequests={scopedLeaveRequests}
                 onAddEmployee={guardAction(
                   'karyawan',
                   'create',
@@ -3906,6 +5085,9 @@ export default function App() {
                   handleDeleteEmployee,
                   'menghapus karyawan',
                 )}
+                onLoadDefaultDivisions={
+                  canDo('struktur', 'create') ? handleLoadDefaultDivisions : undefined
+                }
                 canCreate={canDo('karyawan', 'create')}
                 canEdit={canDo('karyawan', 'edit')}
                 canDelete={canDo('karyawan', 'delete')}
@@ -3915,22 +5097,23 @@ export default function App() {
 
             {activePage === 'cuti' && (
               <LeaveView
-                divisions={state.divisions}
-                employees={state.employees}
-                leaveRequests={state.leaveRequests}
+                divisions={scopedDivisions}
+                employees={scopedEmployees}
+                leaveRequests={scopedLeaveRequests}
                 onAddLeave={handleAddLeave}
                 onUpdateLeaveStatus={handleUpdateLeaveStatus}
                 onDeleteLeave={handleDeleteLeave}
                 canCreate={canDo('cuti', 'create')}
                 canApprove={canDo('cuti', 'approve')}
                 canDelete={canDo('cuti', 'delete')}
+                approvalWorkflow={getWorkflowForModule(activeApprovalWorkflows, 'cuti')}
               />
             )}
 
             {activePage === 'absensi' && (
               <AttendanceView
-                divisions={state.divisions}
-                employees={state.employees}
+                divisions={scopedDivisions}
+                employees={scopedEmployees}
                 schedules={state.schedules}
                 holidays={state.holidays}
                 attendance={state.attendance}
@@ -3968,7 +5151,9 @@ export default function App() {
                 )}
                 geofenceSettings={state.geofenceSettings}
                 onUpdateGeofenceSettings={handleUpdateGeofenceSettings}
-                attendanceCorrections={state.attendanceCorrections}
+                workHourSettings={state.workHourSettings}
+                onUpdateWorkHourSettings={handleUpdateWorkHourSettings}
+                attendanceCorrections={scopedAttendanceCorrections}
                 onUpdateCorrectionStatus={handleUpdateAttendanceCorrectionStatus}
                 onDeleteCorrection={handleDeleteAttendanceCorrection}
                 onImportAttendanceRecords={handleImportAttendanceRecords}

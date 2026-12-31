@@ -158,7 +158,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           )}
           <div className="min-w-0">
             <p className="text-xl font-extrabold tracking-tight text-white">
-              KelolaKerja
+              NetKerja
             </p>
             {company.name && company.name !== 'Nama Perusahaan' && (
               <p className="truncate text-xs text-blue-100/80">{company.name}</p>
@@ -172,7 +172,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               Operasional tim & SDM dalam satu ruang kerja.
             </h2>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-blue-100/85">
-              Kelola jadwal shift bulanan, tugas lapangan, absensi, cuti, lembur, dan hak akses peran dengan rapi dan terkendali.
+              Kelola jadwal shift NOC &amp; lapangan, tugas operasional, tiket SLA, inventory perangkat ISP, absensi, cuti, lembur, dan hak akses peran dalam satu sistem.
             </p>
           </div>
 
@@ -222,7 +222,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             )}
             <div>
               <p className="text-lg font-extrabold tracking-tight text-[#163A6C]">
-                KelolaKerja
+                NetKerja
               </p>
               {company.name && company.name !== 'Nama Perusahaan' && (
                 <p className="text-xs text-slate-500">{company.name}</p>
@@ -240,7 +240,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 )}
               </div>
               <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
-                {isSetupMode ? 'Buat Akun Admin Pertama' : 'Masuk ke KelolaKerja'}
+                {isSetupMode ? 'Buat Akun Admin Pertama' : 'Masuk ke NetKerja'}
               </h1>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
                 {isSetupMode

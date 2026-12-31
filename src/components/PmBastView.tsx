@@ -21,6 +21,7 @@ import {
   PmCheckResult,
   PmChecklistEntry,
   PmChecklistTemplate,
+  PmCounterpartySignerType,
   WorkTask,
 } from '../types';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
@@ -100,6 +101,9 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
   const [recChecklist, setRecChecklist] = useState<PmChecklistEntry[]>([]);
   const [recTechSig, setRecTechSig] = useState<string | undefined>(undefined);
   const [recCustSig, setRecCustSig] = useState<string | undefined>(undefined);
+  const [recCustSignerType, setRecCustSignerType] =
+    useState<PmCounterpartySignerType>('customer');
+  const [recCustSignerEmpId, setRecCustSignerEmpId] = useState('');
 
   // Print preview modal
   const [previewRec, setPreviewRec] = useState<PmBastRecord | null>(null);
@@ -123,6 +127,39 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
     divisions.forEach((d) => m.set(d.id, d));
     return m;
   }, [divisions]);
+
+  const divisionHeadIds = useMemo(() => {
+    const s = new Set<string>();
+    divisions.forEach((d) => {
+      if (d.headEmployeeId) s.add(d.headEmployeeId);
+    });
+    return s;
+  }, [divisions]);
+
+  const leaderOptions = useMemo(() => {
+    const active = employees.filter((e) => e.status === 'Aktif');
+    const selectedDivHeadId = divisionMap.get(recDivisionId)?.headEmployeeId || '';
+    const isLeaderRole = (emp: Employee) =>
+      emp.id === selectedDivHeadId ||
+      divisionHeadIds.has(emp.id) ||
+      emp.appRole === 'Supervisor' ||
+      emp.appRole === 'Admin' ||
+      /leader|lead|supervisor|spv|kepala|head|manager|manajer|koordinator|koor/i.test(
+        emp.position || '',
+      );
+    const sortBySelectedDiv = (a: Employee, b: Employee) => {
+      const aHead = a.id === selectedDivHeadId ? 0 : 1;
+      const bHead = b.id === selectedDivHeadId ? 0 : 1;
+      if (aHead !== bHead) return aHead - bHead;
+      const aSameDiv = a.divisionId === recDivisionId ? 0 : 1;
+      const bSameDiv = b.divisionId === recDivisionId ? 0 : 1;
+      if (aSameDiv !== bSameDiv) return aSameDiv - bSameDiv;
+      return a.name.localeCompare(b.name);
+    };
+    const priority = active.filter(isLeaderRole).sort(sortBySelectedDiv);
+    const others = active.filter((e) => !isLeaderRole(e)).sort(sortBySelectedDiv);
+    return { priority, others };
+  }, [employees, divisionMap, divisionHeadIds, recDivisionId]);
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -184,6 +221,8 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
     setRecStatus('Draft');
     setRecTechSig(undefined);
     setRecCustSig(undefined);
+    setRecCustSignerType('customer');
+    setRecCustSignerEmpId('');
     if (templates[0]) {
       setRecTemplateId(templates[0].id);
       setRecAssetType(templates[0].assetType);
@@ -219,6 +258,8 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
     setRecChecklist(rec.checklist.map((c) => ({ ...c })));
     setRecTechSig(rec.techSignatureDataUrl);
     setRecCustSig(rec.customerSignatureDataUrl);
+    setRecCustSignerType(rec.counterpartySignerType || 'customer');
+    setRecCustSignerEmpId(rec.counterpartySignerEmployeeId || '');
     setRecModalOpen(true);
   };
 
@@ -258,6 +299,11 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
         ? editingRec?.signedAt || new Date().toISOString()
         : undefined;
 
+    const chosenLeader =
+      recCustSignerType === 'leader' && recCustSignerEmpId
+        ? employeeMap.get(recCustSignerEmpId)
+        : undefined;
+
     const payload = {
       date: recDate,
       templateId: recTemplateId || undefined,
@@ -274,6 +320,13 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
       status: recStatus,
       techSignatureDataUrl: recTechSig,
       customerSignatureDataUrl: recCustSig,
+      counterpartySignerType: recCustSignerType,
+      counterpartySignerEmployeeId:
+        recCustSignerType === 'leader' ? recCustSignerEmpId || undefined : undefined,
+      counterpartySignerName:
+        recCustSignerType === 'leader' ? chosenLeader?.name : undefined,
+      counterpartySignerTitle:
+        recCustSignerType === 'leader' ? chosenLeader?.position : undefined,
       signedAt,
     };
 
@@ -338,6 +391,10 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
       'Jenis Aset': r.assetType,
       Pelanggan: r.customerName || '-',
       'PIC Pelanggan': r.customerPic || '-',
+      'Penandatangan Pihak Kedua':
+        r.counterpartySignerType === 'leader'
+          ? `Leader / Supervisi Divisi (${r.counterpartySignerName || employeeMap.get(r.counterpartySignerEmployeeId || '')?.name || '-'})`
+          : `Pelanggan / PIC (${r.customerPic || '-'})`,
       Lokasi: r.location || '-',
       Teknisi: r.technicianIds.map((id) => employeeMap.get(id)?.name || id).join(', ') || '-',
       'Item Baik': r.checklist.filter((c) => c.result === 'Baik').length,
@@ -958,16 +1015,85 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
 
               {/* Digital Signatures */}
               <div className="grid grid-cols-1 gap-4 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
-                <SignatureCanvas
-                  label="Tanda Tangan Teknisi"
-                  initialDataUrl={recTechSig}
-                  onChange={setRecTechSig}
-                />
-                <SignatureCanvas
-                  label="Tanda Tangan Pelanggan / PIC"
-                  initialDataUrl={recCustSig}
-                  onChange={setRecCustSig}
-                />
+                <div className="flex flex-col justify-end">
+                  <SignatureCanvas
+                    label="Tanda Tangan Teknisi"
+                    initialDataUrl={recTechSig}
+                    onChange={setRecTechSig}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-bold text-slate-700">
+                        Penandatangan Pihak Kedua
+                      </span>
+                      <select
+                        value={recCustSignerType}
+                        onChange={(e) => {
+                          const next = e.target.value as PmCounterpartySignerType;
+                          setRecCustSignerType(next);
+                          if (next === 'leader' && !recCustSignerEmpId) {
+                            const headId = divisionMap.get(recDivisionId)?.headEmployeeId;
+                            if (headId && employeeMap.get(headId)?.status === 'Aktif') {
+                              setRecCustSignerEmpId(headId);
+                            }
+                          }
+                        }}
+                        className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none"
+                      >
+                        <option value="customer">Pelanggan / PIC</option>
+                        <option value="leader">Leader / Supervisi Divisi</option>
+                      </select>
+                    </label>
+                    {recCustSignerType === 'leader' && (
+                      <label className="block">
+                        <span className="mb-1 block text-[11px] font-bold text-slate-700">
+                          Pilih Leader / Supervisi
+                        </span>
+                        <select
+                          value={recCustSignerEmpId}
+                          onChange={(e) => setRecCustSignerEmpId(e.target.value)}
+                          className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800 focus:border-[#163A6C] focus:outline-none"
+                        >
+                          <option value="">-- Pilih Leader / Supervisi Divisi --</option>
+                          {leaderOptions.priority.length > 0 && (
+                            <optgroup label="Kepala Divisi / Leader / Supervisor">
+                              {leaderOptions.priority.map((emp) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.name}
+                                  {emp.position ? ` — ${emp.position}` : ''}
+                                  {divisionMap.get(emp.divisionId)?.name
+                                    ? ` (${divisionMap.get(emp.divisionId)?.name})`
+                                    : ''}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {leaderOptions.others.length > 0 && (
+                            <optgroup label="Karyawan Aktif Lainnya">
+                              {leaderOptions.others.map((emp) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.name}
+                                  {emp.position ? ` — ${emp.position}` : ''}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                  <SignatureCanvas
+                    label={
+                      recCustSignerType === 'leader'
+                        ? 'Tanda Tangan Leader / Supervisi Divisi'
+                        : 'Tanda Tangan Pelanggan / PIC'
+                    }
+                    initialDataUrl={recCustSig}
+                    onChange={setRecCustSig}
+                  />
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
@@ -1206,21 +1332,52 @@ export const PmBastView: React.FC<PmBastViewProps> = ({
                   </p>
                 </div>
                 <div>
-                  <p className="font-bold text-slate-700">PIC / Perwakilan Pelanggan</p>
+                  <p className="font-bold text-slate-700">
+                    {previewRec.counterpartySignerType === 'leader'
+                      ? 'Leader / Supervisi Divisi'
+                      : 'PIC / Perwakilan Pelanggan'}
+                  </p>
                   <div className="my-2 flex h-24 items-center justify-center rounded border border-slate-200 bg-white">
                     {isSafeImageDataUrl(previewRec.customerSignatureDataUrl) ? (
                       <img
                         src={previewRec.customerSignatureDataUrl}
-                        alt="Tanda tangan pelanggan"
+                        alt={
+                          previewRec.counterpartySignerType === 'leader'
+                            ? 'Tanda tangan leader / supervisi divisi'
+                            : 'Tanda tangan pelanggan'
+                        }
                         className="max-h-20 object-contain"
                       />
                     ) : (
                       <span className="text-[10px] text-slate-400">Belum ditandatangani</span>
                     )}
                   </div>
-                  <p className="border-t border-slate-400 pt-1 font-semibold">
-                    {previewRec.customerPic || '( ........................ )'}
-                  </p>
+                  {(() => {
+                    if (previewRec.counterpartySignerType === 'leader') {
+                      const leaderEmp = previewRec.counterpartySignerEmployeeId
+                        ? employeeMap.get(previewRec.counterpartySignerEmployeeId)
+                        : undefined;
+                      const leaderName =
+                        previewRec.counterpartySignerName || leaderEmp?.name || '';
+                      const leaderTitle =
+                        previewRec.counterpartySignerTitle || leaderEmp?.position || '';
+                      return (
+                        <div className="border-t border-slate-400 pt-1">
+                          <p className="font-semibold">
+                            {leaderName || '( ........................ )'}
+                          </p>
+                          {leaderTitle && (
+                            <p className="text-[10px] text-slate-500">{leaderTitle}</p>
+                          )}
+                        </div>
+                      );
+                    }
+                    return (
+                      <p className="border-t border-slate-400 pt-1 font-semibold">
+                        {previewRec.customerPic || '( ........................ )'}
+                      </p>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

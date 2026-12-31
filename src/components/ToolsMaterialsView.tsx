@@ -1,5 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Check,
   Download,
   FileSpreadsheet,
   History,
@@ -7,7 +10,11 @@ import {
   Pencil,
   Plus,
   Printer,
+  QrCode,
+  RotateCcw,
   Search,
+  Sparkles,
+  Tags,
   Trash2,
   Upload,
   Wrench,
@@ -15,14 +22,20 @@ import {
 } from 'lucide-react';
 import {
   Employee,
+  PurchaseOrder,
+  PurchaseOrderStatus,
   StockMovement,
   StockMovementType,
+  StockOpnameRecord,
+  Supplier,
   ToolLoan,
   ToolMaterialItem,
   ToolMaterialType,
+  Warehouse,
   WorkTask,
 } from '../types';
 import { downloadCSV, formatDisplayDateID } from '../utils/date';
+import { formatRupiah } from '../utils/payroll';
 import {
   downloadToolsTemplate,
   exportStockMovementsToExcel,
@@ -30,15 +43,31 @@ import {
   parseToolsExcelFile,
 } from '../utils/masterExcel';
 import { getMinStockThreshold, isLowStock, isOutOfStock } from '../utils/toolUsage';
+import {
+  getInventoryTypePrefix,
+  getInventoryTypeStyle,
+  getSuggestedUnitForType,
+  isAssetServiceType,
+  resolveInventoryTypes,
+} from '../utils/inventoryTypes';
 import { ToolLoansPanel } from './ToolLoansPanel';
 import { ToolAssetsPanel } from './ToolAssetsPanel';
+import { InventoryLabelModal } from './InventoryLabelModal';
+import { InventoryWarehousesSuppliersPanel } from './InventoryWarehousesSuppliersPanel';
+import { InventoryPurchaseOrdersPanel } from './InventoryPurchaseOrdersPanel';
+import { InventoryStockOpnamePanel } from './InventoryStockOpnamePanel';
 
 interface ToolsMaterialsViewProps {
+  companyName?: string;
   items: ToolMaterialItem[];
   stockMovements: StockMovement[];
   employees: Employee[];
   workTasks: WorkTask[];
   toolLoans: ToolLoan[];
+  warehouses?: Warehouse[];
+  suppliers?: Supplier[];
+  purchaseOrders?: PurchaseOrder[];
+  stockOpnames?: StockOpnameRecord[];
   onAddItem: (item: Omit<ToolMaterialItem, 'id'>) => void;
   onUpdateItem: (item: ToolMaterialItem) => void;
   onDeleteItem: (itemId: string) => void;
@@ -49,24 +78,43 @@ interface ToolsMaterialsViewProps {
     source: string,
     note: string,
   ) => void;
+  onTransferWarehouse?: (
+    itemId: string,
+    targetWarehouseId: string,
+    qty: number,
+    date: string,
+    note: string,
+  ) => void;
   onBorrowTool: (loan: Omit<ToolLoan, 'id' | 'status' | 'createdAt'>) => void;
   onReturnTool: (loanId: string, returnDate: string, conditionNote: string) => void;
   onImportItems: (
     items: Array<Omit<ToolMaterialItem, 'id'>>,
     mode: 'append' | 'replace',
   ) => void;
+  onAddWarehouse?: (wh: Omit<Warehouse, 'id'>) => void;
+  onUpdateWarehouse?: (wh: Warehouse) => void;
+  onDeleteWarehouse?: (id: string) => void;
+  onAddSupplier?: (sup: Omit<Supplier, 'id'>) => void;
+  onUpdateSupplier?: (sup: Supplier) => void;
+  onDeleteSupplier?: (id: string) => void;
+  onAddPurchaseOrder?: (
+    po: Omit<PurchaseOrder, 'id' | 'poNumber' | 'createdAt' | 'status'>,
+  ) => void;
+  onUpdatePurchaseOrderStatus?: (poId: string, status: PurchaseOrderStatus) => void;
+  onDeletePurchaseOrder?: (poId: string) => void;
+  onSubmitStockOpname?: (
+    payload: Omit<StockOpnameRecord, 'id' | 'opnameNumber' | 'createdAt'>,
+  ) => void;
+  inventoryTypes?: string[];
+  onAddInventoryType?: (label: string) => void;
+  onRenameInventoryType?: (oldLabel: string, newLabel: string) => void;
+  onDeleteInventoryType?: (label: string) => void;
+  onResetInventoryTypes?: () => void;
   canEdit?: boolean;
   canExport?: boolean;
 }
 
-const ITEM_TYPES: ToolMaterialType[] = ['Tool', 'Material'];
-
-const TYPE_STYLE: Record<ToolMaterialType, string> = {
-  Tool: 'bg-blue-50 text-blue-800 border-blue-200',
-  Material: 'bg-amber-50 text-amber-900 border-amber-200',
-};
-
-const UNIT_SUGGESTIONS = ['Unit', 'Pcs', 'Set', 'Meter', 'Roll', 'Box', 'Kg', 'Liter', 'Batang'];
+const UNIT_SUGGESTIONS = ['Unit', 'Pcs', 'Set', 'Meter', 'Roll', 'Box', 'Core', 'Kg', 'Liter', 'Batang'];
 
 function getTodayISO(): string {
   const now = new Date();
@@ -77,26 +125,81 @@ function getTodayISO(): string {
 }
 
 export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
+  companyName = '',
   items,
   stockMovements,
   employees,
   workTasks,
   toolLoans,
+  warehouses = [],
+  suppliers = [],
+  purchaseOrders = [],
+  stockOpnames = [],
   onAddItem,
   onUpdateItem,
   onDeleteItem,
   onAdjustStock,
+  onTransferWarehouse,
   onBorrowTool,
   onReturnTool,
   onImportItems,
+  onAddWarehouse,
+  onUpdateWarehouse,
+  onDeleteWarehouse,
+  onAddSupplier,
+  onUpdateSupplier,
+  onDeleteSupplier,
+  onAddPurchaseOrder,
+  onUpdatePurchaseOrderStatus,
+  onDeletePurchaseOrder,
+  onSubmitStockOpname,
+  inventoryTypes,
+  onAddInventoryType,
+  onRenameInventoryType,
+  onDeleteInventoryType,
+  onResetInventoryTypes,
   canEdit = true,
   canExport = true,
 }) => {
   const todayISO = useMemo(() => getTodayISO(), []);
-  const [activeTab, setActiveTab] = useState<'catalog' | 'loans' | 'assets'>('catalog');
+  const allTypes = useMemo(
+    () => resolveInventoryTypes(inventoryTypes, items),
+    [inventoryTypes, items],
+  );
+  const typeCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const it of items) {
+      map.set(it.type, (map.get(it.type) ?? 0) + 1);
+    }
+    return map;
+  }, [items]);
+
+  const [activeTab, setActiveTab] = useState<
+    'catalog' | 'warehouses' | 'po' | 'opname' | 'loans' | 'assets'
+  >('catalog');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | ToolMaterialType>('all');
+  const [filterWarehouse, setFilterWarehouse] = useState('all');
+  const [filterStockStatus, setFilterStockStatus] = useState<'all' | 'ok' | 'low' | 'out'>('all');
+  const [labelItem, setLabelItem] = useState<ToolMaterialItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [poPrefillKey, setPoPrefillKey] = useState(0);
+
+  // Manage custom inventory types modal
+  const [typesModalOpen, setTypesModalOpen] = useState(false);
+  const [newTypeName, setNewTypeName] = useState('');
+  const [editingTypeOld, setEditingTypeOld] = useState<string | null>(null);
+  const [editingTypeVal, setEditingTypeVal] = useState('');
+  const [inlineCustomTypeOpen, setInlineCustomTypeOpen] = useState(false);
+  const [inlineCustomTypeVal, setInlineCustomTypeVal] = useState('');
+
+  // Transfer warehouse modal state
+  const [transferItem, setTransferItem] = useState<ToolMaterialItem | null>(null);
+  const [transferTargetWhId, setTransferTargetWhId] = useState('');
+  const [transferQty, setTransferQty] = useState('1');
+  const [transferDate, setTransferDate] = useState(todayISO);
+  const [transferNote, setTransferNote] = useState('');
+  const [transferError, setTransferError] = useState('');
 
   // Inline quick-add row state
   const [quickCode, setQuickCode] = useState('');
@@ -116,6 +219,10 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   const [formUnit, setFormUnit] = useState('Unit');
   const [formStock, setFormStock] = useState('1');
   const [formMinStock, setFormMinStock] = useState('2');
+  const [formUnitPrice, setFormUnitPrice] = useState('0');
+  const [formWarehouseId, setFormWarehouseId] = useState('');
+  const [formSerialNumber, setFormSerialNumber] = useState('');
+  const [formBarcode, setFormBarcode] = useState('');
   const [formNote, setFormNote] = useState('');
   const [formError, setFormError] = useState('');
 
@@ -195,7 +302,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     if (!file) return;
     setImportError('');
     setImportFileName(file.name);
-    const res = await parseToolsExcelFile(file);
+    const res = await parseToolsExcelFile(file, warehouses);
     if (res.error) {
       setImportItems([]);
       setImportSkipped(res.skippedCount);
@@ -213,17 +320,31 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setImportOpen(false);
   };
 
+  const warehouseMap = useMemo(() => {
+    const m = new Map<string, Warehouse>();
+    warehouses.forEach((w) => m.set(w.id, w));
+    return m;
+  }, [warehouses]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items
       .filter((item) => {
         if (filterType !== 'all' && item.type !== filterType) return false;
+        if (filterWarehouse !== 'all' && item.warehouseId !== filterWarehouse) return false;
+        if (filterStockStatus === 'out' && !isOutOfStock(item)) return false;
+        if (filterStockStatus === 'low' && !isLowStock(item)) return false;
+        if (filterStockStatus === 'ok' && (isOutOfStock(item) || isLowStock(item))) return false;
         if (!q) return true;
+        const whName = item.warehouseId ? (warehouseMap.get(item.warehouseId)?.name ?? '') : '';
         return (
           item.name.toLowerCase().includes(q) ||
           item.code.toLowerCase().includes(q) ||
           item.unit.toLowerCase().includes(q) ||
-          item.note.toLowerCase().includes(q)
+          item.note.toLowerCase().includes(q) ||
+          (item.serialNumber ?? '').toLowerCase().includes(q) ||
+          (item.barcode ?? '').toLowerCase().includes(q) ||
+          whName.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {
@@ -231,21 +352,79 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
         if (typeCmp !== 0) return typeCmp;
         return a.name.localeCompare(b.name);
       });
-  }, [items, searchQuery, filterType]);
+  }, [items, searchQuery, filterType, filterWarehouse, filterStockStatus, warehouseMap]);
+
+  const filteredTotalValue = useMemo(
+    () =>
+      filteredItems.reduce(
+        (sum, i) => sum + (Number(i.stock) || 0) * (Number(i.unitPrice) || 0),
+        0,
+      ),
+    [filteredItems],
+  );
+
+  const openTransferModal = (item: ToolMaterialItem) => {
+    const otherWh = warehouses.find((w) => w.id !== item.warehouseId);
+    setTransferItem(item);
+    setTransferTargetWhId(otherWh?.id ?? '');
+    setTransferQty(String(item.stock));
+    setTransferDate(todayISO);
+    setTransferNote('');
+    setTransferError('');
+  };
+
+  const handleSubmitTransfer = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferItem || !onTransferWarehouse) return;
+    if (!transferTargetWhId) {
+      setTransferError('Pilih gudang tujuan.');
+      return;
+    }
+    const qty = Math.round((Number(transferQty) || 0) * 100) / 100;
+    if (transferItem.stock > 0 && (qty <= 0 || qty > transferItem.stock)) {
+      setTransferError(`Jumlah transfer harus antara 1 sampai ${transferItem.stock}.`);
+      return;
+    }
+    onTransferWarehouse(transferItem.id, transferTargetWhId, qty, transferDate, transferNote);
+    setTransferItem(null);
+  };
+
+  const handleGenerateBarcode = () => {
+    const prefix = (formCode.trim() || getInventoryTypePrefix(formType))
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 6);
+    const rand = String(Math.floor(100000 + Math.random() * 900000));
+    setFormBarcode(`${prefix}-${rand}`);
+  };
+
+  const handleAddCustomTypeInline = () => {
+    const clean = inlineCustomTypeVal.trim();
+    if (!clean) return;
+    if (onAddInventoryType) {
+      onAddInventoryType(clean);
+    }
+    setFormType(clean);
+    setInlineCustomTypeVal('');
+    setInlineCustomTypeOpen(false);
+  };
 
   const stats = useMemo(() => {
     const total = items.length;
-    const tools = items.filter((i) => i.type === 'Tool').length;
-    const materials = items.filter((i) => i.type === 'Material').length;
+    const activeTypesCount = new Set(items.map((i) => i.type)).size;
     const lowStock = items.filter((i) => isLowStock(i)).length;
     const outOfStock = items.filter((i) => isOutOfStock(i)).length;
-    return { total, tools, materials, lowStock, outOfStock };
+    const totalValue = items.reduce(
+      (sum, i) => sum + (Number(i.stock) || 0) * (Number(i.unitPrice) || 0),
+      0,
+    );
+    return { total, activeTypesCount, lowStock, outOfStock, totalValue };
   }, [items]);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickName.trim()) {
-      setQuickError('Nama tool/material wajib diisi.');
+      setQuickError('Nama item wajib diisi.');
       return;
     }
     const parsedStock = Math.max(0, Number(quickStock) || 0);
@@ -253,13 +432,14 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       code: quickCode.trim().toUpperCase(),
       name: quickName.trim(),
       type: quickType,
-      unit: quickUnit.trim() || 'Unit',
+      unit: quickUnit.trim() || getSuggestedUnitForType(quickType),
       stock: parsedStock,
+      warehouseId: filterWarehouse !== 'all' ? filterWarehouse : warehouses[0]?.id,
       note: quickNote.trim(),
     });
     setQuickCode('');
     setQuickName('');
-    setQuickUnit(quickType === 'Tool' ? 'Unit' : 'Pcs');
+    setQuickUnit(getSuggestedUnitForType(quickType));
     setQuickStock('1');
     setQuickNote('');
     setQuickError('');
@@ -269,10 +449,17 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setEditingItem(null);
     setFormCode('');
     setFormName('');
-    setFormType('Tool');
-    setFormUnit('Unit');
+    const initialType = filterType !== 'all' ? filterType : (allTypes[0] ?? 'Tool');
+    setFormType(initialType);
+    setFormUnit(getSuggestedUnitForType(initialType));
+    setInlineCustomTypeOpen(false);
+    setInlineCustomTypeVal('');
     setFormStock('1');
     setFormMinStock('2');
+    setFormUnitPrice('0');
+    setFormWarehouseId(warehouses[0]?.id ?? '');
+    setFormSerialNumber('');
+    setFormBarcode('');
     setFormNote('');
     setFormError('');
     setModalOpen(true);
@@ -286,6 +473,10 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setFormUnit(item.unit);
     setFormStock(String(item.stock));
     setFormMinStock(String(getMinStockThreshold(item)));
+    setFormUnitPrice(String(item.unitPrice ?? 0));
+    setFormWarehouseId(item.warehouseId ?? '');
+    setFormSerialNumber(item.serialNumber ?? '');
+    setFormBarcode(item.barcode ?? '');
     setFormNote(item.note);
     setFormError('');
     setModalOpen(true);
@@ -304,6 +495,10 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       unit: formUnit.trim() || 'Unit',
       stock: Math.max(0, Number(formStock) || 0),
       minStock: Math.max(0, Math.round(Number(formMinStock) || 0)),
+      unitPrice: Math.max(0, Number(formUnitPrice) || 0),
+      warehouseId: formWarehouseId || undefined,
+      serialNumber: formSerialNumber.trim() || undefined,
+      barcode: formBarcode.trim() || undefined,
       note: formNote.trim(),
     };
     if (editingItem) {
@@ -318,24 +513,38 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     const header = [
       'No',
       'Kode',
+      'Barcode',
+      'Serial Number',
       'Nama Tool / Material',
       'Jenis',
+      'Gudang',
       'Satuan',
       'Stok',
       'Batas Min',
+      'Harga Satuan',
+      'Nilai Stok',
       'Keterangan',
     ];
-    const rows = filteredItems.map((item, idx) => [
-      String(idx + 1),
-      item.code || '-',
-      item.name,
-      item.type,
-      item.unit,
-      String(item.stock),
-      String(getMinStockThreshold(item)),
-      item.note || '-',
-    ]);
-    downloadCSV(`master-tool-material-${todayISO}.csv`, [header, ...rows]);
+    const rows = filteredItems.map((item, idx) => {
+      const price = Number(item.unitPrice) || 0;
+      const whName = item.warehouseId ? (warehouseMap.get(item.warehouseId)?.name ?? '-') : '-';
+      return [
+        String(idx + 1),
+        item.code || '-',
+        item.barcode || '-',
+        item.serialNumber || '-',
+        item.name,
+        item.type,
+        whName,
+        item.unit,
+        String(item.stock),
+        String(getMinStockThreshold(item)),
+        String(price),
+        String(Math.round(price * item.stock)),
+        item.note || '-',
+      ];
+    });
+    downloadCSV(`inventory-aset-${todayISO}.csv`, [header, ...rows]);
   };
 
   const activeLoanCount = toolLoans.filter((l) => l.status === 'Dipinjam').length;
@@ -343,7 +552,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     const now = new Date();
     const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     return items.filter((i) => {
-      if (i.type !== 'Tool') return false;
+      if (!isAssetServiceType(i.type)) return false;
       if (i.condition === 'Perlu Servis' || i.condition === 'Rusak') return true;
       if (i.nextServiceDate && /^\d{4}-\d{2}-\d{2}$/.test(i.nextServiceDate)) {
         const [y, m, d] = i.nextServiceDate.split('-').map(Number);
@@ -362,13 +571,13 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
         ))}
       </datalist>
 
-      {/* Top Mode Switch: Catalog vs Tool Loans vs Assets */}
+      {/* Top Mode Switch: Inventory modules */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        <div className="inline-flex flex-wrap gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
           <button
             type="button"
             onClick={() => setActiveTab('catalog')}
-            className={`h-8 rounded-lg px-4 text-xs font-bold transition-colors cursor-pointer ${
+            className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'catalog'
                 ? 'bg-[#163A6C] text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -378,31 +587,115 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('warehouses')}
+            className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'warehouses'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            Gudang &amp; Supplier ({warehouses.length}/{suppliers.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('po')}
+            className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'po'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            PO &amp; Barang Masuk ({purchaseOrders.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('opname')}
+            className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'opname'
+                ? 'bg-[#163A6C] text-white'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            Stock Opname ({stockOpnames.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('loans')}
-            className={`h-8 rounded-lg px-4 text-xs font-bold transition-colors cursor-pointer ${
+            className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'loans'
                 ? 'bg-[#163A6C] text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            Peminjaman Alat ({activeLoanCount})
+            Peminjaman ({activeLoanCount})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('assets')}
-            className={`h-8 rounded-lg px-4 text-xs font-bold transition-colors cursor-pointer ${
+            className={`h-8 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'assets'
                 ? 'bg-[#163A6C] text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            Aset &amp; Jadwal Servis
+            Aset &amp; Servis
             {assetAttentionCount > 0 ? ` (${assetAttentionCount})` : ''}
           </button>
         </div>
       </div>
 
-      {activeTab === 'loans' ? (
+      {activeTab === 'warehouses' &&
+      onAddWarehouse &&
+      onUpdateWarehouse &&
+      onDeleteWarehouse &&
+      onAddSupplier &&
+      onUpdateSupplier &&
+      onDeleteSupplier ? (
+        <InventoryWarehousesSuppliersPanel
+          items={items}
+          warehouses={warehouses}
+          suppliers={suppliers}
+          purchaseOrders={purchaseOrders}
+          onAddWarehouse={onAddWarehouse}
+          onUpdateWarehouse={onUpdateWarehouse}
+          onDeleteWarehouse={onDeleteWarehouse}
+          onAddSupplier={onAddSupplier}
+          onUpdateSupplier={onUpdateSupplier}
+          onDeleteSupplier={onDeleteSupplier}
+          onViewWarehouseInCatalog={(whId) => {
+            setFilterWarehouse(whId);
+            setActiveTab('catalog');
+          }}
+          canEdit={canEdit}
+        />
+      ) : activeTab === 'po' &&
+        onAddPurchaseOrder &&
+        onUpdatePurchaseOrderStatus &&
+        onDeletePurchaseOrder ? (
+        <InventoryPurchaseOrdersPanel
+          companyName={companyName}
+          items={items}
+          warehouses={warehouses}
+          suppliers={suppliers}
+          purchaseOrders={purchaseOrders}
+          autoPrefillLowStockKey={poPrefillKey}
+          onAddPurchaseOrder={onAddPurchaseOrder}
+          onUpdateStatus={onUpdatePurchaseOrderStatus}
+          onDeletePurchaseOrder={onDeletePurchaseOrder}
+          canEdit={canEdit}
+          canExport={canExport}
+        />
+      ) : activeTab === 'opname' && onSubmitStockOpname ? (
+        <InventoryStockOpnamePanel
+          companyName={companyName}
+          items={items}
+          warehouses={warehouses}
+          stockOpnames={stockOpnames}
+          onSubmitOpname={onSubmitStockOpname}
+          canEdit={canEdit}
+          canExport={canExport}
+        />
+      ) : activeTab === 'loans' ? (
         <ToolLoansPanel
           tools={items}
           employees={employees}
@@ -428,13 +721,15 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
         </span>
         <span aria-hidden="true" className="text-slate-300">·</span>
         <span>
-          <strong className="font-semibold text-blue-700 tabular-nums">{stats.tools}</strong>{' '}
-          tool
+          <strong className="font-semibold text-[#163A6C] tabular-nums">{allTypes.length}</strong>{' '}
+          jenis kategori ({stats.activeTypesCount} terpakai)
         </span>
         <span aria-hidden="true" className="text-slate-300">·</span>
         <span>
-          <strong className="font-semibold text-amber-700 tabular-nums">{stats.materials}</strong>{' '}
-          material
+          Nilai Persediaan:{' '}
+          <strong className="font-mono font-bold text-emerald-700 tabular-nums">
+            {formatRupiah(stats.totalValue)}
+          </strong>
         </span>
         {(stats.lowStock > 0 || stats.outOfStock > 0) && (
           <>
@@ -444,12 +739,21 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
               {stats.outOfStock > 0 && stats.lowStock > 0 ? ', ' : ''}
               {stats.lowStock > 0 ? `${stats.lowStock} menipis` : ''}
             </span>
+            {canEdit && onAddPurchaseOrder && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('po');
+                  setPoPrefillKey((k) => k + 1);
+                }}
+                className="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              >
+                <AlertTriangle className="h-3 w-3" />
+                Buat PO Stok Menipis
+              </button>
+            )}
           </>
         )}
-        <span aria-hidden="true" className="text-slate-300">·</span>
-        <span className="text-slate-500">
-          Otomatis terhubung dengan jumlah pemakaian stok di Jadwal Pekerjaan
-        </span>
       </div>
 
       {/* Controls Bar */}
@@ -461,27 +765,70 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari kode, nama tool/material, atau satuan..."
+              placeholder="Cari kode, barcode, SN, nama, atau gudang..."
               className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
             />
           </div>
 
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-            {(['all', 'Tool', 'Material'] as const).map((t) => (
+          <div className="flex items-center gap-1.5">
+            <select
+              value={filterType}
+              onChange={(e) => setFilterType(e.target.value)}
+              aria-label="Filter Jenis Item"
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-[#163A6C] focus:outline-none"
+            >
+              <option value="all">Semua Jenis ({items.length})</option>
+              {allTypes.map((t) => (
+                <option key={t} value={t}>
+                  {t} ({typeCounts.get(t) ?? 0})
+                </option>
+              ))}
+            </select>
+            {canEdit && onAddInventoryType && (
               <button
-                key={t}
                 type="button"
-                onClick={() => setFilterType(t)}
-                className={`h-8 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  filterType === t
-                    ? 'bg-white text-[#163A6C] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                onClick={() => {
+                  setNewTypeName('');
+                  setEditingTypeOld(null);
+                  setTypesModalOpen(true);
+                }}
+                title="Tambah atau kelola jenis kategori ISP / custom"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-[#163A6C] hover:bg-blue-50 whitespace-nowrap cursor-pointer"
               >
-                {t === 'all' ? 'Semua' : t}
+                <Tags className="h-3.5 w-3.5" />
+                Kelola Jenis
               </button>
-            ))}
+            )}
           </div>
+
+          {warehouses.length > 0 && (
+            <select
+              value={filterWarehouse}
+              onChange={(e) => setFilterWarehouse(e.target.value)}
+              aria-label="Filter Gudang"
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-[#163A6C] focus:outline-none"
+            >
+              <option value="all">Semua Gudang</option>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.code} · {w.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            value={filterStockStatus}
+            onChange={(e) =>
+              setFilterStockStatus(e.target.value as 'all' | 'ok' | 'low' | 'out')
+            }
+            aria-label="Filter Status Stok"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-[#163A6C] focus:outline-none"
+          >
+            <option value="all">Semua Status Stok</option>
+            <option value="ok">Stok Aman</option>
+            <option value="low">Stok Menipis</option>
+            <option value="out">Stok Habis</option>
+          </select>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -508,7 +855,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           <button
             type="button"
             disabled={filteredItems.length === 0}
-            onClick={() => exportToolsToExcel(filteredItems)}
+            onClick={() => exportToolsToExcel(filteredItems, warehouses)}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap cursor-pointer"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
@@ -546,10 +893,10 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       <section className="print-container rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="mb-3 text-center">
           <h2 className="text-center text-base font-extrabold tracking-wide text-black sm:text-lg">
-            MASTER DATA TOOL &amp; MATERIAL
+            MASTER DATA INVENTORY &amp; ASET
           </h2>
           <p className="text-[11px] text-slate-500">
-            Isi baris paling bawah untuk tambah cepat. Seluruh item di sini dapat langsung dipilih di menu <strong>Jadwal Pekerjaan</strong>.
+            Isi baris paling bawah untuk tambah cepat. Seluruh item di sini terhubung ke <strong>Gudang</strong>, <strong>PO</strong>, <strong>Stock Opname</strong>, dan <strong>Jadwal Pekerjaan</strong>.
           </p>
         </div>
 
@@ -606,12 +953,30 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                       <td className="border border-black px-2 py-2 text-center font-mono text-[11px] font-semibold text-slate-700">
                         {item.code || <span className="text-slate-400">-</span>}
                       </td>
-                      <td className="border border-black px-3 py-2 break-words whitespace-normal font-bold text-slate-900">
-                        {item.name}
+                      <td className="border border-black px-3 py-2 break-words whitespace-normal">
+                        <p className="font-bold text-slate-900">{item.name}</p>
+                        <div className="mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] font-medium text-slate-500">
+                          {item.warehouseId && warehouseMap.get(item.warehouseId) && (
+                            <span className="text-[#163A6C]">
+                              {warehouseMap.get(item.warehouseId)?.name}
+                            </span>
+                          )}
+                          {item.serialNumber && (
+                            <span className="font-mono">SN: {item.serialNumber}</span>
+                          )}
+                          {item.barcode && (
+                            <span className="font-mono">BC: {item.barcode}</span>
+                          )}
+                          {typeof item.unitPrice === 'number' && item.unitPrice > 0 && (
+                            <span className="font-mono text-emerald-700">
+                              {formatRupiah(item.unitPrice)} · Total {formatRupiah(item.unitPrice * item.stock)}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="border border-black px-2 py-2 text-center">
                         <span
-                          className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${TYPE_STYLE[item.type]}`}
+                          className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${getInventoryTypeStyle(item.type)}`}
                         >
                           {item.type}
                         </span>
@@ -676,6 +1041,24 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                               className="rounded p-1 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
                             >
                               <PackagePlus className="h-3.5 w-3.5" />
+                            </button>
+                            {canEdit && onTransferWarehouse && warehouses.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => openTransferModal(item)}
+                                title={`Transfer gudang ${item.name}`}
+                                className="rounded p-1 text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                              >
+                                <ArrowLeftRight className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setLabelItem(item)}
+                              title={`Label QR & Barcode ${item.name}`}
+                              className="rounded p-1 text-[#163A6C] hover:bg-slate-100 cursor-pointer"
+                            >
+                              <QrCode className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
@@ -743,11 +1126,15 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                   <td className="border border-black p-1.5">
                     <select
                       value={quickType}
-                      onChange={(e) => setQuickType(e.target.value as ToolMaterialType)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setQuickType(next);
+                        setQuickUnit(getSuggestedUnitForType(next));
+                      }}
                       aria-label="Jenis"
                       className="h-8 w-full rounded border border-slate-300 bg-white px-1.5 text-[11px] text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
                     >
-                      {ITEM_TYPES.map((t) => (
+                      {allTypes.map((t) => (
                         <option key={t} value={t}>
                           {t}
                         </option>
@@ -795,6 +1182,18 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                   </td>
                 </tr>
               </tbody>
+              {filteredItems.length > 0 && (
+                <tfoot>
+                  <tr className="bg-slate-100 text-[11px] font-bold text-slate-800">
+                    <td colSpan={6} className="border border-black px-3 py-2 text-right">
+                      Total Nilai Persediaan ({filteredItems.length} item ditampilkan):
+                    </td>
+                    <td colSpan={2} className="border border-black px-3 py-2 font-mono text-emerald-800">
+                      {formatRupiah(filteredTotalValue)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
             {quickError && (
               <p className="no-print mt-2 text-xs font-medium text-red-600">{quickError}</p>
@@ -812,10 +1211,10 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
             <div className="mb-4 flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  {editingItem ? 'Edit Tool / Material' : 'Tambah Tool / Material'}
+                  {editingItem ? 'Edit Item Inventory & Aset' : 'Tambah Item Inventory & Aset'}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Item yang disimpan langsung muncul pada daftar pilihan di Jadwal Pekerjaan.
+                  Item yang disimpan langsung muncul di Gudang, PO, Stock Opname, dan Jadwal Pekerjaan.
                 </p>
               </div>
               <button
@@ -842,20 +1241,54 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Jenis
+                  <label className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-700">
+                    <span>Jenis</span>
+                    {onAddInventoryType && (
+                      <button
+                        type="button"
+                        onClick={() => setInlineCustomTypeOpen((v) => !v)}
+                        className="text-[10px] font-bold text-[#163A6C] hover:underline cursor-pointer"
+                      >
+                        {inlineCustomTypeOpen ? 'Tutup' : '+ Jenis Custom'}
+                      </button>
+                    )}
                   </label>
-                  <select
-                    value={formType}
-                    onChange={(e) => setFormType(e.target.value as ToolMaterialType)}
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
-                  >
-                    {ITEM_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
+                  {inlineCustomTypeOpen ? (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={inlineCustomTypeVal}
+                        onChange={(e) => setInlineCustomTypeVal(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomTypeInline();
+                          }
+                        }}
+                        placeholder="Nama jenis baru..."
+                        className="h-9 flex-1 rounded-lg border border-slate-200 px-2.5 text-xs focus:border-[#163A6C] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomTypeInline}
+                        className="h-9 shrink-0 rounded-lg bg-[#163A6C] px-2.5 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        Pakai
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      value={formType}
+                      onChange={(e) => setFormType(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+                    >
+                      {allTypes.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
@@ -913,6 +1346,77 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Gudang / Lokasi
+                  </label>
+                  <select
+                    value={formWarehouseId}
+                    onChange={(e) => setFormWarehouseId(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:border-[#163A6C] focus:outline-none"
+                  >
+                    <option value="">-- Belum dipilih --</option>
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} - {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Harga Satuan (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={formUnitPrice}
+                    onChange={(e) => setFormUnitPrice(e.target.value)}
+                    placeholder="0"
+                    className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs tabular-nums text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Nomor Seri (SN)
+                  </label>
+                  <input
+                    type="text"
+                    value={formSerialNumber}
+                    onChange={(e) => setFormSerialNumber(e.target.value)}
+                    placeholder="Opsional"
+                    className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Barcode / Kode QR
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={formBarcode}
+                      onChange={(e) => setFormBarcode(e.target.value)}
+                      placeholder="Kosongkan = pakai kode item"
+                      className="h-9 flex-1 rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleGenerateBarcode}
+                      title="Buat kode barcode otomatis"
+                      className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-[#163A6C] hover:bg-blue-50 cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Auto
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Keterangan
@@ -959,10 +1463,10 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
             <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Import Excel Tool &amp; Material
+                  Import Excel Inventory &amp; Aset
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Unggah file .xlsx / .xls sesuai template untuk mengisi master data sekaligus.
+                  Unggah file .xlsx / .xls sesuai template (mendukung barcode, SN, gudang, batas min, dan harga satuan).
                 </p>
               </div>
               <button
@@ -1243,7 +1747,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Kartu Stok &amp; Riwayat Mutasi Tool/Material
+                  Kartu Stok &amp; Riwayat Mutasi Inventory &amp; Aset
                 </h3>
                 <p className="text-xs text-slate-500">
                   Seluruh transaksi masuk, keluar otomatis dari pekerjaan, pengembalian, dan penyesuaian stok
@@ -1388,6 +1892,296 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {transferItem && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
+          <form
+            onSubmit={handleSubmitTransfer}
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between bg-[#163A6C] px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2">
+                <ArrowLeftRight className="h-4 w-4" />
+                <h3 className="text-sm font-bold">Transfer Stok Antar Gudang</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransferItem(null)}
+                className="rounded p-1 hover:bg-white/15 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <p className="font-bold text-slate-900">{transferItem.name}</p>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Gudang asal:{' '}
+                  <strong>
+                    {transferItem.warehouseId
+                      ? (warehouseMap.get(transferItem.warehouseId)?.name ?? 'Tidak diketahui')
+                      : 'Belum ditetapkan'}
+                  </strong>{' '}
+                  · Stok tersedia:{' '}
+                  <strong className="font-mono">
+                    {transferItem.stock} {transferItem.unit}
+                  </strong>
+                </p>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Gudang Tujuan *</label>
+                <select
+                  value={transferTargetWhId}
+                  onChange={(e) => setTransferTargetWhId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none"
+                >
+                  <option value="">-- Pilih Gudang Tujuan --</option>
+                  {warehouses
+                    .filter((w) => w.id !== transferItem.warehouseId)
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} - {w.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Jumlah ({transferItem.unit})
+                  </label>
+                  <input
+                    type="number"
+                    min={transferItem.stock > 0 ? 1 : 0}
+                    max={transferItem.stock}
+                    step="any"
+                    value={transferQty}
+                    onChange={(e) => setTransferQty(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
+                  />
+                  <p className="mt-0.5 text-[10px] text-slate-500">
+                    Isi penuh untuk pindah lokasi seluruh stok.
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">Tanggal</label>
+                  <input
+                    type="date"
+                    value={transferDate}
+                    onChange={(e) => setTransferDate(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-2.5 focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Catatan</label>
+                <input
+                  type="text"
+                  value={transferNote}
+                  onChange={(e) => setTransferNote(e.target.value)}
+                  placeholder="Mis. Pengiriman untuk tim cabang barat"
+                  className="h-9 w-full rounded-lg border border-slate-200 px-3 focus:border-[#163A6C] focus:outline-none"
+                />
+              </div>
+              {transferError && (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-medium text-red-700">
+                  {transferError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setTransferItem(null)}
+                  className="h-9 rounded-lg border border-slate-200 px-4 font-semibold text-slate-600 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 rounded-lg bg-[#163A6C] px-4 font-bold text-white cursor-pointer"
+                >
+                  Transfer Sekarang
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+      {typesModalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]"
+          onClick={() => setTypesModalOpen(false)}
+        >
+          <div
+            className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#163A6C] px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2">
+                <Tags className="h-4 w-4" />
+                <div>
+                  <h3 className="text-sm font-bold">Kelola Jenis Inventory &amp; Aset</h3>
+                  <p className="text-[10px] text-white/75">
+                    Termasuk kategori standar ISP &amp; bebas tambah jenis custom
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTypesModalOpen(false)}
+                className="rounded p-1 hover:bg-white/15 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 overflow-y-auto p-5 text-xs">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = newTypeName.trim();
+                  if (!clean) return;
+                  onAddInventoryType?.(clean);
+                  setNewTypeName('');
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={newTypeName}
+                  onChange={(e) => setNewTypeName(e.target.value)}
+                  placeholder="Tambah jenis custom, mis. Tower & Mounting, Server..."
+                  className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs focus:border-[#163A6C] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#163A6C] px-3.5 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tambah
+                </button>
+              </form>
+
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {allTypes.map((typeName) => {
+                  const used = typeCounts.get(typeName) ?? 0;
+                  const isEditing = editingTypeOld === typeName;
+                  return (
+                    <div
+                      key={typeName}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      {isEditing ? (
+                        <div className="flex flex-1 items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={editingTypeVal}
+                            onChange={(e) => setEditingTypeVal(e.target.value)}
+                            className="h-8 flex-1 rounded border border-[#163A6C] px-2 text-xs focus:outline-none"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingTypeVal.trim()) {
+                                onRenameInventoryType?.(typeName, editingTypeVal.trim());
+                              }
+                              setEditingTypeOld(null);
+                            }}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                            title="Simpan perubahan"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingTypeOld(null)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded border border-slate-200 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            title="Batal"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${getInventoryTypeStyle(typeName)}`}
+                            >
+                              {typeName}
+                            </span>
+                            <span className="text-[11px] text-slate-500 tabular-nums">
+                              {used} item
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {onRenameInventoryType && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTypeOld(typeName);
+                                  setEditingTypeVal(typeName);
+                                }}
+                                title={`Ubah nama ${typeName}`}
+                                className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {onDeleteInventoryType && (
+                              <button
+                                type="button"
+                                disabled={used > 0 || allTypes.length <= 1}
+                                onClick={() => onDeleteInventoryType(typeName)}
+                                title={
+                                  used > 0
+                                    ? `Masih dipakai oleh ${used} item`
+                                    : `Hapus ${typeName}`
+                                }
+                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {onResetInventoryTypes ? (
+                  <button
+                    type="button"
+                    onClick={onResetInventoryTypes}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Pulihkan Default ISP
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setTypesModalOpen(false)}
+                  className="h-8 rounded-lg bg-[#163A6C] px-4 text-xs font-bold text-white cursor-pointer"
+                >
+                  Selesai
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {labelItem && (
+        <InventoryLabelModal
+          item={labelItem}
+          warehouse={labelItem.warehouseId ? warehouseMap.get(labelItem.warehouseId) : undefined}
+          onClose={() => setLabelItem(null)}
+        />
       )}
     </div>
   );

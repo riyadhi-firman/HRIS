@@ -8,7 +8,11 @@ import {
   PmChecklistTemplate,
   ShiftRosterPreset,
   TaskRoutinePreset,
+  Warehouse,
+  WorkHourSettings,
 } from '../types';
+import { cloneDefaultApprovalWorkflows } from '../utils/approval';
+import { cloneDefaultInventoryTypes } from '../utils/inventoryTypes';
 import { cloneDefaultRolePermissions } from '../utils/rbac';
 
 export const LEGACY_STORAGE_KEY = 'kelolakerja_hr_roster_v1';
@@ -22,7 +26,51 @@ export const DEFAULT_GEOFENCE_SETTINGS: GeofenceSettings = {
   lat: -6.2,
   lng: 106.816666,
   radiusMeters: 200,
+  locations: [
+    {
+      id: 'geo-1',
+      label: 'Kantor Pusat',
+      lat: -6.2,
+      lng: 106.816666,
+      radiusMeters: 200,
+    },
+  ],
 };
+
+export const DEFAULT_WORK_HOUR_SETTINGS: WorkHourSettings = {
+  lateToleranceMinutes: 15,
+  reguler: { label: 'Reguler', start: '08:00', end: '17:00' },
+  shift1: { label: 'Shift 1', start: '08:00', end: '17:00' },
+  shift2: { label: 'Shift 2', start: '14:00', end: '22:00' },
+  shift3: { label: 'Shift 3', start: '22:00', end: '06:00' },
+  piket: { label: 'Piket', start: '08:00', end: '17:00' },
+};
+
+export function cloneDefaultWorkHourSettings(): WorkHourSettings {
+  return {
+    lateToleranceMinutes: DEFAULT_WORK_HOUR_SETTINGS.lateToleranceMinutes,
+    reguler: { ...DEFAULT_WORK_HOUR_SETTINGS.reguler },
+    shift1: { ...DEFAULT_WORK_HOUR_SETTINGS.shift1 },
+    shift2: { ...DEFAULT_WORK_HOUR_SETTINGS.shift2 },
+    shift3: { ...DEFAULT_WORK_HOUR_SETTINGS.shift3 },
+    piket: { ...DEFAULT_WORK_HOUR_SETTINGS.piket },
+  };
+}
+
+export const DEFAULT_WAREHOUSES: Warehouse[] = [
+  {
+    id: 'wh-main',
+    code: 'GD-01',
+    name: 'Gudang Utama',
+    address: '',
+    picName: '',
+    note: 'Lokasi penyimpanan utama',
+  },
+];
+
+export function cloneDefaultWarehouses(): Warehouse[] {
+  return DEFAULT_WAREHOUSES.map((w) => ({ ...w }));
+}
 
 export const DEFAULT_PAYROLL_SETTINGS: PayrollSettings = {
   defaultBaseSalary: 4500000,
@@ -250,7 +298,208 @@ export function cloneDefaultTaskRoutinePresets(): TaskRoutinePreset[] {
   return DEFAULT_TASK_ROUTINE_PRESETS.map((p) => ({ ...p }));
 }
 
-export const INITIAL_DIVISIONS: Division[] = [];
+export const INITIAL_DIVISIONS: Division[] = [
+  // Level 1: Divisi Utama
+  {
+    id: 'div-ops',
+    code: 'OPS',
+    name: 'Operasional & Teknik',
+    level: 1,
+    parentId: null,
+    headEmployeeId: '',
+    color: '#163A6C',
+    order: 1,
+    description: 'Divisi utama operasional jaringan, managed service, dan lapangan.',
+  },
+  {
+    id: 'div-mgt',
+    code: 'MGT',
+    name: 'Manajemen & Pendukung',
+    level: 1,
+    parentId: null,
+    headEmployeeId: '',
+    color: '#475569',
+    order: 2,
+    description: 'Divisi utama SDM, keuangan, administrasi, dan layanan pelanggan.',
+  },
+  // Level 2 under OPS
+  {
+    id: 'div-noc',
+    code: 'NOC',
+    name: 'Network Operation Center',
+    level: 2,
+    parentId: 'div-ops',
+    headEmployeeId: '',
+    color: '#1E4E8C',
+    order: 1,
+    description: 'Pemantauan jaringan 24/7, core routing, dan penanganan eskalasi gangguan.',
+  },
+  {
+    id: 'div-ms',
+    code: 'MS',
+    name: 'Managed Service & EOS',
+    level: 2,
+    parentId: 'div-ops',
+    headEmployeeId: '',
+    color: '#4F8A47',
+    order: 2,
+    description: 'Layanan engineer on-site (EOS) dan preventive maintenance site pelanggan.',
+  },
+  {
+    id: 'div-fo',
+    code: 'FO',
+    name: 'Field Operation & Jaringan',
+    level: 2,
+    parentId: 'div-ops',
+    headEmployeeId: '',
+    color: '#2B6CB0',
+    order: 3,
+    description: 'Instalasi, aktivasi, dan pemeliharaan jaringan fiber optik / wireless lapangan.',
+  },
+  // Level 2 under MGT
+  {
+    id: 'div-hrd',
+    code: 'HRD',
+    name: 'HRD & General Affair',
+    level: 2,
+    parentId: 'div-mgt',
+    headEmployeeId: '',
+    color: '#475569',
+    order: 1,
+    description: 'Pengelolaan SDM, absensi, cuti, dan operasional umum kantor.',
+  },
+  {
+    id: 'div-fin',
+    code: 'FIN',
+    name: 'Keuangan & Administrasi',
+    level: 2,
+    parentId: 'div-mgt',
+    headEmployeeId: '',
+    color: '#B45309',
+    order: 2,
+    description: 'Payroll, reimbursement, akuntansi, dan administrasi dokumen.',
+  },
+  {
+    id: 'div-sls',
+    code: 'SLS',
+    name: 'Komersial & Pelanggan',
+    level: 2,
+    parentId: 'div-mgt',
+    headEmployeeId: '',
+    color: '#2B6CB0',
+    order: 3,
+    description: 'Layanan pelanggan, account management, dan koordinasi SLA.',
+  },
+  // Level 3 under NOC
+  {
+    id: 'div-noc-m',
+    code: 'NOC-M',
+    name: 'Tim Monitoring & Helpdesk',
+    level: 3,
+    parentId: 'div-noc',
+    headEmployeeId: '',
+    color: '#1E4E8C',
+    order: 1,
+    description: 'Monitoring trafik, tiket gangguan, dan support lini pertama.',
+  },
+  {
+    id: 'div-noc-c',
+    code: 'NOC-C',
+    name: 'Tim Core & Backbone',
+    level: 3,
+    parentId: 'div-noc',
+    headEmployeeId: '',
+    color: '#1E4E8C',
+    order: 2,
+    description: 'Pengelolaan router core, distribusi, peering, dan backup konfigurasi.',
+  },
+  // Level 3 under MS
+  {
+    id: 'div-mseos',
+    code: 'MSEOS',
+    name: 'Tim MS / EOS On-Site',
+    level: 3,
+    parentId: 'div-ms',
+    headEmployeeId: '',
+    color: '#4F8A47',
+    order: 1,
+    description: 'Teknisi standby dan dukungan perangkat harian di lokasi pelanggan.',
+  },
+  {
+    id: 'div-pm',
+    code: 'PM',
+    name: 'Tim Preventive Maintenance',
+    level: 3,
+    parentId: 'div-ms',
+    headEmployeeId: '',
+    color: '#4F8A47',
+    order: 2,
+    description: 'Pelaksanaan PM berkala, checklist POP/node, dan BAST digital.',
+  },
+  // Level 3 under FO
+  {
+    id: 'div-fo-i',
+    code: 'FO-I',
+    name: 'Tim Instalasi & Aktivasi',
+    level: 3,
+    parentId: 'div-fo',
+    headEmployeeId: '',
+    color: '#2B6CB0',
+    order: 1,
+    description: 'Penarikan kabel, splicing, dan aktivasi layanan baru.',
+  },
+  {
+    id: 'div-fo-m',
+    code: 'FO-M',
+    name: 'Tim Maintenance & Gangguan',
+    level: 3,
+    parentId: 'div-fo',
+    headEmployeeId: '',
+    color: '#2B6CB0',
+    order: 2,
+    description: 'Perbaikan kabel putus, gangguan ODP/CPE, dan restorasi SLA.',
+  },
+  // Level 3 under HRD
+  {
+    id: 'div-hrga',
+    code: 'HRGA',
+    name: 'Tim HR & GA',
+    level: 3,
+    parentId: 'div-hrd',
+    headEmployeeId: '',
+    color: '#475569',
+    order: 1,
+    description: 'Rekrutmen, onboarding/offboarding, dan sarana kerja.',
+  },
+  // Level 3 under FIN
+  {
+    id: 'div-fna',
+    code: 'FNA',
+    name: 'Tim Finance & Admin',
+    level: 3,
+    parentId: 'div-fin',
+    headEmployeeId: '',
+    color: '#B45309',
+    order: 1,
+    description: 'Penggajian, klaim operasional, dan pengarsipan keuangan.',
+  },
+  // Level 3 under SLS
+  {
+    id: 'div-cs',
+    code: 'CS',
+    name: 'Tim Customer Service & Sales',
+    level: 3,
+    parentId: 'div-sls',
+    headEmployeeId: '',
+    color: '#2B6CB0',
+    order: 1,
+    description: 'Komunikasi pelanggan, penawaran, dan tindak lanjut keluhan.',
+  },
+];
+
+export function cloneDefaultDivisions(): Division[] {
+  return INITIAL_DIVISIONS.map((d) => ({ ...d }));
+}
 
 export const INITIAL_EMPLOYEES: Employee[] = [];
 
@@ -337,7 +586,7 @@ export function createInitialState(): AppState {
       spkSignatory3Name: '',
       spkFooterNote: 'Harap membawa Surat Tugas / SPK ini selama pekerjaan berlangsung.',
     },
-    divisions: [],
+    divisions: cloneDefaultDivisions(),
     employees: [],
     schedules: {},
     holidays: [],
@@ -349,6 +598,11 @@ export function createInitialState(): AppState {
     toolsMaterialsCatalog: [],
     stockMovements: [],
     toolLoans: [],
+    warehouses: cloneDefaultWarehouses(),
+    suppliers: [],
+    purchaseOrders: [],
+    stockOpnames: [],
+    inventoryItemTypes: cloneDefaultInventoryTypes(),
     customersCatalog: [],
     shiftRosterPresets: cloneDefaultShiftRosterPresets(),
     taskRoutinePresets: cloneDefaultTaskRoutinePresets(),
@@ -358,6 +612,7 @@ export function createInitialState(): AppState {
     rolePermissions: cloneDefaultRolePermissions(),
     userAccounts: [],
     geofenceSettings: { ...DEFAULT_GEOFENCE_SETTINGS },
+    workHourSettings: cloneDefaultWorkHourSettings(),
     attendanceCorrections: [],
     announcements: [],
     employeeCertifications: [],
@@ -368,5 +623,6 @@ export function createInitialState(): AppState {
     expenseClaims: [],
     lifecyclePlans: [],
     documents: [],
+    approvalWorkflows: cloneDefaultApprovalWorkflows(),
   };
 }

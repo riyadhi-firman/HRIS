@@ -12,6 +12,7 @@ import {
   Trash2,
   MousePointerClick,
   Plus,
+  FileDown,
 } from 'lucide-react';
 import {
   Division,
@@ -20,7 +21,10 @@ import {
   ScheduleMap,
   ShiftCode,
   ShiftRosterPreset,
+  WorkHourSettings,
 } from '../types';
+import { getShiftDisplayName, resolveShiftHours } from '../utils/attendance';
+import { exportScheduleMatrixPdf } from '../utils/pdfExport';
 import { BatchScheduleCellUpdate, NocRosterModal } from './NocRosterModal';
 import {
   MONTH_NAMES_ID,
@@ -46,6 +50,7 @@ interface ScheduleViewProps {
   schedules: ScheduleMap;
   holidays: Holiday[];
   shiftPresets: ShiftRosterPreset[];
+  workHourSettings?: WorkHourSettings;
   onSetCell: (monthKey: string, employeeId: string, day: number, code: ShiftCode) => void;
   onApplyBatchSchedule: (updates: BatchScheduleCellUpdate[], summary: string) => void;
   onQuickCreateNocDivision: () => void;
@@ -78,11 +83,13 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   year,
   monthIndex,
   onChangeMonth,
+  companyName,
   divisions,
   employees,
   schedules,
   holidays,
   shiftPresets,
+  workHourSettings,
   onSetCell,
   onApplyBatchSchedule,
   onQuickCreateNocDivision,
@@ -458,11 +465,35 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() =>
+                exportScheduleMatrixPdf({
+                  companyName,
+                  year,
+                  monthIndex,
+                  monthDays,
+                  employees: orderedEmployees,
+                  divisionMap,
+                  monthSchedule,
+                  holidayMap,
+                  showSummary,
+                  showDivisionCode,
+                  workHourSettings,
+                })
+              }
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#0F2A50] whitespace-nowrap shrink-0 cursor-pointer"
             >
+              <FileDown className="h-3.5 w-3.5" />
+              Download PDF
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              title="Buka dialog cetak browser (Ctrl+P)"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
               <Printer className="h-3.5 w-3.5" />
-              Cetak / PDF
+              Cetak
             </button>
           </div>
         </div>
@@ -485,12 +516,14 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             </button>
             {SHIFT_OPTIONS.map((opt) => {
               const active = brushMode === opt.code;
+              const hours = resolveShiftHours(opt.code, workHourSettings);
+              const tip = hours?.label ?? opt.desc;
               return (
                 <button
                   key={opt.label}
                   type="button"
                   onClick={() => setBrushMode(opt.code)}
-                  title={opt.desc}
+                  title={tip}
                   className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     active
                       ? 'bg-[#163A6C] text-white ring-2 ring-[#163A6C]/25'
@@ -908,6 +941,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <div className="grid grid-cols-3 gap-1.5">
             {SHIFT_OPTIONS.map((opt) => {
               const isCurrent = activeCellCurrentCode === opt.code;
+              const hours = resolveShiftHours(opt.code, workHourSettings);
+              const customName = getShiftDisplayName(opt.code, workHourSettings);
+              const tip = hours?.label ?? opt.desc;
               return (
                 <button
                   key={opt.label}
@@ -916,8 +952,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     onSetCell(monthKey, activeCell.employeeId, activeCell.day, opt.code);
                     setActiveCell(null);
                   }}
-                  title={opt.desc}
-                  className={`flex flex-col items-center justify-center rounded-lg border py-1.5 text-xs transition-colors cursor-pointer ${
+                  title={tip}
+                  className={`flex flex-col items-center justify-center rounded-lg border py-1.5 px-1 text-xs transition-colors cursor-pointer ${
                     isCurrent
                       ? 'border-[#163A6C] bg-[#163A6C]/5 ring-1 ring-[#163A6C]'
                       : 'border-slate-200 bg-white hover:bg-slate-50'
@@ -928,8 +964,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   >
                     {opt.code || '·'}
                   </span>
-                  <span className="mt-0.5 text-[10px] font-medium text-slate-600">
-                    {opt.code === '' ? 'Reguler' : opt.label}
+                  <span className="mt-0.5 max-w-full truncate text-[10px] font-medium text-slate-600">
+                    {hours ? customName : opt.label}
                   </span>
                 </button>
               );

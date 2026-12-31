@@ -1,6 +1,13 @@
-import { AttendanceStatus, ShiftCode } from '../types';
+import {
+  AttendanceStatus,
+  GeofenceLocation,
+  GeofenceSettings,
+  ShiftCode,
+  WorkHourSettings,
+} from '../types';
 
 export interface ShiftScheduleHours {
+  name: string;
   label: string;
   start: string; // HH:mm
   end: string; // HH:mm
@@ -8,16 +15,70 @@ export interface ShiftScheduleHours {
 }
 
 export const SHIFT_DEFAULT_HOURS: Record<ShiftCode, ShiftScheduleHours | null> = {
-  '': { label: 'Reguler (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
-  '1': { label: 'Shift 1 (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
-  '2': { label: 'Shift 2 (14:00–22:00)', start: '14:00', end: '22:00', overnight: false },
-  '3': { label: 'Shift 3 (22:00–06:00)', start: '22:00', end: '06:00', overnight: true },
-  M: { label: 'Piket (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
+  '': { name: 'Reguler', label: 'Reguler (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
+  '1': { name: 'Shift 1', label: 'Shift 1 (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
+  '2': { name: 'Shift 2', label: 'Shift 2 (14:00–22:00)', start: '14:00', end: '22:00', overnight: false },
+  '3': { name: 'Shift 3', label: 'Shift 3 (22:00–06:00)', start: '22:00', end: '06:00', overnight: true },
+  M: { name: 'Piket', label: 'Piket (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
   L: null,
   C: null,
   S: null,
   I: null,
 };
+
+const NON_WORK_SHIFT_LABELS: Partial<Record<ShiftCode, string>> = {
+  L: 'Libur',
+  C: 'Cuti',
+  S: 'Sakit',
+  I: 'Izin',
+};
+
+export function resolveShiftHours(
+  schedCode: ShiftCode,
+  settings?: WorkHourSettings,
+): ShiftScheduleHours | null {
+  if (schedCode === 'L' || schedCode === 'C' || schedCode === 'S' || schedCode === 'I') {
+    return null;
+  }
+  const slotMap: Record<'' | '1' | '2' | '3' | 'M', { name: string; slot?: { label?: string; start: string; end: string } }> = {
+    '': { name: 'Reguler', slot: settings?.reguler },
+    '1': { name: 'Shift 1', slot: settings?.shift1 },
+    '2': { name: 'Shift 2', slot: settings?.shift2 },
+    '3': { name: 'Shift 3', slot: settings?.shift3 },
+    M: { name: 'Piket', slot: settings?.piket },
+  };
+  const entry = slotMap[schedCode] ?? slotMap[''];
+  const fallback = SHIFT_DEFAULT_HOURS[schedCode] ?? SHIFT_DEFAULT_HOURS['']!;
+  const name =
+    typeof entry.slot?.label === 'string' && entry.slot.label.trim()
+      ? entry.slot.label.trim()
+      : entry.name;
+  const start = entry.slot?.start && /^\d{2}:\d{2}$/.test(entry.slot.start)
+    ? entry.slot.start
+    : fallback.start;
+  const end = entry.slot?.end && /^\d{2}:\d{2}$/.test(entry.slot.end)
+    ? entry.slot.end
+    : fallback.end;
+  const startMin = parseTimeToMinutes(start) ?? 8 * 60;
+  const endMin = parseTimeToMinutes(end) ?? 17 * 60;
+  const overnight = endMin <= startMin;
+  return {
+    name,
+    label: `${name} (${start}–${end})`,
+    start,
+    end,
+    overnight,
+  };
+}
+
+export function getShiftDisplayName(
+  schedCode: ShiftCode,
+  settings?: WorkHourSettings,
+): string {
+  const nonWork = NON_WORK_SHIFT_LABELS[schedCode];
+  if (nonWork) return nonWork;
+  return resolveShiftHours(schedCode, settings)?.name ?? 'Reguler';
+}
 
 export function parseTimeToMinutes(hhmm: string): number | null {
   if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
@@ -35,20 +96,22 @@ export function getCurrentTimeHHMM(): string {
 
 /**
  * Computes late minutes relative to expected shift start time.
- * For Shift 3 (22:00), times between 00:00 and 06:00 are treated as after midnight (+1440 min).
+ * For overnight shifts (e.g., 22:00–06:00), times between 00:00 and 12:00
+ * are treated as after midnight (+1440 min).
  */
 export function computeLateMinutes(
   checkIn: string,
   schedCode: ShiftCode,
   toleranceMinutes = 15,
+  settings?: WorkHourSettings,
 ): number {
-  const shift = SHIFT_DEFAULT_HOURS[schedCode];
+  const shift = resolveShiftHours(schedCode, settings);
   if (!shift) return 0;
   const startMin = parseTimeToMinutes(shift.start);
   let actualMin = parseTimeToMinutes(checkIn);
   if (startMin === null || actualMin === null) return 0;
 
-  if (shift.overnight && actualMin < 12 * 60) {
+  if (shift.overnight && startMin >= 12 * 60 && actualMin < 12 * 60) {
     actualMin += 24 * 60;
   }
 
@@ -65,7 +128,7 @@ export function computeWorkDurationMinutes(checkIn: string, checkOut: string): n
   const outMin = parseTimeToMinutes(checkOut);
   if (inMin === null || outMin === null) return 0;
   let diff = outMin - inMin;
-  if (diff < 0) diff += 24 * 60;
+  if (diff <= 0) diff += 24 * 60;
   return diff;
 }
 
@@ -77,7 +140,10 @@ export function formatDurationShort(totalMinutes: number): string {
   return `${h}j ${m}m`;
 }
 
-export function shiftCodeToDefaultAttendance(schedCode: ShiftCode): {
+export function shiftCodeToDefaultAttendance(
+  schedCode: ShiftCode,
+  settings?: WorkHourSettings,
+): {
   status: AttendanceStatus;
   checkIn: string;
   checkOut: string;
@@ -87,7 +153,7 @@ export function shiftCodeToDefaultAttendance(schedCode: ShiftCode): {
   if (schedCode === 'C') return { status: 'Cuti', checkIn: '', checkOut: '', note: '' };
   if (schedCode === 'S') return { status: 'Sakit', checkIn: '', checkOut: '', note: '' };
   if (schedCode === 'I') return { status: 'Izin', checkIn: '', checkOut: '', note: '' };
-  const shift = SHIFT_DEFAULT_HOURS[schedCode] ?? SHIFT_DEFAULT_HOURS[''];
+  const shift = resolveShiftHours(schedCode, settings) ?? SHIFT_DEFAULT_HOURS[''];
   return {
     status: 'Hadir',
     checkIn: shift?.start ?? '08:00',
@@ -149,6 +215,83 @@ export function formatDistanceMeters(meters?: number): string {
   if (typeof meters !== 'number' || !Number.isFinite(meters)) return '—';
   if (meters < 1000) return `${Math.round(meters)} m`;
   return `${(meters / 1000).toFixed(2)} km`;
+}
+
+export function getGeofenceLocations(settings: GeofenceSettings): GeofenceLocation[] {
+  if (Array.isArray(settings.locations) && settings.locations.length > 0) {
+    return settings.locations.filter(
+      (loc) =>
+        loc &&
+        typeof loc.lat === 'number' &&
+        typeof loc.lng === 'number' &&
+        Number.isFinite(loc.lat) &&
+        Number.isFinite(loc.lng),
+    );
+  }
+  return [
+    {
+      id: 'geo-primary',
+      label: settings.label || 'Kantor Pusat',
+      lat: Number.isFinite(settings.lat) ? settings.lat : -6.2,
+      lng: Number.isFinite(settings.lng) ? settings.lng : 106.816666,
+      radiusMeters: Math.max(20, Number(settings.radiusMeters) || 200),
+    },
+  ];
+}
+
+export function getAllowedGeofenceLocations(
+  settings: GeofenceSettings,
+  employeeId?: string,
+): GeofenceLocation[] {
+  const locations = getGeofenceLocations(settings);
+  if (!employeeId) return locations;
+  return locations.filter((loc) => {
+    if (!Array.isArray(loc.allowedEmployeeIds) || loc.allowedEmployeeIds.length === 0) {
+      return true;
+    }
+    return loc.allowedEmployeeIds.includes(employeeId);
+  });
+}
+
+export interface NearestGeofenceMatch {
+  location: GeofenceLocation;
+  distanceM: number;
+  inside: boolean;
+}
+
+/**
+ * Finds the best matching office location for given GPS coordinates.
+ * When employeeId is provided, only evaluates offices allowed for that employee.
+ * Prefers the closest location where the user is inside the allowed radius;
+ * otherwise returns the nearest allowed location overall.
+ */
+export function findNearestGeofenceLocation(
+  lat: number,
+  lng: number,
+  settings: GeofenceSettings,
+  employeeId?: string,
+): NearestGeofenceMatch | null {
+  const locations = getAllowedGeofenceLocations(settings, employeeId);
+  if (locations.length === 0) return null;
+
+  let bestInside: NearestGeofenceMatch | null = null;
+  let bestOverall: NearestGeofenceMatch | null = null;
+
+  for (const location of locations) {
+    const distanceM = computeDistanceMeters(lat, lng, location.lat, location.lng);
+    const radius = Math.max(20, Number(location.radiusMeters) || 200);
+    const inside = distanceM <= radius;
+    const candidate: NearestGeofenceMatch = { location, distanceM, inside };
+
+    if (!bestOverall || distanceM < bestOverall.distanceM) {
+      bestOverall = candidate;
+    }
+    if (inside && (!bestInside || distanceM < bestInside.distanceM)) {
+      bestInside = candidate;
+    }
+  }
+
+  return bestInside ?? bestOverall;
 }
 
 export function isSafeImageDataUrl(url?: string): boolean {

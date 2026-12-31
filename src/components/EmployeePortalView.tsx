@@ -39,9 +39,11 @@ import {
   ScheduleMap,
   ShiftCode,
   ToolLoan,
+  WorkHourSettings,
   WorkTask,
   WorkTaskStatus,
 } from '../types';
+import { cloneDefaultWorkHourSettings } from '../data/seed';
 import {
   MONTH_NAMES_TITLE_ID,
   countDaysInclusive,
@@ -50,9 +52,13 @@ import {
 } from '../utils/date';
 import {
   compressSelfieFile,
-  computeDistanceMeters,
+  computeLateMinutes,
+  findNearestGeofenceLocation,
   formatDistanceMeters,
+  getAllowedGeofenceLocations,
+  getShiftDisplayName,
   isSafeImageDataUrl,
+  resolveShiftHours,
 } from '../utils/attendance';
 import { computeMonthlyPayroll, formatRupiah } from '../utils/payroll';
 import { formatPayslipSummaryMessage } from '../utils/messaging';
@@ -71,6 +77,7 @@ interface EmployeePortalViewProps {
   toolLoans: ToolLoan[];
   leaveRequests: LeaveRequest[];
   geofenceSettings?: GeofenceSettings;
+  workHourSettings?: WorkHourSettings;
   announcements?: Announcement[];
   attendanceCorrections?: AttendanceCorrectionRequest[];
   payrollSettings?: PayrollSettings;
@@ -110,6 +117,8 @@ const DEFAULT_PORTAL_GEO: GeofenceSettings = {
   radiusMeters: 200,
 };
 
+const DEFAULT_PORTAL_WORK_HOURS: WorkHourSettings = cloneDefaultWorkHourSettings();
+
 const ANNOUNCEMENT_TONE: Record<Announcement['category'], string> = {
   Penting: 'border-rose-200 bg-rose-50 text-rose-700',
   Operasional: 'border-blue-200 bg-blue-50 text-blue-800',
@@ -130,6 +139,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   toolLoans,
   leaveRequests,
   geofenceSettings = DEFAULT_PORTAL_GEO,
+  workHourSettings = DEFAULT_PORTAL_WORK_HOURS,
   announcements = [],
   attendanceCorrections = [],
   payrollSettings,
@@ -171,6 +181,9 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     lng: number;
     accuracy: number;
     distanceM?: number;
+    locationLabel?: string;
+    locationRadiusM?: number;
+    insideGeofence?: boolean;
   } | null>(null);
   const [gpsStatus, setGpsStatus] = useState('');
   const [checkMsg, setCheckMsg] = useState('');
@@ -178,8 +191,8 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   // Correction request state
   const [corrDate, setCorrDate] = useState(todayISO);
   const [corrStatus, setCorrStatus] = useState<AttendanceStatus>('Hadir');
-  const [corrCheckIn, setCorrCheckIn] = useState('08:00');
-  const [corrCheckOut, setCorrCheckOut] = useState('17:00');
+  const [corrCheckIn, setCorrCheckIn] = useState(workHourSettings.reguler.start);
+  const [corrCheckOut, setCorrCheckOut] = useState(workHourSettings.reguler.end);
   const [corrReason, setCorrReason] = useState('');
   const [corrError, setCorrError] = useState('');
   const [corrSuccess, setCorrSuccess] = useState('');
@@ -234,6 +247,9 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   }
 
   const todayRecord = attendance[todayISO]?.[employee.id];
+  const todayShiftCode: ShiftCode =
+    schedules[todayISO.slice(0, 7)]?.[employee.id]?.[String(Number(todayISO.slice(8, 10)))] ?? '';
+  const todayShiftHours = resolveShiftHours(todayShiftCode, workHourSettings);
   const myLeaves = leaveRequests
     .filter((r) => r.employeeId === employee.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -299,14 +315,24 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
         const lat = Number(pos.coords.latitude.toFixed(6));
         const lng = Number(pos.coords.longitude.toFixed(6));
         const accuracy = Math.round(pos.coords.accuracy || 0);
-        const distanceM = geofenceSettings.enabled
-          ? computeDistanceMeters(lat, lng, geofenceSettings.lat, geofenceSettings.lng)
-          : undefined;
-        setGpsCoords({ lat, lng, accuracy, distanceM });
+        const match = geofenceSettings.enabled
+          ? findNearestGeofenceLocation(lat, lng, geofenceSettings, employee.id)
+          : null;
+        setGpsCoords({
+          lat,
+          lng,
+          accuracy,
+          distanceM: match?.distanceM,
+          locationLabel: match?.location.label,
+          locationRadiusM: match?.location.radiusMeters,
+          insideGeofence: geofenceSettings.enabled ? Boolean(match?.inside) : undefined,
+        });
         setGpsStatus(
-          distanceM !== undefined
-            ? `Lokasi terdeteksi · ${formatDistanceMeters(distanceM)} dari ${geofenceSettings.label}`
-            : `Lokasi terdeteksi (${lat}, ${lng})`,
+          match
+            ? `Lokasi terdeteksi · ${formatDistanceMeters(match.distanceM)} dari ${match.location.label}`
+            : geofenceSettings.enabled && allowedLocations.length === 0
+              ? 'Belum ada lokasi kantor yang ditetapkan untuk Anda.'
+              : `Lokasi terdeteksi (${lat}, ${lng})`,
         );
       },
       () => {
@@ -329,14 +355,26 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     }
   };
 
+  const allowedLocations = useMemo(
+    () => getAllowedGeofenceLocations(geofenceSettings, employee.id),
+    [geofenceSettings, employee.id],
+  );
+
   const isOutsideGeofence =
     geofenceSettings.enabled &&
-    gpsCoords?.distanceM !== undefined &&
-    gpsCoords.distanceM > geofenceSettings.radiusMeters;
+    gpsCoords !== null &&
+    gpsCoords.insideGeofence === false;
 
   const handleCheckIn = () => {
     const nowTime = getNowHHMM();
-    const isLate = employee.shiftPattern === 'Reguler' && nowTime > '08:15';
+    const isLate =
+      computeLateMinutes(
+        nowTime,
+        todayShiftCode,
+        workHourSettings.lateToleranceMinutes,
+        workHourSettings,
+      ) > 0;
+    const matchedLabel = gpsCoords?.locationLabel;
     onUpdateAttendance({
       ...(todayRecord ?? {}),
       employeeId: employee.id,
@@ -347,13 +385,16 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       note:
         todayRecord?.note ||
         (isOutsideGeofence
-          ? `Absen mandiri (di luar radius ${geofenceSettings.label})`
-          : 'Absen mandiri via Portal'),
+          ? `Absen mandiri (di luar radius ${matchedLabel || 'kantor'})`
+          : matchedLabel
+            ? `Absen mandiri di ${matchedLabel}`
+            : 'Absen mandiri via Portal'),
       checkInPhotoDataUrl: selfieDataUrl || todayRecord?.checkInPhotoDataUrl,
       checkInLat: gpsCoords?.lat ?? todayRecord?.checkInLat,
       checkInLng: gpsCoords?.lng ?? todayRecord?.checkInLng,
       checkInAccuracy: gpsCoords?.accuracy ?? todayRecord?.checkInAccuracy,
       checkInDistanceM: gpsCoords?.distanceM ?? todayRecord?.checkInDistanceM,
+      checkInLocationLabel: matchedLabel ?? todayRecord?.checkInLocationLabel,
     });
     setSelfieDataUrl('');
     setCheckMsg(`Check In berhasil dicatat pukul ${nowTime}.`);
@@ -361,6 +402,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
 
   const handleCheckOut = () => {
     const nowTime = getNowHHMM();
+    const matchedLabel = gpsCoords?.locationLabel;
     onUpdateAttendance({
       ...(todayRecord ?? {}),
       employeeId: employee.id,
@@ -374,6 +416,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       checkOutLng: gpsCoords?.lng ?? todayRecord?.checkOutLng,
       checkOutAccuracy: gpsCoords?.accuracy ?? todayRecord?.checkOutAccuracy,
       checkOutDistanceM: gpsCoords?.distanceM ?? todayRecord?.checkOutDistanceM,
+      checkOutLocationLabel: matchedLabel ?? todayRecord?.checkOutLocationLabel,
     });
     setSelfieDataUrl('');
     setCheckMsg(`Check Out berhasil dicatat pukul ${nowTime}.`);
@@ -511,6 +554,22 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
             <h3 className="text-sm font-bold text-slate-900">Absen Mandiri Hari Ini</h3>
           </div>
           <p className="text-xs text-slate-500">{formatDisplayDateID(todayISO)}</p>
+          <p className="mt-0.5 text-[11px] font-medium text-slate-600">
+            Jadwal:{' '}
+            {todayShiftHours ? (
+              <>
+                <span className="font-semibold text-[#163A6C]">{todayShiftHours.label}</span>
+                <span className="text-slate-400">
+                  {' '}
+                  · Toleransi {workHourSettings.lateToleranceMinutes} mnt
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-500">
+                {SHIFT_LABEL[todayShiftCode]?.text ?? 'Libur / Tidak terjadwal'}
+              </span>
+            )}
+          </p>
 
           <div className="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3 text-center">
             <div>
@@ -581,13 +640,27 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
               >
                 {gpsStatus}
                 {isOutsideGeofence
-                  ? ` (di luar radius ${geofenceSettings.radiusMeters} m)`
-                  : ''}
+                  ? allowedLocations.length === 0
+                    ? ''
+                    : allowedLocations.length > 1
+                      ? ` (di luar semua radius kantor Anda)`
+                      : ` (di luar radius ${gpsCoords?.locationRadiusM ?? geofenceSettings.radiusMeters} m)`
+                  : gpsCoords?.insideGeofence
+                    ? ' (dalam radius)'
+                    : ''}
               </p>
             )}
             {geofenceSettings.enabled && !gpsCoords && (
-              <p className="text-[10px] text-slate-500">
-                Area kantor: {geofenceSettings.label} (radius {geofenceSettings.radiusMeters} m)
+              <p
+                className={`text-[10px] ${
+                  allowedLocations.length === 0 ? 'font-medium text-amber-700' : 'text-slate-500'
+                }`}
+              >
+                {allowedLocations.length === 0
+                  ? 'Belum ada lokasi kantor yang diizinkan untuk akun Anda.'
+                  : `Area kantor Anda: ${allowedLocations
+                      .map((loc) => `${loc.label} (${loc.radiusMeters} m)`)
+                      .join(' · ')}`}
               </p>
             )}
           </div>
@@ -627,10 +700,13 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
             {upcoming7Days.map((d) => {
               const meta = SHIFT_LABEL[d.code];
+              const displayName = getShiftDisplayName(d.code, workHourSettings);
+              const shiftHours = resolveShiftHours(d.code, workHourSettings);
               const isToday = d.iso === todayISO;
               return (
                 <div
                   key={d.iso}
+                  title={shiftHours?.label ?? displayName}
                   className={`flex flex-col items-center rounded-lg border p-2.5 text-center ${
                     isToday ? 'border-[#163A6C] bg-[#163A6C]/5' : 'border-slate-200 bg-white'
                   }`}
@@ -642,9 +718,9 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                     {d.dateNum}
                   </span>
                   <span
-                    className={`mt-1.5 rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.tone}`}
+                    className={`mt-1.5 max-w-full truncate rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.tone}`}
                   >
-                    {meta.text}
+                    {displayName}
                   </span>
                   {d.holidayName && (
                     <span className="mt-1 line-clamp-1 text-[9px] font-semibold text-rose-600">

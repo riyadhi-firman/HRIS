@@ -17,11 +17,14 @@ import {
   Star,
   UserPlus,
   Search,
+  RotateCcw,
 } from 'lucide-react';
 import { CompanyProfile, Division, Employee } from '../types';
+import { INITIAL_DIVISIONS } from '../data/seed';
 import {
   DIVISION_LEVEL_LABELS,
   DIVISION_LEVEL_SHORT,
+  formatDivisionOptionLabel,
   getDivisionSubtreeIds,
   getTreeOrderedDivisions,
 } from '../utils/division';
@@ -32,6 +35,7 @@ interface OrgStructureViewProps {
   employees: Employee[];
   onUpdateCompany: (next: CompanyProfile) => void;
   onAddDivision: (division: Omit<Division, 'id'>) => void;
+  onLoadDefaultDivisions?: () => void;
   onUpdateDivision: (division: Division) => void;
   onDeleteDivision: (divisionId: string) => void;
   onReorderDivision: (divisionId: string, direction: 'up' | 'down') => void;
@@ -51,6 +55,7 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
   employees,
   onUpdateCompany,
   onAddDivision,
+  onLoadDefaultDivisions,
   onUpdateDivision,
   onDeleteDivision,
   onReorderDivision,
@@ -145,6 +150,14 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
       2: divisions.filter((d) => d.level === 2).length,
       3: divisions.filter((d) => d.level === 3).length,
     };
+  }, [divisions]);
+
+  const missingDefaultCount = useMemo(() => {
+    const existingIds = new Set(divisions.map((d) => d.id));
+    const existingCodes = new Set(divisions.map((d) => d.code.trim().toUpperCase()));
+    return INITIAL_DIVISIONS.filter(
+      (d) => !existingIds.has(d.id) && !existingCodes.has(d.code.trim().toUpperCase()),
+    ).length;
   }, [divisions]);
 
   // Division modal helpers
@@ -614,6 +627,16 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onLoadDefaultDivisions && missingDefaultCount > 0 && (
+              <button
+                type="button"
+                onClick={onLoadDefaultDivisions}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-[#163A6C] hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Muat Divisi Default ({missingDefaultCount})
+              </button>
+            )}
             {!editingCompany && (
               <button
                 type="button"
@@ -897,13 +920,25 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
 
             {/* LEVEL 1 ROW — Side-by-side branches for multiple L1 divisions */}
             {level1Divisions.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => openAddDivision(1, null)}
-                className="rounded-xl border border-dashed border-slate-300 px-6 py-4 text-xs font-semibold text-slate-500 hover:border-[#163A6C] hover:text-[#163A6C] cursor-pointer"
-              >
-                + Tambah Divisi Level 1
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onLoadDefaultDivisions && (
+                  <button
+                    type="button"
+                    onClick={onLoadDefaultDivisions}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#163A6C] px-5 py-3 text-xs font-semibold text-white hover:bg-[#0F2A50] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Muat Data Divisi Default
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => openAddDivision(1, null)}
+                  className="rounded-xl border border-dashed border-slate-300 px-6 py-3 text-xs font-semibold text-slate-500 hover:border-[#163A6C] hover:text-[#163A6C] cursor-pointer"
+                >
+                  + Tambah Divisi Level 1
+                </button>
+              </div>
             ) : (
               <div className="flex w-max min-w-full items-start justify-center">
                 {level1Divisions.map((l1, l1Idx) => {
@@ -1002,6 +1037,8 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
                             {l1Head ? l1Head.name : '-'}
                           </strong>
                         </p>
+                        {membersInDivision(l1.id).length > 0 &&
+                          renderMemberList(l1, membersInDivision(l1.id))}
                       </div>
 
                       {/* Vertical connector to Level 2 row */}
@@ -1115,6 +1152,8 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
                                       {l2Head ? l2Head.name : '-'}
                                     </strong>
                                   </p>
+                                  {membersInDivision(l2.id).length > 0 &&
+                                    renderMemberList(l2, membersInDivision(l2.id))}
                                 </div>
 
                                 {/* Vertical connector to Level 3 row */}
@@ -1658,20 +1697,19 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-600">
-                    Unit / Divisi (Level 3)
+                    Divisi / Unit
                   </label>
                   <select
                     value={memberDivisionId}
                     onChange={(e) => setMemberDivisionId(e.target.value)}
                     className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm focus:border-[#163A6C] focus:outline-none cursor-pointer"
                   >
-                    {treeDivisions
-                      .filter((d) => d.level === 3)
-                      .map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({d.code})
-                        </option>
-                      ))}
+                    <option value="">— Belum ditempatkan —</option>
+                    {treeDivisions.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {formatDivisionOptionLabel(d)} ({d.code})
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
