@@ -273,7 +273,16 @@ export const RmaWarrantyView: React.FC<RmaWarrantyViewProps> = ({
                       {!c.loanerSerialNumber && !c.replacementSerialNumber && <span className="text-slate-400">-</span>}
                     </td>
                     <td className="px-3 py-2.5 text-center">
-                      <span className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLE[c.status]}`}>{c.status}</span>
+                      <span
+                        className={`badge-transition inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLE[c.status]} ${
+                          c.status === 'Menunggu Kirim' ? 'badge-pulse-pending' : ''
+                        }`}
+                      >
+                        {c.status === 'Menunggu Kirim' && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                        )}
+                        {c.status}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5 text-center">
                       <div className="inline-flex items-center gap-1">

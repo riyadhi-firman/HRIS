@@ -10,9 +10,14 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  AttendanceMap,
   Division,
   Employee,
+  IncidentTicket,
+  PmBastRecord,
+  ScheduleMap,
   ToolMaterialItem,
+  WorkHourSettings,
   WorkTask,
   WorkTaskStatus,
 } from '../types';
@@ -24,6 +29,16 @@ import {
   splitToolLines,
 } from '../utils/toolUsage';
 import { getInventoryTypeStyle } from '../utils/inventoryTypes';
+import {
+  computeSlaPmComparisonByDivision,
+  formatMinutesReadable,
+} from '../utils/slaPmAnalytics';
+import {
+  computeAttendanceAnalytics,
+  extractAttendanceMonths,
+} from '../utils/attendanceAnalytics';
+import { ReportsSlaPmSection } from './ReportsSlaPmSection';
+import { ReportsAttendanceSection } from './ReportsAttendanceSection';
 
 interface ReportsViewProps {
   companyName: string;
@@ -31,6 +46,11 @@ interface ReportsViewProps {
   employees: Employee[];
   workTasks: WorkTask[];
   toolsCatalog: ToolMaterialItem[];
+  incidentTickets?: IncidentTicket[];
+  pmRecords?: PmBastRecord[];
+  attendance?: AttendanceMap;
+  schedules?: ScheduleMap;
+  workHourSettings?: WorkHourSettings;
   canExport?: boolean;
 }
 
@@ -93,12 +113,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   employees,
   workTasks,
   toolsCatalog,
+  incidentTickets = [],
+  pmRecords = [],
+  attendance = {},
+  schedules = {},
+  workHourSettings,
   canExport = true,
 }) => {
   const [periodMode, setPeriodMode] = useState<'month' | 'all'>('month');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    const sorted = [...workTasks]
-      .map((t) => t.date.slice(0, 7))
+    const sorted = [
+      ...workTasks.map((t) => t.date.slice(0, 7)),
+      ...incidentTickets.map((t) => (t.reportedAt || '').slice(0, 7)),
+      ...pmRecords.map((p) => (p.date || '').slice(0, 7)),
+      ...extractAttendanceMonths(attendance),
+    ]
       .filter((mk) => /^\d{4}-\d{2}$/.test(mk))
       .sort();
     return sorted.length > 0 ? sorted[sorted.length - 1] : getCurrentMonthKey();
@@ -113,8 +142,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       const mk = t.date.slice(0, 7);
       if (/^\d{4}-\d{2}$/.test(mk)) set.add(mk);
     });
+    incidentTickets.forEach((t) => {
+      const mk = (t.reportedAt || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(mk)) set.add(mk);
+    });
+    pmRecords.forEach((p) => {
+      const mk = (p.date || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(mk)) set.add(mk);
+    });
+    extractAttendanceMonths(attendance).forEach((mk) => set.add(mk));
     return Array.from(set).sort().reverse();
-  }, [workTasks]);
+  }, [workTasks, incidentTickets, pmRecords, attendance]);
 
   const divisionMap = useMemo(() => {
     const map = new Map<string, Division>();
@@ -140,6 +178,32 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     if (periodMode === 'all') return workTasks;
     return workTasks.filter((t) => t.date.slice(0, 7) === selectedMonth);
   }, [workTasks, periodMode, selectedMonth]);
+
+  const slaPmComparison = useMemo(
+    () =>
+      computeSlaPmComparisonByDivision({
+        divisions,
+        tickets: incidentTickets,
+        pmRecords,
+        periodMode,
+        selectedMonth,
+      }),
+    [divisions, incidentTickets, pmRecords, periodMode, selectedMonth],
+  );
+
+  const attendanceAnalytics = useMemo(
+    () =>
+      computeAttendanceAnalytics({
+        divisions,
+        employees,
+        attendance,
+        schedules,
+        workHourSettings,
+        periodMode,
+        selectedMonth,
+      }),
+    [divisions, employees, attendance, schedules, workHourSettings, periodMode, selectedMonth],
+  );
 
   const summary = useMemo(() => {
     const total = filteredTasks.length;
@@ -454,6 +518,168 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       { wch: 14 },
     ];
     XLSX.utils.book_append_sheet(wb, toolSheet, 'Inventory & Aset');
+
+    const slaPmSheet = XLSX.utils.aoa_to_sheet([
+      [
+        'No',
+        'Divisi',
+        'Kode',
+        'Total Tiket',
+        'Tiket Selesai',
+        'Tiket Terbuka',
+        'P1/P2 Kritis',
+        'SLA Hit',
+        'SLA Miss',
+        '% Kepatuhan SLA',
+        'Avg MTTR',
+        'Target SLA',
+        'Total PM',
+        'PM Selesai',
+        '% PM Selesai',
+        'Checklist Baik',
+        'Perlu Perhatian',
+        '% Kondisi Baik',
+        'Skor Komposit',
+      ],
+      ...slaPmComparison.rows.map((r, i) => [
+        i + 1,
+        r.divisionName,
+        r.divisionCode,
+        r.totalTickets,
+        r.resolvedTickets,
+        r.openTickets,
+        r.criticalTickets,
+        r.metSlaCount,
+        r.breachedSlaCount,
+        r.slaCompliancePct === null ? '-' : r.slaCompliancePct,
+        formatMinutesReadable(r.avgMttrMinutes),
+        formatMinutesReadable(r.avgSlaTargetMinutes),
+        r.totalPm,
+        r.completedPm,
+        r.pmCompletionPct === null ? '-' : r.pmCompletionPct,
+        r.goodCheckItems,
+        r.attentionCheckItems,
+        r.assetHealthPct === null ? '-' : r.assetHealthPct,
+        r.compositeScore === null ? '-' : r.compositeScore,
+      ]),
+    ]);
+    slaPmSheet['!cols'] = [
+      { wch: 5 },
+      { wch: 24 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 11 },
+      { wch: 9 },
+      { wch: 9 },
+      { wch: 15 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 10 },
+      { wch: 11 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 13 },
+    ];
+    XLSX.utils.book_append_sheet(wb, slaPmSheet, 'SLA & PM per Divisi');
+
+    const attSheet = XLSX.utils.aoa_to_sheet([
+      [
+        'No',
+        'Divisi',
+        'Kode',
+        'Karyawan',
+        'Hari Aktif',
+        'Hadir Tepat Waktu',
+        'Terlambat',
+        'Avg Telat (mnt)',
+        'Sakit',
+        'Izin',
+        'Cuti',
+        'Alpha',
+        '% Kehadiran',
+        '% Ketepatan Waktu',
+        'Skor Disiplin',
+      ],
+      ...attendanceAnalytics.divisionRows.map((r, i) => [
+        i + 1,
+        r.divisionName,
+        r.divisionCode,
+        r.employeeCount,
+        r.activeDays,
+        r.hadir,
+        r.terlambat,
+        r.avgLateMinutes === null ? '-' : r.avgLateMinutes,
+        r.sakit,
+        r.izin,
+        r.cuti,
+        r.alpha,
+        r.attendanceRatePct === null ? '-' : r.attendanceRatePct,
+        r.punctualityPct === null ? '-' : r.punctualityPct,
+        r.disciplineScore === null ? '-' : r.disciplineScore,
+      ]),
+    ]);
+    attSheet['!cols'] = [
+      { wch: 5 },
+      { wch: 24 },
+      { wch: 10 },
+      { wch: 10 },
+      { wch: 11 },
+      { wch: 18 },
+      { wch: 11 },
+      { wch: 15 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 13 },
+      { wch: 18 },
+      { wch: 13 },
+    ];
+    XLSX.utils.book_append_sheet(wb, attSheet, 'Absensi & Disiplin');
+
+    const trendSheet = XLSX.utils.aoa_to_sheet([
+      [
+        attendanceAnalytics.trendGranularity === 'daily' ? 'Tanggal' : 'Bulan',
+        'Tepat Waktu',
+        'Terlambat',
+        'Sakit',
+        'Izin',
+        'Cuti',
+        'Alpha',
+        '% Kehadiran',
+        '% Ketepatan Waktu',
+        'Skor Disiplin',
+      ],
+      ...attendanceAnalytics.trendSeries.map((pt) => [
+        pt.fullLabel,
+        pt.hadir,
+        pt.terlambat,
+        pt.sakit,
+        pt.izin,
+        pt.cuti,
+        pt.alpha,
+        pt.attendanceRatePct,
+        pt.punctualityPct,
+        pt.disciplineScore,
+      ]),
+    ]);
+    trendSheet['!cols'] = [
+      { wch: 20 },
+      { wch: 13 },
+      { wch: 11 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 13 },
+      { wch: 18 },
+      { wch: 13 },
+    ];
+    XLSX.utils.book_append_sheet(wb, trendSheet, 'Tren Absensi');
 
     const suffix = periodMode === 'all' ? 'semua-periode' : selectedMonth;
     XLSX.writeFile(wb, `laporan-pekerjaan-${suffix}.xlsx`);
@@ -1004,6 +1230,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </table>
         </div>
       </section>
+
+      {/* Comparative SLA Tickets & Preventive Maintenance per Division */}
+      <ReportsSlaPmSection
+        companyName={companyName}
+        periodLabel={periodLabel}
+        rows={slaPmComparison.rows}
+        totals={slaPmComparison.totals}
+        canExport={canExport}
+      />
+
+      {/* Attendance Trends & Discipline per Division */}
+      <ReportsAttendanceSection
+        companyName={companyName}
+        periodLabel={periodLabel}
+        rows={attendanceAnalytics.divisionRows}
+        totals={attendanceAnalytics.totals}
+        trendSeries={attendanceAnalytics.trendSeries}
+        trendGranularity={attendanceAnalytics.trendGranularity}
+        canExport={canExport}
+      />
     </div>
   );
 };

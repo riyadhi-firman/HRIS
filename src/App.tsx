@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Database,
   Menu,
   Search,
@@ -16,6 +17,7 @@ import {
   AttendanceStatus,
   AuditCategory,
   AuditLogEntry,
+  BatchLotRecord,
   BoqLineItem,
   BoqRecord,
   CompanyProfile,
@@ -31,6 +33,7 @@ import {
   ExpenseClaim,
   ExpenseClaimStatus,
   GeofenceSettings,
+  GoodsReceiptRecord,
   Holiday,
   IncidentTicket,
   KpiEvaluation,
@@ -49,6 +52,7 @@ import {
   PurchaseOrder,
   PurchaseOrderStatus,
   PurchaseRequest,
+  PurchaseReturnRecord,
   QuotationRecord,
   RequestApprovalStatus,
   SerializedUnit,
@@ -191,6 +195,9 @@ import { useNocRequestActions } from './modules/work';
 const DashboardView = lazy(() =>
   import('./components/DashboardView').then((m) => ({ default: m.DashboardView })),
 );
+const AppGuideModal = lazy(() =>
+  import('./components/AppGuideModal').then((m) => ({ default: m.AppGuideModal })),
+);
 const ScheduleView = lazy(() =>
   import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })),
 );
@@ -293,6 +300,7 @@ export default function App() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [toolsTabRequest, setToolsTabRequest] = useState<{
     tab: 'catalog' | 'requests' | 'warehouses' | 'po' | 'opname' | 'loans' | 'assets' | 'hpp' | 'restock';
     key: number;
@@ -5246,6 +5254,384 @@ export default function App() {
     }
   };
 
+  const handleReceivePurchaseOrderPartial = (payload: {
+    poId: string;
+    date: string;
+    deliveryNoteNo?: string;
+    note?: string;
+    lines: Array<{
+      lineIndex: number;
+      qtyReceived: number;
+      serialNumbers?: string[];
+      batchNumber?: string;
+      expiryDate?: string;
+    }>;
+  }) => {
+    const nowISO = new Date().toISOString();
+    const recDate = payload.date || nowISO.slice(0, 10);
+    const actor = currentUser?.displayName || currentUser?.username || 'Admin Gudang';
+    let toastMsg = 'Penerimaan PO (GRN) berhasil dicatat.';
+
+    setState((prev) => {
+      const list = prev.purchaseOrders ?? [];
+      const target = list.find((p) => p.id === payload.poId);
+      if (!target || target.status === 'Diterima' || target.status === 'Dibatalkan') return prev;
+
+      const running = [...prev.toolsMaterialsCatalog];
+      const defaultType = resolveInventoryTypes(prev.inventoryItemTypes)[0] ?? 'Material';
+      const usedCodes = new Set(running.map((it) => it.code.trim().toUpperCase()));
+      const usedSns = new Set<string>();
+      for (const it of running) {
+        if (it.serialUnits) {
+          for (const u of it.serialUnits) usedSns.add(u.serialNumber.trim().toUpperCase());
+        } else if (it.serialNumber?.trim()) {
+          usedSns.add(it.serialNumber.trim().toUpperCase());
+        }
+      }
+      const buildUniqueCode = (rawName: string): string => {
+        const letters = rawName.toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 4);
+        const prefix = letters.length >= 2 ? letters : 'INV';
+        let seq = 1;
+        while (seq < 10000) {
+          const candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+          if (!usedCodes.has(candidate)) {
+            usedCodes.add(candidate);
+            return candidate;
+          }
+          seq += 1;
+        }
+        const fallback = `INV-${Date.now().toString().slice(-5)}`;
+        usedCodes.add(fallback);
+        return fallback;
+      };
+
+      const nextPoItems = target.items.map((l) => ({ ...l }));
+      const newMovs: StockMovement[] = [];
+      const grnLines: GoodsReceiptRecord['lines'] = [];
+      const grnSeq = (target.receipts?.length ?? 0) + 1;
+      const grnNumber = `GRN-${recDate.replace(/-/g, '').slice(0, 6)}-${String(grnSeq).padStart(3, '0')}`;
+
+      for (const entry of payload.lines) {
+        const line = nextPoItems[entry.lineIndex];
+        if (!line) continue;
+        const already = Number(line.receivedQty ?? 0) || 0;
+        const remaining = Math.max(0, Math.round((Number(line.qty) - already) * 100) / 100);
+        const qty = Math.min(remaining, Math.max(0, Math.round((Number(entry.qtyReceived) || 0) * 100) / 100));
+        if (qty <= 0) continue;
+
+        const cleanSerials: string[] = [];
+        for (const raw of entry.serialNumbers ?? []) {
+          const sn = raw.trim();
+          if (!sn) continue;
+          const k = sn.toUpperCase();
+          if (usedSns.has(k)) continue;
+          usedSns.add(k);
+          cleanSerials.push(sn);
+        }
+        const batchNum = (entry.batchNumber ?? '').trim() || undefined;
+        const expDate = (entry.expiryDate ?? '').trim() || undefined;
+        const newSerialUnits: SerializedUnit[] = cleanSerials.map((sn, snIdx) => ({
+          id: `sn-${Date.now()}-${entry.lineIndex}-${snIdx}-${Math.random().toString(36).slice(2, 6)}`,
+          serialNumber: sn,
+          status: 'Tersedia',
+          warehouseId: target.warehouseId || undefined,
+          sourcePoNumber: target.poNumber,
+          receivedAt: nowISO,
+          batchNumber: batchNum,
+          expiryDate: expDate,
+        }));
+        const newBatch: BatchLotRecord | null = batchNum
+          ? {
+              id: `batch-${Date.now()}-${entry.lineIndex}-${Math.random().toString(36).slice(2, 5)}`,
+              batchNumber: batchNum,
+              qty,
+              expiryDate: expDate,
+              receivedDate: recDate,
+              sourcePoNumber: `${target.poNumber} / ${grnNumber}`,
+              unitCost: line.unitPrice > 0 ? line.unitPrice : undefined,
+            }
+          : null;
+
+        const trimmedName = (line.itemName ?? '').trim();
+        let idx = line.itemId ? running.findIndex((it) => it.id === line.itemId) : -1;
+        if (idx === -1 && line.itemCode && line.itemCode !== 'PR-ITEM') {
+          const codeUpper = line.itemCode.trim().toUpperCase();
+          idx = running.findIndex((it) => it.code.trim().toUpperCase() === codeUpper);
+        }
+        if (idx === -1 && trimmedName) {
+          const nameLower = trimmedName.toLowerCase();
+          idx = running.findIndex((it) => it.name.trim().toLowerCase() === nameLower);
+        }
+
+        const snSuffix = cleanSerials.length > 0 ? ` · SN (${cleanSerials.length})` : '';
+        const batchSuffix = batchNum ? ` · Batch ${batchNum}` : '';
+        const sjSuffix = payload.deliveryNoteNo ? ` · SJ ${payload.deliveryNoteNo}` : '';
+
+        if (idx !== -1) {
+          const item = running[idx];
+          const nextStock = Math.round((item.stock + qty) * 100) / 100;
+          const mergedUnits =
+            newSerialUnits.length > 0
+              ? [...(item.serialUnits ?? []), ...newSerialUnits]
+              : item.serialUnits;
+          const mergedBatches = newBatch
+            ? [newBatch, ...(item.batches ?? [])]
+            : item.batches;
+          running[idx] = {
+            ...item,
+            stock: nextStock,
+            unitPrice: line.unitPrice > 0 ? line.unitPrice : item.unitPrice,
+            purchaseDate: item.purchaseDate || recDate,
+            purchasePrice: item.purchasePrice ?? (line.unitPrice > 0 ? line.unitPrice : undefined),
+            warehouseId: target.warehouseId || item.warehouseId,
+            serialUnits: mergedUnits && mergedUnits.length > 0 ? mergedUnits : undefined,
+            serialNumber: item.serialNumber || cleanSerials[0],
+            batches: mergedBatches && mergedBatches.length > 0 ? mergedBatches : undefined,
+          };
+          newMovs.push({
+            id: `mov-${Date.now()}-${entry.lineIndex}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: item.id,
+            itemName: item.name,
+            itemCode: item.code,
+            unit: item.unit,
+            date: recDate,
+            timestamp: nowISO,
+            type: 'in',
+            qtyChange: qty,
+            stockAfter: nextStock,
+            unitCost: line.unitPrice > 0 ? line.unitPrice : undefined,
+            batchNumber: batchNum,
+            source: `GRN ${grnNumber} (${target.poNumber})`,
+            note: `Diterima dari ${target.supplierName}${sjSuffix}${batchSuffix}${snSuffix}`,
+          });
+          line.itemId = item.id;
+          line.itemCode = item.code;
+        } else {
+          const newCode = buildUniqueCode(trimmedName || line.itemCode || 'INV');
+          const newItem: ToolMaterialItem = {
+            id: `tool-${Date.now()}-${entry.lineIndex}-${Math.random().toString(36).slice(2, 6)}`,
+            code: newCode,
+            name: trimmedName || `Item PO ${entry.lineIndex + 1}`,
+            type: defaultType,
+            unit: (line.unit ?? '').trim() || 'unit',
+            stock: qty,
+            minStock: 0,
+            unitPrice: line.unitPrice > 0 ? line.unitPrice : undefined,
+            purchaseDate: recDate,
+            purchasePrice: line.unitPrice > 0 ? line.unitPrice : undefined,
+            warehouseId: target.warehouseId || undefined,
+            serialNumber: cleanSerials[0],
+            serialUnits: newSerialUnits.length > 0 ? newSerialUnits : undefined,
+            batches: newBatch ? [newBatch] : undefined,
+            note: `Otomatis masuk dari ${target.poNumber} / ${grnNumber} (${target.supplierName})`,
+          };
+          running.push(newItem);
+          newMovs.push({
+            id: `mov-${Date.now()}-${entry.lineIndex}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: newItem.id,
+            itemName: newItem.name,
+            itemCode: newItem.code,
+            unit: newItem.unit,
+            date: recDate,
+            timestamp: nowISO,
+            type: 'in',
+            qtyChange: qty,
+            stockAfter: qty,
+            unitCost: line.unitPrice > 0 ? line.unitPrice : undefined,
+            batchNumber: batchNum,
+            source: `GRN ${grnNumber} (${target.poNumber})`,
+            note: `Item baru dari ${target.supplierName}${sjSuffix}${batchSuffix}${snSuffix}`,
+          });
+          line.itemId = newItem.id;
+          line.itemCode = newItem.code;
+        }
+
+        line.receivedQty = Math.round((already + qty) * 100) / 100;
+        if (cleanSerials.length > 0) {
+          line.serialNumbers = [...(line.serialNumbers ?? []), ...cleanSerials];
+        }
+        grnLines.push({
+          lineIndex: entry.lineIndex,
+          itemId: line.itemId,
+          itemName: line.itemName,
+          qtyReceived: qty,
+          unitPrice: line.unitPrice,
+          serialNumbers: cleanSerials.length > 0 ? cleanSerials : undefined,
+          batchNumber: batchNum,
+          expiryDate: expDate,
+        });
+      }
+
+      if (grnLines.length === 0) return prev;
+
+      const allComplete = nextPoItems.every(
+        (l) => (Number(l.receivedQty) || 0) >= Number(l.qty) - 0.0001,
+      );
+      const nextStatus: PurchaseOrderStatus = allComplete ? 'Diterima' : 'Diterima Sebagian';
+      const grnRecord: GoodsReceiptRecord = {
+        id: `grn-${Date.now()}`,
+        grnNumber,
+        date: recDate,
+        receivedBy: actor,
+        deliveryNoteNo: payload.deliveryNoteNo,
+        note: payload.note,
+        lines: grnLines,
+        createdAt: nowISO,
+      };
+      toastMsg = allComplete
+        ? `${grnNumber} dicatat — PO ${target.poNumber} selesai diterima penuh.`
+        : `${grnNumber} dicatat — PO ${target.poNumber} berstatus Diterima Sebagian.`;
+
+      return {
+        ...prev,
+        toolsMaterialsCatalog: running,
+        stockMovements: [...newMovs, ...prev.stockMovements],
+        purchaseOrders: list.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                items: nextPoItems,
+                status: nextStatus,
+                receivedAt: allComplete ? nowISO : p.receivedAt,
+                receipts: [...(p.receipts ?? []), grnRecord],
+              }
+            : p,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Terima Barang PO (GRN)',
+          `${grnNumber} · ${target.poNumber} (${nextStatus})`,
+        ),
+      };
+    });
+    showToast(toastMsg);
+  };
+
+  const handleReturnPurchaseOrder = (payload: {
+    poId: string;
+    date: string;
+    note?: string;
+    lines: Array<{
+      lineIndex: number;
+      qtyReturned: number;
+      serialNumbers?: string[];
+      reason: string;
+    }>;
+  }) => {
+    const nowISO = new Date().toISOString();
+    const retDate = payload.date || nowISO.slice(0, 10);
+    const actor = currentUser?.displayName || currentUser?.username || 'Admin Gudang';
+    let toastMsg = 'Retur pembelian berhasil diproses.';
+
+    setState((prev) => {
+      const list = prev.purchaseOrders ?? [];
+      const target = list.find((p) => p.id === payload.poId);
+      if (!target) return prev;
+
+      const running = [...prev.toolsMaterialsCatalog];
+      const nextPoItems = target.items.map((l) => ({ ...l }));
+      const newMovs: StockMovement[] = [];
+      const retLines: PurchaseReturnRecord['lines'] = [];
+      let totalRefund = 0;
+
+      const retSeq = (target.returns?.length ?? 0) + 1;
+      const returnNumber = `RET-${retDate.replace(/-/g, '').slice(0, 6)}-${String(retSeq).padStart(3, '0')}`;
+
+      for (const entry of payload.lines) {
+        const line = nextPoItems[entry.lineIndex];
+        if (!line) continue;
+        const recQty = Number(line.receivedQty ?? (target.status === 'Diterima' ? line.qty : 0)) || 0;
+        const alreadyRet = Number(line.returnedQty ?? 0) || 0;
+        const maxRet = Math.max(0, Math.round((recQty - alreadyRet) * 100) / 100);
+        const qtyRet = Math.min(maxRet, Math.max(0, Math.round((Number(entry.qtyReturned) || 0) * 100) / 100));
+        if (qtyRet <= 0) continue;
+
+        const retSnSet = new Set((entry.serialNumbers ?? []).map((s) => s.trim().toUpperCase()));
+        let idx = line.itemId ? running.findIndex((it) => it.id === line.itemId) : -1;
+        if (idx === -1 && line.itemCode) {
+          idx = running.findIndex((it) => it.code.trim().toUpperCase() === line.itemCode.trim().toUpperCase());
+        }
+        if (idx !== -1) {
+          const item = running[idx];
+          const nextStock = Math.max(0, Math.round((item.stock - qtyRet) * 100) / 100);
+          const nextUnits =
+            retSnSet.size > 0 && item.serialUnits
+              ? item.serialUnits.filter((u) => !retSnSet.has(u.serialNumber.trim().toUpperCase()))
+              : item.serialUnits;
+          running[idx] = {
+            ...item,
+            stock: nextStock,
+            serialUnits: nextUnits,
+          };
+          newMovs.push({
+            id: `mov-${Date.now()}-ret-${entry.lineIndex}-${Math.random().toString(36).slice(2, 5)}`,
+            itemId: item.id,
+            itemName: item.name,
+            itemCode: item.code,
+            unit: item.unit,
+            date: retDate,
+            timestamp: nowISO,
+            type: 'out',
+            qtyChange: -qtyRet,
+            stockAfter: nextStock,
+            unitCost: line.unitPrice > 0 ? line.unitPrice : undefined,
+            source: `Retur ${returnNumber} (${target.poNumber})`,
+            note: `Retur ke ${target.supplierName}: ${entry.reason}${retSnSet.size > 0 ? ` · SN (${retSnSet.size})` : ''}`,
+          });
+        }
+
+        line.returnedQty = Math.round((alreadyRet + qtyRet) * 100) / 100;
+        totalRefund += Math.round(qtyRet * (Number(line.unitPrice) || 0));
+        retLines.push({
+          lineIndex: entry.lineIndex,
+          itemId: line.itemId,
+          itemName: line.itemName,
+          qtyReturned: qtyRet,
+          unitPrice: line.unitPrice,
+          serialNumbers: entry.serialNumbers,
+          reason: entry.reason,
+        });
+      }
+
+      if (retLines.length === 0) return prev;
+
+      const returnRecord: PurchaseReturnRecord = {
+        id: `pret-${Date.now()}`,
+        returnNumber,
+        date: retDate,
+        returnedBy: actor,
+        note: payload.note,
+        totalRefundAmount: totalRefund,
+        lines: retLines,
+        createdAt: nowISO,
+      };
+      toastMsg = `${returnNumber} dicatat & stok otomatis dikurangi.`;
+
+      return {
+        ...prev,
+        toolsMaterialsCatalog: running,
+        stockMovements: [...newMovs, ...prev.stockMovements],
+        purchaseOrders: list.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                items: nextPoItems,
+                returns: [...(p.returns ?? []), returnRecord],
+              }
+            : p,
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Stok & Alat',
+          'Retur Pembelian PO',
+          `${returnNumber} · ${target.poNumber} → ${target.supplierName}`,
+        ),
+      };
+    });
+    showToast(toastMsg);
+  };
+
   const handleDeletePurchaseOrder = (poId: string) => {
     const target = (state.purchaseOrders ?? []).find((p) => p.id === poId);
     setState((prev) => ({
@@ -5311,13 +5697,14 @@ export default function App() {
     showToast('Stock opname disimpan & selisih stok berhasil diterapkan.');
   };
 
-  // Warehouse-to-warehouse transfer handler (full move or partial split/merge)
+  // Warehouse-to-warehouse transfer handler (full move or partial split/merge with specific SN sync)
   const handleTransferWarehouseStock = (
     itemId: string,
     targetWarehouseId: string,
     qty: number,
     date: string,
     note: string,
+    selectedSerials?: string[],
   ) => {
     const nowISO = new Date().toISOString();
     let toastMsg = '';
@@ -5331,18 +5718,29 @@ export default function App() {
       const toWh = whList.find((w) => w.id === targetWarehouseId);
       if (!toWh) return prev;
 
+      const selectedSet = new Set((selectedSerials ?? []).map((s) => s.trim().toUpperCase()));
+      const effectiveQty = selectedSet.size > 0 ? selectedSet.size : (Number(qty) || 0);
       const transferQty = Math.min(
         sourceItem.stock,
-        Math.max(0, Math.round((Number(qty) || 0) * 100) / 100),
+        Math.max(0, Math.round(effectiveQty * 100) / 100),
       );
       const isFullMove = sourceItem.stock === 0 || transferQty >= sourceItem.stock;
       const running = [...prev.toolsMaterialsCatalog];
       const newMovs: StockMovement[] = [];
+      const snSuffix = selectedSet.size > 0 ? ` · SN: ${(selectedSerials ?? []).join(', ')}` : '';
       const detailNote =
-        note.trim() || `${fromWh?.name ?? 'Tanpa gudang'} → ${toWh.name}`;
+        `${note.trim() || `${fromWh?.name ?? 'Tanpa gudang'} → ${toWh.name}`}${snSuffix}`;
 
       if (isFullMove) {
-        running[idx] = { ...sourceItem, warehouseId: targetWarehouseId };
+        const movedUnits = sourceItem.serialUnits?.map((u) => ({
+          ...u,
+          warehouseId: targetWarehouseId,
+        }));
+        running[idx] = {
+          ...sourceItem,
+          warehouseId: targetWarehouseId,
+          serialUnits: movedUnits,
+        };
         newMovs.push({
           id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           itemId: sourceItem.id,
@@ -5361,7 +5759,23 @@ export default function App() {
       } else {
         if (transferQty <= 0) return prev;
         const remainStock = Math.round((sourceItem.stock - transferQty) * 100) / 100;
-        running[idx] = { ...sourceItem, stock: remainStock };
+        const sourceUnits = sourceItem.serialUnits ?? [];
+        const movedUnits =
+          selectedSet.size > 0
+            ? sourceUnits
+                .filter((u) => selectedSet.has(u.serialNumber.trim().toUpperCase()))
+                .map((u) => ({ ...u, warehouseId: targetWarehouseId }))
+            : [];
+        const keptUnits =
+          selectedSet.size > 0
+            ? sourceUnits.filter((u) => !selectedSet.has(u.serialNumber.trim().toUpperCase()))
+            : sourceUnits;
+
+        running[idx] = {
+          ...sourceItem,
+          stock: remainStock,
+          serialUnits: sourceItem.serialUnits ? keptUnits : undefined,
+        };
         newMovs.push({
           id: `mov-${Date.now()}-a-${Math.random().toString(36).slice(2, 5)}`,
           itemId: sourceItem.id,
@@ -5387,7 +5801,15 @@ export default function App() {
         if (destIdx !== -1) {
           const destItem = running[destIdx];
           const destStock = Math.round((destItem.stock + transferQty) * 100) / 100;
-          running[destIdx] = { ...destItem, stock: destStock };
+          const mergedDestUnits =
+            movedUnits.length > 0
+              ? [...(destItem.serialUnits ?? []), ...movedUnits]
+              : destItem.serialUnits;
+          running[destIdx] = {
+            ...destItem,
+            stock: destStock,
+            serialUnits: mergedDestUnits,
+          };
           newMovs.push({
             id: `mov-${Date.now()}-b-${Math.random().toString(36).slice(2, 5)}`,
             itemId: destItem.id,
@@ -5408,6 +5830,8 @@ export default function App() {
             id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             stock: transferQty,
             warehouseId: targetWarehouseId,
+            serialUnits: movedUnits.length > 0 ? movedUnits : undefined,
+            serialNumber: movedUnits[0]?.serialNumber,
           };
           running.push(splitItem);
           newMovs.push({
@@ -5425,7 +5849,7 @@ export default function App() {
             note: detailNote,
           });
         }
-        toastMsg = `${transferQty} ${sourceItem.unit} "${sourceItem.name}" ditransfer ke ${toWh.name}.`;
+        toastMsg = `${transferQty} ${sourceItem.unit} "${sourceItem.name}" ditransfer ke ${toWh.name}${movedUnits.length > 0 ? ` (${movedUnits.length} SN dipindah)` : ''}.`;
       }
 
       return {
@@ -5610,6 +6034,17 @@ export default function App() {
                 />
               )}
 
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                title="Panduan Aplikasi NetKerja"
+                aria-label="Buka panduan aplikasi"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#163A6C]/30 hover:bg-[#163A6C]/5 hover:text-[#163A6C] whitespace-nowrap cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-[#163A6C]" />
+                <span className="hidden sm:inline">Panduan</span>
+              </button>
+
               {accessProfile.role === 'Admin' && (
                 <button
                   type="button"
@@ -5781,6 +6216,8 @@ export default function App() {
                 incidentTickets={state.incidentTickets}
                 certifications={state.employeeCertifications}
                 canManageAnnouncements={accessProfile.role !== 'Karyawan'}
+                companyName={state.company.name}
+                actorName={currentUser?.displayName}
                 onAddAnnouncement={handleAddAnnouncement}
                 onTogglePinAnnouncement={handleTogglePinAnnouncement}
                 onDeleteAnnouncement={handleDeleteAnnouncement}
@@ -6235,6 +6672,8 @@ export default function App() {
                 onDeleteSupplier={guardAction('tool', 'delete', handleDeleteSupplier, 'menghapus supplier')}
                 onAddPurchaseOrder={guardAction('tool', 'create', handleAddPurchaseOrder, 'membuat PO')}
                 onUpdatePurchaseOrderStatus={guardAction('tool', 'edit', handleUpdatePurchaseOrderStatus, 'mengubah status PO')}
+                onReceivePurchaseOrderPartial={guardAction('tool', 'edit', handleReceivePurchaseOrderPartial, 'menerima barang PO (GRN)')}
+                onReturnPurchaseOrder={guardAction('tool', 'edit', handleReturnPurchaseOrder, 'memproses retur pembelian')}
                 onDeletePurchaseOrder={guardAction('tool', 'delete', handleDeletePurchaseOrder, 'menghapus PO')}
                 onSubmitStockOpname={guardAction('tool', 'edit', handleSubmitStockOpname, 'menyimpan stock opname')}
                 canEdit={canDo('tool', 'edit')}
@@ -6577,6 +7016,11 @@ export default function App() {
                 employees={state.employees}
                 workTasks={state.workTasks}
                 toolsCatalog={state.toolsMaterialsCatalog}
+                incidentTickets={state.incidentTickets}
+                pmRecords={state.pmRecords}
+                attendance={state.attendance}
+                schedules={state.schedules}
+                workHourSettings={state.workHourSettings}
                 canExport={canDo('laporan', 'export')}
               />
             )}
@@ -6990,6 +7434,20 @@ export default function App() {
           }));
         }}
       />
+
+      {/* Interactive Application User Guide */}
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <AppGuideModal
+            open={guideOpen}
+            onClose={() => setGuideOpen(false)}
+            activePage={activePage}
+            role={accessProfile.role}
+            rolePermissions={state.rolePermissions}
+            onNavigate={(page) => setActivePage(page)}
+          />
+        </Suspense>
+      )}
 
       {/* Offline Mode Indicator for Field Technicians */}
       <OfflineIndicator />

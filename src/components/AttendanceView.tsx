@@ -708,6 +708,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   };
 
   const handleExportMonthlyRecapPdf = () => {
+    const monthHolidayCount = monthDays.filter((d) => holidayMap.has(d.dateISO)).length;
     exportAttendanceMonthlyRecapPdf({
       companyName,
       year,
@@ -716,6 +717,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       lateTolerance,
       divisionMap,
       rows: monthlyRecap,
+      totalDaysInMonth: monthDays.length,
+      holidayCount: monthHolidayCount,
     });
   };
 
@@ -1256,7 +1259,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   <button
                     type="button"
                     onClick={handleExportMonthlyRecapPdf}
-                    title="Unduh rekap absensi bulanan dalam format PDF"
+                    title="Unduh rekapitulasi absensi bulanan dalam format PDF tabel rapi"
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap cursor-pointer"
                   >
                     <FileDown className="h-3.5 w-3.5" />
@@ -1872,6 +1875,74 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   ),
                 )}
               </tbody>
+              {monthlyRecap.length > 0 && (() => {
+                const sum = monthlyRecap.reduce(
+                  (acc, row) => ({
+                    Hadir: acc.Hadir + row.counts.Hadir,
+                    Terlambat: acc.Terlambat + row.counts.Terlambat,
+                    Sakit: acc.Sakit + row.counts.Sakit,
+                    Izin: acc.Izin + row.counts.Izin,
+                    Cuti: acc.Cuti + row.counts.Cuti,
+                    Alpha: acc.Alpha + row.counts.Alpha,
+                    Libur: acc.Libur + row.counts.Libur,
+                    workMin: acc.workMin + row.totalWorkMinutes,
+                    lateMin: acc.lateMin + row.totalLateMinutes,
+                  }),
+                  {
+                    Hadir: 0,
+                    Terlambat: 0,
+                    Sakit: 0,
+                    Izin: 0,
+                    Cuti: 0,
+                    Alpha: 0,
+                    Libur: 0,
+                    workMin: 0,
+                    lateMin: 0,
+                  },
+                );
+                const logged = sum.Hadir + sum.Terlambat + sum.Alpha;
+                const totalPct =
+                  logged > 0 ? `${Math.round(((sum.Hadir + sum.Terlambat) / logged) * 100)}%` : '-';
+                return (
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-200 bg-slate-50/90 text-xs font-bold text-slate-900">
+                      <td colSpan={3} className="px-4 py-2.5 text-right text-[#163A6C]">
+                        Total Keseluruhan ({monthlyRecap.length} karyawan)
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-emerald-700">
+                        {sum.Hadir}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-amber-700">
+                        {sum.Terlambat}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-violet-700">
+                        {sum.Sakit}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-teal-700">
+                        {sum.Izin}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-orange-700">
+                        {sum.Cuti}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-rose-600">
+                        {sum.Alpha}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                        {sum.Libur}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#163A6C]">
+                        {formatDurationShort(sum.workMin)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-700">
+                        {sum.lateMin > 0 ? `${sum.lateMin}m` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#163A6C]">
+                        {totalPct}
+                      </td>
+                    </tr>
+                  </tfoot>
+                );
+              })()}
             </table>
           </div>
         </div>
@@ -1944,14 +2015,17 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <span
-                            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                            className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${
                               req.status === 'Disetujui'
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                 : req.status === 'Ditolak'
                                   ? 'border-rose-200 bg-rose-50 text-rose-700'
-                                  : 'border-amber-200 bg-amber-50 text-amber-800'
+                                  : 'border-amber-200 bg-amber-50 text-amber-800 badge-pulse-pending'
                             }`}
                           >
+                            {req.status === 'Menunggu' && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                            )}
                             {req.status}
                           </span>
                         </td>

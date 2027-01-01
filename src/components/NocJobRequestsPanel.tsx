@@ -887,16 +887,36 @@ export const NocJobRequestsPanel: React.FC<NocJobRequestsPanelProps> = ({
 
                       <td className="px-3.5 py-3 text-center">
                         <span
-                          className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${PRIORITY_STYLE[req.priority]}`}
+                          className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${PRIORITY_STYLE[req.priority]} ${
+                            req.status === 'Menunggu Jadwal' || req.status === 'Dijadwalkan'
+                              ? req.priority === 'Mendesak'
+                                ? 'badge-pulse-critical'
+                                : req.priority === 'Tinggi'
+                                  ? 'badge-pulse-high'
+                                  : ''
+                              : ''
+                          }`}
                         >
+                          {(req.status === 'Menunggu Jadwal' || req.status === 'Dijadwalkan') &&
+                            (req.priority === 'Mendesak' || req.priority === 'Tinggi') && (
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full animate-pulse ${req.priority === 'Mendesak' ? 'bg-rose-500' : 'bg-orange-500'}`}
+                                aria-hidden="true"
+                              />
+                            )}
                           {req.priority}
                         </span>
                       </td>
 
                       <td className="px-3.5 py-3 text-center">
                         <span
-                          className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${statusMeta.badge}`}
+                          className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${statusMeta.badge} ${
+                            req.status === 'Menunggu Jadwal' ? 'badge-pulse-pending' : ''
+                          }`}
                         >
+                          {req.status === 'Menunggu Jadwal' && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                          )}
                           {statusMeta.label}
                         </span>
                         {linkedTask && req.status === 'Dijadwalkan' && (

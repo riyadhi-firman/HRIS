@@ -673,8 +673,13 @@ export const PurchaseRequestsView: React.FC<PurchaseRequestsViewProps> = ({
                       <td className="px-3 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[pr.status]}`}
+                            className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[pr.status]} ${
+                              pr.status === 'Menunggu' ? 'badge-pulse-pending' : ''
+                            }`}
                           >
+                            {pr.status === 'Menunggu' && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                            )}
                             {pr.status}
                           </span>
                           {pr.convertedPoNumber && (() => {
@@ -1328,8 +1333,13 @@ export const PurchaseRequestsView: React.FC<PurchaseRequestsViewProps> = ({
                       {detailPr.prNumber}
                     </h3>
                     <span
-                      className={`rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[detailPr.status]}`}
+                      className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[detailPr.status]} ${
+                        detailPr.status === 'Menunggu' ? 'badge-pulse-pending' : ''
+                      }`}
                     >
+                      {detailPr.status === 'Menunggu' && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                      )}
                       {detailPr.status}
                     </span>
                     <span

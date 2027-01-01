@@ -426,9 +426,10 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
             : po.status === 'Dibatalkan'
               ? 'Ditolak'
               : 'Disetujui';
-        const steps = ensureRequestApprovalSteps(po.approvalSteps, wfPo, po.status);
+        const approvalStatus = po.status === 'Diterima Sebagian' ? 'Diterima' : po.status;
+        const steps = ensureRequestApprovalSteps(po.approvalSteps, wfPo, approvalStatus);
         const activeStep = po.status === 'Draft' ? getActiveApprovalStep(steps) : null;
-        const access = buildAccess(po.status, activeStep, wfPo);
+        const access = buildAccess(approvalStatus, activeStep, wfPo);
         out.push({
           key: `po-${po.id}`,
           id: po.id,
@@ -928,8 +929,13 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
                             {APPROVAL_MODULE_META[item.module].shortLabel}
                           </span>
                           <span
-                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusClass}`}
+                            className={`badge-transition inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusClass} ${
+                              item.status === 'Menunggu' ? 'badge-pulse-pending' : ''
+                            }`}
                           >
+                            {item.status === 'Menunggu' && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                            )}
                             {item.status}
                           </span>
                           {item.workflowSourceType === 'direct' && (

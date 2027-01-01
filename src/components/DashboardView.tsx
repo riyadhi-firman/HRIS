@@ -7,6 +7,7 @@ import {
   CalendarOff,
   CheckCircle2,
   Clock,
+  FileDown,
   LifeBuoy,
   Megaphone,
   Pin,
@@ -28,15 +29,18 @@ import {
   NavPage,
   OvertimeRequest,
   ScheduleMap,
+  ShiftCode,
   ToolLoan,
   ToolMaterialItem,
   WorkTask,
   WorkTaskStatus,
 } from '../types';
+import { addDaysISO, computeLateMinutes } from '../utils/attendance';
 import { isAssetServiceType } from '../utils/inventoryTypes';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
 import { detectAllTaskConflicts } from '../utils/conflicts';
 import { getMinStockThreshold, isLowStock, isOutOfStock, splitToolLines } from '../utils/toolUsage';
+import { exportExecutiveDashboardPdf } from '../utils/pdfExport';
 import { ExecutiveCharts } from './ExecutiveCharts';
 
 interface DashboardViewProps {
@@ -54,6 +58,8 @@ interface DashboardViewProps {
   incidentTickets?: IncidentTicket[];
   certifications?: EmployeeCertification[];
   canManageAnnouncements?: boolean;
+  companyName?: string;
+  actorName?: string;
   onAddAnnouncement?: (item: Omit<Announcement, 'id' | 'createdAt' | 'authorName'>) => void;
   onTogglePinAnnouncement?: (id: string) => void;
   onDeleteAnnouncement?: (id: string) => void;
@@ -102,6 +108,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   incidentTickets = [],
   certifications = [],
   canManageAnnouncements = false,
+  companyName = 'NetKerja',
+  actorName,
   onAddAnnouncement,
   onTogglePinAnnouncement,
   onDeleteAnnouncement,
@@ -244,6 +252,190 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
     [toolLoans, todayISO],
   );
+
+  const activeEmployeeCount = useMemo(
+    () => employees.filter((e) => e.status === 'Aktif').length,
+    [employees],
+  );
+
+  const handleExportExecutivePdf = () => {
+    const taskCounts = {
+      Selesai: 0,
+      Berjalan: 0,
+      Review: 0,
+      Belum: 0,
+      Ditunda: 0,
+    };
+    workTasks.forEach((t) => {
+      if (t.status === 'Selesai') taskCounts.Selesai += 1;
+      else if (t.status === 'Berjalan') taskCounts.Berjalan += 1;
+      else if (t.status === 'Menunggu Review') taskCounts.Review += 1;
+      else if (t.status === 'Ditunda') taskCounts.Ditunda += 1;
+      else taskCounts.Belum += 1;
+    });
+
+    const datesWithData = Object.keys(attendance).sort();
+    const anchor =
+      datesWithData.length > 0 && datesWithData[datesWithData.length - 1] > todayISO
+        ? datesWithData[datesWithData.length - 1]
+        : todayISO;
+    const start14ISO = addDaysISO(anchor, -13);
+    const tolerance = (() => {
+      try {
+        const v = Number(window.localStorage.getItem('kelolakerja_att_tolerance_v1'));
+        return Number.isFinite(v) && v >= 0 && v <= 120 ? v : 15;
+      } catch {
+        return 15;
+      }
+    })();
+
+    const divAggMap = new Map<
+      string,
+      {
+        divisionName: string;
+        activeEmployees: number;
+        hadir14d: number;
+        terlambat14d: number;
+        alpha14d: number;
+        lateMinutes14d: number;
+        approvedOvertimeHours: number;
+        activeTasks: number;
+      }
+    >();
+    const ensureDiv = (divId?: string) => {
+      const key = divId || '__none__';
+      const existing = divAggMap.get(key);
+      if (existing) return existing;
+      const entry = {
+        divisionName: (divId ? divisionMap.get(divId)?.name : undefined) ?? 'Tanpa Divisi',
+        activeEmployees: 0,
+        hadir14d: 0,
+        terlambat14d: 0,
+        alpha14d: 0,
+        lateMinutes14d: 0,
+        approvedOvertimeHours: 0,
+        activeTasks: 0,
+      };
+      divAggMap.set(key, entry);
+      return entry;
+    };
+
+    divisions.forEach((d) => ensureDiv(d.id));
+    employees.forEach((e) => {
+      if (e.status === 'Aktif') ensureDiv(e.divisionId).activeEmployees += 1;
+    });
+
+    for (let i = 13; i >= 0; i -= 1) {
+      const iso = addDaysISO(anchor, -i);
+      const dayRec = attendance[iso] ?? {};
+      const mKey = iso.slice(0, 7);
+      const dKey = String(Number(iso.slice(8, 10)));
+      Object.values(dayRec).forEach((rec) => {
+        const emp = employeeMap.get(rec.employeeId);
+        if (!emp) return;
+        const agg = ensureDiv(emp.divisionId);
+        if (rec.status === 'Hadir') agg.hadir14d += 1;
+        else if (rec.status === 'Terlambat') agg.terlambat14d += 1;
+        else if (rec.status === 'Alpha') agg.alpha14d += 1;
+        if (rec.status === 'Hadir' || rec.status === 'Terlambat') {
+          const schedCode = (schedules[mKey]?.[emp.id]?.[dKey] ?? '') as ShiftCode;
+          const lm = computeLateMinutes(rec.checkIn, schedCode, tolerance);
+          if (lm > 0) agg.lateMinutes14d += lm;
+        }
+      });
+    }
+
+    overtimeRequests
+      .filter((r) => r.status === 'Disetujui')
+      .forEach((r) => {
+        const emp = employeeMap.get(r.employeeId);
+        if (!emp) return;
+        ensureDiv(emp.divisionId).approvedOvertimeHours += Number(r.hours) || 0;
+      });
+
+    workTasks.forEach((t) => {
+      if (t.status === 'Selesai' || t.status === 'Ditunda') return;
+      ensureDiv(t.divisionId).activeTasks += 1;
+    });
+
+    const mapTask = (t: WorkTask) => ({
+      date: t.date,
+      category: t.category,
+      title: t.title,
+      customerName: t.customerName,
+      teamNames: t.assigneeIds
+        .map((id) => employeeMap.get(id)?.name)
+        .filter(Boolean)
+        .join(', '),
+      toolsText: splitToolLines(t.toolsMaterials).join(', '),
+      status: t.status,
+    });
+
+    exportExecutiveDashboardPdf({
+      companyName,
+      actorName,
+      todayISO,
+      tomorrowISO,
+      activeEmployeeCount,
+      totalDivisions: divisions.length,
+      totalTasks: workTasks.length,
+      taskStatusCounts: [
+        { label: 'Selesai', count: taskCounts.Selesai, color: [4, 120, 87] },
+        { label: 'Berjalan', count: taskCounts.Berjalan, color: [29, 78, 216] },
+        { label: 'Menunggu Review', count: taskCounts.Review, color: [109, 40, 217] },
+        { label: 'Belum Mulai', count: taskCounts.Belum, color: [71, 85, 105] },
+        { label: 'Ditunda', count: taskCounts.Ditunda, color: [180, 83, 9] },
+      ],
+      opsAlerts: {
+        openTickets: opsAlerts.openTickets,
+        criticalTickets: opsAlerts.criticalTickets,
+        expiringContracts: opsAlerts.expiringContracts,
+        expiringCerts: opsAlerts.expiringCerts,
+        toolServiceDue: opsAlerts.toolServiceDue,
+      },
+      divisionSummaries: Array.from(divAggMap.values()).sort((a, b) =>
+        a.divisionName.localeCompare(b.divisionName, 'id'),
+      ),
+      overdueTasks: overdueTasks.map(mapTask),
+      todayTasks: todayTasks.map(mapTask),
+      tomorrowTasks: tomorrowTasks.map(mapTask),
+      alertTools: alertTools.map((it) => ({
+        code: it.code,
+        name: it.name,
+        type: it.type,
+        stock: it.stock,
+        minStock: getMinStockThreshold(it),
+        unit: it.unit,
+        statusLabel: isOutOfStock(it) ? 'Habis' : 'Menipis',
+      })),
+      pendingLeaves: pendingLeaves.map((req) => {
+        const emp = employeeMap.get(req.employeeId);
+        const div = emp ? divisionMap.get(emp.divisionId) : undefined;
+        return {
+          employeeName: emp?.name ?? 'Karyawan',
+          divisionName: div?.name ?? '-',
+          type: req.type,
+          startDate: req.startDate,
+          endDate: req.endDate,
+          days: req.days,
+        };
+      }),
+      conflicts: detectedConflicts.map((c) => ({
+        date: c.date,
+        employeeName: c.employeeName,
+        taskTitle: c.taskTitle,
+        reasons: c.reasons.join(', '),
+      })),
+      overdueLoans: overdueLoans.map((l) => ({
+        itemName: l.itemName,
+        qty: l.qty,
+        unit: l.unit,
+        borrowerName: l.borrowerName,
+        dueDate: l.dueDate,
+      })),
+      attendanceAnchorLabel: `Rentang kehadiran: ${formatDisplayDateID(start14ISO)} – ${formatDisplayDateID(anchor)}`,
+    });
+  };
 
   const renderTeamStack = (assigneeIds: string[]) => {
     const names = assigneeIds.map((id) => employeeMap.get(id)?.name).filter(Boolean) as string[];
@@ -414,6 +606,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Executive Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div>
+          <h2 className="text-base font-extrabold tracking-tight text-slate-900">
+            Ringkasan Eksekutif Dashboard
+          </h2>
+          <p className="text-xs text-slate-500">
+            {formatDisplayDateID(todayISO)} · {activeEmployeeCount} karyawan aktif · {divisions.length} divisi · {workTasks.length} total SPK/tugas
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleExportExecutivePdf}
+          title="Unduh ringkasan eksekutif dashboard dalam format PDF tabel rapi"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap cursor-pointer transition-colors"
+        >
+          <FileDown className="h-3.5 w-3.5" />
+          Export PDF
+        </button>
+      </div>
+
       {/* KPI Reminder Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div

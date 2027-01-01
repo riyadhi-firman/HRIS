@@ -308,12 +308,12 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
                   filteredRequests.map((req) => {
                     const emp = employeeMap.get(req.employeeId);
                     const div = emp ? divisionMap.get(emp.divisionId) : undefined;
-                    const statusColor =
+                    const statusBadgeClass =
                       req.status === 'Disetujui'
-                        ? 'text-emerald-700'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                         : req.status === 'Ditolak'
-                          ? 'text-red-600'
-                          : 'text-amber-700';
+                          ? 'border-rose-200 bg-rose-50 text-rose-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800 badge-pulse-pending';
 
                     return (
                       <tr key={req.id} className="hover:bg-slate-50/70">
@@ -341,8 +341,15 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
                         <td className="max-w-xs break-words whitespace-normal px-4 py-3 text-xs leading-snug text-slate-600" title={req.reason}>
                           {req.reason}
                         </td>
-                        <td className={`px-3 py-3 text-xs font-bold ${statusColor}`}>
-                          {req.status}
+                        <td className="px-3 py-3 text-xs font-bold">
+                          <span
+                            className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass}`}
+                          >
+                            {req.status === 'Menunggu' && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                            )}
+                            {req.status}
+                          </span>
                           <ApprovalStepsBadge
                             steps={req.approvalSteps}
                             workflow={

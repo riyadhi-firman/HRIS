@@ -181,7 +181,127 @@ export function useIspOpsActions({
     showToast('Alokasi IP dihapus.');
   };
 
-  // 4. RMA & Garansi Vendor
+  // 4. RMA & Garansi Vendor (with cross-module SN & CMDB asset sync)
+  const syncRmaAcrossModules = (
+    prev: typeof state,
+    claim: RmaClaim,
+  ): {
+    toolsMaterialsCatalog: typeof prev.toolsMaterialsCatalog;
+    customerAssets: typeof prev.customerAssets;
+    syncedCount: number;
+  } => {
+    const snKey = (claim.serialNumber || '').trim().toUpperCase();
+    const loanerKey = (claim.loanerSerialNumber || '').trim().toUpperCase();
+    const replacementSn = (claim.replacementSerialNumber || '').trim();
+    const replacementKey = replacementSn.toUpperCase();
+    const todayStr = new Date().toISOString().slice(0, 10);
+    let syncedCount = 0;
+
+    const targetUnitStatus: 'Servis' | 'Tersedia' | 'Rusak' =
+      claim.status === 'Menunggu Kirim' || claim.status === 'Diproses Vendor'
+        ? 'Servis'
+        : claim.status === 'Diperbaiki / Selesai'
+          ? 'Tersedia'
+          : 'Rusak';
+
+    const targetLoanerStatus: 'Dipinjam' | 'Tersedia' =
+      claim.status === 'Menunggu Kirim' || claim.status === 'Diproses Vendor'
+        ? 'Dipinjam'
+        : 'Tersedia';
+
+    const nextCatalog = prev.toolsMaterialsCatalog.map((item) => {
+      if (!item.serialUnits || item.serialUnits.length === 0) return item;
+      let changed = false;
+      const nextUnits = item.serialUnits.map((u) => {
+        const uk = u.serialNumber.trim().toUpperCase();
+        if (snKey && uk === snKey && u.status !== targetUnitStatus) {
+          changed = true;
+          syncedCount += 1;
+          return {
+            ...u,
+            status: targetUnitStatus,
+            note: `Sinkron ${claim.rmaNumber} (${claim.status})`,
+          };
+        }
+        if (loanerKey && uk === loanerKey && u.status !== targetLoanerStatus) {
+          changed = true;
+          syncedCount += 1;
+          return {
+            ...u,
+            status: targetLoanerStatus,
+            note: `Unit pinjaman ${claim.rmaNumber} (${claim.status})`,
+          };
+        }
+        return u;
+      });
+
+      // When replaced, register replacement SN into the same catalog item if not already present
+      if (
+        claim.status === 'Diganti / Selesai' &&
+        replacementSn &&
+        snKey &&
+        item.serialUnits.some((u) => u.serialNumber.trim().toUpperCase() === snKey) &&
+        !nextUnits.some((u) => u.serialNumber.trim().toUpperCase() === replacementKey)
+      ) {
+        changed = true;
+        syncedCount += 1;
+        nextUnits.push({
+          id: `sn-rma-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          serialNumber: replacementSn,
+          status: claim.source === 'Pelanggan (CMDB)' ? 'Terpakai' : 'Tersedia',
+          warehouseId: item.warehouseId,
+          receivedAt: new Date().toISOString(),
+          note: `Pengganti RMA ${claim.rmaNumber} (eks ${claim.serialNumber})`,
+        });
+      }
+
+      return changed ? { ...item, serialUnits: nextUnits } : item;
+    });
+
+    const nextCustomerAssets = (prev.customerAssets ?? []).map((asset) => {
+      const ak = (asset.serialNumber || '').trim().toUpperCase();
+      if (!snKey || ak !== snKey) return asset;
+
+      const nextAssetStatus =
+        claim.status === 'Menunggu Kirim' || claim.status === 'Diproses Vendor'
+          ? ('Perlu Servis' as const)
+          : claim.status === 'Diperbaiki / Selesai' || claim.status === 'Diganti / Selesai'
+            ? ('Terpasang' as const)
+            : ('Rusak' as const);
+      const nextSn =
+        claim.status === 'Diganti / Selesai' && replacementSn
+          ? replacementSn
+          : asset.serialNumber;
+
+      if (asset.status === nextAssetStatus && asset.serialNumber === nextSn) return asset;
+      syncedCount += 1;
+      return {
+        ...asset,
+        serialNumber: nextSn,
+        status: nextAssetStatus,
+        updatedAt: new Date().toISOString(),
+        history: [
+          ...(asset.history ?? []),
+          {
+            id: `hist-rma-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            date: claim.completedDate || todayStr,
+            action:
+              claim.status === 'Diganti / Selesai'
+                ? 'Penggantian Unit (RMA)'
+                : 'Perbaikan / Konfigurasi',
+            note: `${claim.rmaNumber}: ${claim.status}${replacementSn ? ` · SN baru: ${replacementSn}` : ''}`,
+          },
+        ],
+      };
+    });
+
+    return {
+      toolsMaterialsCatalog: nextCatalog,
+      customerAssets: nextCustomerAssets,
+      syncedCount,
+    };
+  };
+
   const handleAddRma = (c: Omit<RmaClaim, 'id' | 'rmaNumber' | 'createdAt'>) => {
     const now = new Date();
     const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -192,21 +312,53 @@ export function useIspOpsActions({
       rmaNumber: `RMA-${ym}-${seq}`,
       createdAt: now.toISOString(),
     };
-    setState((prev) => ({
-      ...prev,
-      rmaClaims: [newClaim, ...(prev.rmaClaims ?? [])],
-      auditLogs: appendAudit(prev, 'RMA & Garansi', 'Ajukan RMA', `${newClaim.rmaNumber} · ${newClaim.deviceName}`),
-    }));
-    showToast(`Klaim ${newClaim.rmaNumber} dibuat.`);
+    let synced = 0;
+    setState((prev) => {
+      const res = syncRmaAcrossModules(prev, newClaim);
+      synced = res.syncedCount;
+      return {
+        ...prev,
+        toolsMaterialsCatalog: res.toolsMaterialsCatalog,
+        customerAssets: res.customerAssets,
+        rmaClaims: [newClaim, ...(prev.rmaClaims ?? [])],
+        auditLogs: appendAudit(
+          prev,
+          'RMA & Garansi',
+          'Ajukan RMA',
+          `${newClaim.rmaNumber} · ${newClaim.deviceName}${synced > 0 ? ` (sinkron ${synced} SN/aset)` : ''}`,
+        ),
+      };
+    });
+    showToast(
+      synced > 0
+        ? `Klaim ${newClaim.rmaNumber} dibuat & ${synced} SN/aset otomatis disinkronkan.`
+        : `Klaim ${newClaim.rmaNumber} dibuat.`,
+    );
   };
 
   const handleUpdateRma = (c: RmaClaim) => {
-    setState((prev) => ({
-      ...prev,
-      rmaClaims: (prev.rmaClaims ?? []).map((x) => (x.id === c.id ? c : x)),
-      auditLogs: appendAudit(prev, 'RMA & Garansi', 'Ubah Klaim RMA', `${c.rmaNumber} · ${c.status}`),
-    }));
-    showToast(`Klaim ${c.rmaNumber} diperbarui.`);
+    let synced = 0;
+    setState((prev) => {
+      const res = syncRmaAcrossModules(prev, c);
+      synced = res.syncedCount;
+      return {
+        ...prev,
+        toolsMaterialsCatalog: res.toolsMaterialsCatalog,
+        customerAssets: res.customerAssets,
+        rmaClaims: (prev.rmaClaims ?? []).map((x) => (x.id === c.id ? c : x)),
+        auditLogs: appendAudit(
+          prev,
+          'RMA & Garansi',
+          'Ubah Klaim RMA',
+          `${c.rmaNumber} · ${c.status}${synced > 0 ? ` (sinkron ${synced} SN/aset)` : ''}`,
+        ),
+      };
+    });
+    showToast(
+      synced > 0
+        ? `Klaim ${c.rmaNumber} diperbarui & ${synced} SN/aset otomatis disinkronkan.`
+        : `Klaim ${c.rmaNumber} diperbarui.`,
+    );
   };
 
   const handleDeleteRma = (id: string) => {

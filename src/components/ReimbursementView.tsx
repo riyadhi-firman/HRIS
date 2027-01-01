@@ -408,8 +408,13 @@ export const ReimbursementView: React.FC<ReimbursementViewProps> = ({
                       </td>
                       <td className="border-r border-slate-100 px-3 py-2.5 text-center">
                         <span
-                          className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_STYLE[claim.status]}`}
+                          className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_STYLE[claim.status]} ${
+                            claim.status === 'Menunggu' ? 'badge-pulse-pending' : ''
+                          }`}
                         >
+                          {claim.status === 'Menunggu' && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                          )}
                           {claim.status}
                         </span>
                         <div className="flex justify-center">

@@ -52,13 +52,13 @@ export const ApprovalStepsBadge: React.FC<ApprovalStepsBadgeProps> = ({
                       ? `L${step.level} ${step.label}: ${step.status} oleh ${step.actorName}${step.note ? ` — ${step.note}` : ''}`
                       : `L${step.level} ${step.label} (${step.requiredEmployeeName ? `${step.requiredEmployeeName} · ` : ''}${step.requiredRole}): ${step.status}`
                   }
-                  className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                  className={`badge-transition inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                     isApproved
                       ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80'
                       : isRejected
                         ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80'
                         : isCurrent
-                          ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-300/80'
+                          ? 'badge-pulse-pending bg-amber-50 text-amber-800 ring-1 ring-amber-300/80'
                           : 'bg-slate-100 text-slate-500'
                   }`}
                 >
@@ -67,7 +67,9 @@ export const ApprovalStepsBadge: React.FC<ApprovalStepsBadgeProps> = ({
                   ) : isRejected ? (
                     <X className="h-2.5 w-2.5" />
                   ) : isCurrent ? (
-                    <Clock className="h-2.5 w-2.5" />
+                    <span className="relative inline-flex h-2.5 w-2.5 items-center justify-center">
+                      <Clock className="h-2.5 w-2.5" />
+                    </span>
                   ) : null}
                   L{step.level} {step.requiredEmployeeName ? step.requiredEmployeeName : step.label}
                 </span>
@@ -89,21 +91,29 @@ export const ApprovalStepsBadge: React.FC<ApprovalStepsBadgeProps> = ({
 
   return (
     <div className="space-y-1.5">
-      {resolved.map((step) => {
+      {resolved.map((step, idx) => {
         const isApproved = step.status === 'Disetujui';
         const isRejected = step.status === 'Ditolak';
+        const activeIdx = resolved.findIndex((s) => s.status === 'Menunggu');
+        const isCurrent = idx === activeIdx && (status === 'Menunggu' || status === 'Draft');
         return (
           <div
             key={step.level}
-            className="flex items-start gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 text-xs"
+            className={`badge-transition flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+              isCurrent
+                ? 'border-amber-200 bg-amber-50/40'
+                : 'border-slate-100 bg-slate-50/70'
+            }`}
           >
             <span
-              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+              className={`badge-transition mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
                 isApproved
                   ? 'bg-emerald-600 text-white'
                   : isRejected
                     ? 'bg-rose-600 text-white'
-                    : 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
+                    : isCurrent
+                      ? 'badge-pulse-pending bg-amber-100 text-amber-800 ring-1 ring-amber-300'
+                      : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
               }`}
             >
               {isApproved ? (

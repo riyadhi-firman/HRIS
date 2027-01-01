@@ -2,21 +2,37 @@ import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
+  ArchiveX,
   CalendarClock,
   CheckCircle2,
   FileSpreadsheet,
   Hash,
   Pencil,
+  RotateCcw,
   Search,
+  TrendingDown,
+  Wallet,
   Wrench,
   X,
 } from 'lucide-react';
-import { ToolCondition, ToolMaterialItem } from '../types';
+import {
+  AssetDisposalMethod,
+  Employee,
+  ToolCondition,
+  ToolMaterialItem,
+} from '../types';
 import { isAssetServiceType } from '../utils/inventoryTypes';
 import { formatDateISO, formatDisplayDateID } from '../utils/date';
+import { formatRupiah } from '../utils/payroll';
+import {
+  computeAssetDepreciation,
+  formatStructuredLocation,
+} from '../utils/assetAccounting';
 
 interface ToolAssetsPanelProps {
   items: ToolMaterialItem[];
+  employees?: Employee[];
+  actorName?: string;
   onUpdateItem: (item: ToolMaterialItem) => void;
   onOpenSerials?: (itemId: string) => void;
   canEdit?: boolean;
@@ -24,6 +40,13 @@ interface ToolAssetsPanelProps {
 }
 
 const CONDITIONS: ToolCondition[] = ['Baik', 'Perlu Servis', 'Rusak'];
+const DISPOSAL_METHODS: AssetDisposalMethod[] = [
+  'Dijual',
+  'Dihapusbukukan',
+  'Rusak Total',
+  'Hilang',
+  'Hibah',
+];
 
 const CONDITION_STYLE: Record<ToolCondition, string> = {
   Baik: 'border-emerald-200 bg-emerald-50 text-emerald-700',
@@ -42,6 +65,8 @@ function daysUntil(dateISO?: string): number | null {
 
 export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
   items,
+  employees = [],
+  actorName = 'Admin',
   onUpdateItem,
   onOpenSerials,
   canEdit = true,
@@ -52,16 +77,38 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
     return formatDateISO(now.getFullYear(), now.getMonth(), now.getDate());
   }, []);
 
+  const employeeMap = useMemo(() => {
+    const m = new Map<string, Employee>();
+    employees.forEach((e) => m.set(e.id, e));
+    return m;
+  }, [employees]);
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [conditionFilter, setConditionFilter] = useState<'all' | ToolCondition>('all');
+  const [conditionFilter, setConditionFilter] = useState<'all' | ToolCondition | 'disposed'>('all');
   const [onlyTools, setOnlyTools] = useState(true);
 
   const [editing, setEditing] = useState<ToolMaterialItem | null>(null);
   const [serialNumber, setSerialNumber] = useState('');
   const [condition, setCondition] = useState<ToolCondition>('Baik');
   const [location, setLocation] = useState('');
+  const [rackZone, setRackZone] = useState('');
+  const [rackCode, setRackCode] = useState('');
+  const [binCode, setBinCode] = useState('');
+  const [assignedEmployeeId, setAssignedEmployeeId] = useState('');
   const [lastCalibrationDate, setLastCalibrationDate] = useState('');
   const [nextServiceDate, setNextServiceDate] = useState('');
+  const [purchaseDate, setPurchaseDate] = useState('');
+  const [purchasePrice, setPurchasePrice] = useState('');
+  const [usefulLifeMonths, setUsefulLifeMonths] = useState('');
+  const [residualValue, setResidualValue] = useState('');
+
+  // Disposal modal state
+  const [disposing, setDisposing] = useState<ToolMaterialItem | null>(null);
+  const [disposalDate, setDisposalDate] = useState(todayISO);
+  const [disposalMethod, setDisposalMethod] = useState<AssetDisposalMethod>('Dihapusbukukan');
+  const [disposalProceeds, setDisposalProceeds] = useState('0');
+  const [disposalReason, setDisposalReason] = useState('');
+  const [disposalError, setDisposalError] = useState('');
 
   const scopedItems = useMemo(
     () => (onlyTools ? items.filter((i) => isAssetServiceType(i.type)) : items),
@@ -69,36 +116,62 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
   );
 
   const stats = useMemo(() => {
-    const toolItems = items.filter((i) => isAssetServiceType(i.type));
-    const goodCount = toolItems.filter((i) => (i.condition || 'Baik') === 'Baik').length;
-    const attentionCount = toolItems.filter(
+    const toolItems = scopedItems;
+    const activeItems = toolItems.filter((i) => !i.disposal);
+    const disposedCount = toolItems.filter((i) => Boolean(i.disposal)).length;
+    const goodCount = activeItems.filter((i) => (i.condition || 'Baik') === 'Baik').length;
+    const attentionCount = activeItems.filter(
       (i) => i.condition === 'Perlu Servis' || i.condition === 'Rusak',
     ).length;
-    const serviceDueCount = toolItems.filter((i) => {
+    const serviceDueCount = activeItems.filter((i) => {
       const d = daysUntil(i.nextServiceDate);
       return d !== null && d <= 30;
     }).length;
+
+    let totalAcquisition = 0;
+    let totalAccumDep = 0;
+    let totalBookValue = 0;
+    for (const item of activeItems) {
+      const dep = computeAssetDepreciation(item, todayISO);
+      totalAcquisition += dep.totalAcquisitionCost;
+      totalAccumDep += dep.accumulatedDepreciation;
+      totalBookValue += dep.bookValue;
+    }
+
     return {
       totalTools: toolItems.length,
       goodCount,
       attentionCount,
       serviceDueCount,
+      disposedCount,
+      totalAcquisition,
+      totalAccumDep,
+      totalBookValue,
     };
-  }, [items]);
+  }, [scopedItems, todayISO]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scopedItems
       .filter((item) => {
-        const effectiveCond: ToolCondition = item.condition || 'Baik';
-        if (conditionFilter !== 'all' && effectiveCond !== conditionFilter) return false;
+        if (conditionFilter === 'disposed') {
+          if (!item.disposal) return false;
+        } else if (conditionFilter !== 'all') {
+          if (item.disposal) return false;
+          const effectiveCond: ToolCondition = item.condition || 'Baik';
+          if (effectiveCond !== conditionFilter) return false;
+        }
         if (!q) return true;
+        const picName = item.assignedEmployeeId
+          ? (employeeMap.get(item.assignedEmployeeId)?.name ?? '')
+          : '';
         return [
           item.code,
           item.name,
           item.serialNumber,
           ...(item.serialUnits ?? []).map((u) => u.serialNumber),
-          item.location,
+          formatStructuredLocation(item),
+          picName,
           item.note,
         ]
           .filter(Boolean)
@@ -107,6 +180,7 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
           .includes(q);
       })
       .sort((a, b) => {
+        if (Boolean(a.disposal) !== Boolean(b.disposal)) return a.disposal ? 1 : -1;
         const da = daysUntil(a.nextServiceDate);
         const db = daysUntil(b.nextServiceDate);
         if (da !== null && db !== null) return da - db;
@@ -114,16 +188,43 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
         if (db !== null) return 1;
         return a.name.localeCompare(b.name, 'id');
       });
-  }, [scopedItems, searchQuery, conditionFilter]);
+  }, [scopedItems, searchQuery, conditionFilter, employeeMap]);
 
   const openEdit = (item: ToolMaterialItem) => {
     setEditing(item);
     setSerialNumber(item.serialNumber || '');
     setCondition(item.condition || 'Baik');
     setLocation(item.location || '');
+    setRackZone(item.rackZone || '');
+    setRackCode(item.rackCode || '');
+    setBinCode(item.binCode || '');
+    setAssignedEmployeeId(item.assignedEmployeeId || '');
     setLastCalibrationDate(item.lastCalibrationDate || '');
     setNextServiceDate(item.nextServiceDate || '');
+    setPurchaseDate(item.purchaseDate || '');
+    setPurchasePrice(
+      item.purchasePrice !== undefined
+        ? String(item.purchasePrice)
+        : item.unitPrice !== undefined
+          ? String(item.unitPrice)
+          : '',
+    );
+    setUsefulLifeMonths(item.usefulLifeMonths ? String(item.usefulLifeMonths) : '');
+    setResidualValue(item.residualValue !== undefined ? String(item.residualValue) : '');
   };
+
+  const editPreviewDep = useMemo(() => {
+    if (!editing) return null;
+    const candidate: ToolMaterialItem = {
+      ...editing,
+      purchaseDate: purchaseDate || undefined,
+      purchasePrice: purchasePrice !== '' ? Math.max(0, Number(purchasePrice) || 0) : undefined,
+      usefulLifeMonths:
+        usefulLifeMonths !== '' ? Math.max(0, Math.floor(Number(usefulLifeMonths) || 0)) : undefined,
+      residualValue: residualValue !== '' ? Math.max(0, Number(residualValue) || 0) : undefined,
+    };
+    return computeAssetDepreciation(candidate, todayISO);
+  }, [editing, purchaseDate, purchasePrice, usefulLifeMonths, residualValue, todayISO]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,15 +234,73 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
       serialNumber: serialNumber.trim() || undefined,
       condition,
       location: location.trim() || undefined,
+      rackZone: rackZone.trim() || undefined,
+      rackCode: rackCode.trim() || undefined,
+      binCode: binCode.trim() || undefined,
+      assignedEmployeeId: assignedEmployeeId || undefined,
       lastCalibrationDate: lastCalibrationDate || undefined,
       nextServiceDate: nextServiceDate || undefined,
+      purchaseDate: purchaseDate || undefined,
+      purchasePrice: purchasePrice !== '' ? Math.max(0, Number(purchasePrice) || 0) : undefined,
+      usefulLifeMonths:
+        usefulLifeMonths !== '' ? Math.max(0, Math.floor(Number(usefulLifeMonths) || 0)) : undefined,
+      residualValue: residualValue !== '' ? Math.max(0, Number(residualValue) || 0) : undefined,
     });
     setEditing(null);
+  };
+
+  const openDisposalModal = (item: ToolMaterialItem) => {
+    setDisposing(item);
+    setDisposalDate(todayISO);
+    setDisposalMethod('Dihapusbukukan');
+    setDisposalProceeds('0');
+    setDisposalReason('');
+    setDisposalError('');
+  };
+
+  const disposingDep = useMemo(
+    () => (disposing ? computeAssetDepreciation(disposing, disposalDate || todayISO) : null),
+    [disposing, disposalDate, todayISO],
+  );
+
+  const handleConfirmDisposal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disposing || !disposingDep) return;
+    if (!disposalReason.trim()) {
+      setDisposalError('Alasan penghapusbukuan / pelepasan aset wajib diisi.');
+      return;
+    }
+    const proceeds = Math.max(0, Number(disposalProceeds) || 0);
+    onUpdateItem({
+      ...disposing,
+      condition: disposalMethod === 'Rusak Total' ? 'Rusak' : disposing.condition,
+      disposal: {
+        date: disposalDate || todayISO,
+        method: disposalMethod,
+        proceedsAmount: proceeds,
+        bookValueAtDisposal: disposingDep.bookValue,
+        reason: disposalReason.trim(),
+        disposedBy: actorName,
+        recordedAt: new Date().toISOString(),
+      },
+    });
+    setDisposing(null);
+  };
+
+  const handleUndoDisposal = (item: ToolMaterialItem) => {
+    onUpdateItem({
+      ...item,
+      disposal: undefined,
+    });
   };
 
   const handleExportExcel = () => {
     const rows = filteredItems.map((item, idx) => {
       const d = daysUntil(item.nextServiceDate);
+      const dep = computeAssetDepreciation(item, todayISO);
+      const picName = item.assignedEmployeeId
+        ? (employeeMap.get(item.assignedEmployeeId)?.name ?? '-')
+        : '-';
       const statusServis =
         d === null
           ? 'Belum Dijadwalkan'
@@ -153,11 +312,19 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
       return {
         No: idx + 1,
         Kode: item.code || '-',
-        'Nama Alat': item.name,
+        'Nama Aset': item.name,
         Tipe: item.type,
         'Serial Number': item.serialNumber || '-',
         Kondisi: item.condition || 'Baik',
-        'Lokasi / PIC': item.location || '-',
+        'Status Aset': dep.status,
+        'Lokasi / Rak-Bin': formatStructuredLocation(item) || '-',
+        'PIC Karyawan': picName,
+        'Tanggal Perolehan': item.purchaseDate ? formatDisplayDateID(item.purchaseDate) : '-',
+        'Nilai Perolehan (Rp)': dep.totalAcquisitionCost,
+        'Umur Ekonomis (Bln)': dep.usefulLifeMonths || '-',
+        'Penyusutan/Bln (Rp)': dep.monthlyDepreciation,
+        'Akumulasi Penyusutan (Rp)': dep.accumulatedDepreciation,
+        'Nilai Buku (Rp)': dep.bookValue,
         'Kalibrasi Terakhir': item.lastCalibrationDate
           ? formatDisplayDateID(item.lastCalibrationDate)
           : '-',
@@ -165,72 +332,69 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
           ? formatDisplayDateID(item.nextServiceDate)
           : '-',
         'Status Servis': statusServis,
+        'Info Disposal': item.disposal
+          ? `${item.disposal.method} (${formatDisplayDateID(item.disposal.date)}) - ${item.disposal.reason}`
+          : '-',
       };
     });
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Aset & Servis');
-    XLSX.writeFile(wb, `aset-servis-alat-${todayISO}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, 'Aset & Penyusutan');
+    XLSX.writeFile(wb, `aset-akuntansi-servis-${todayISO}.xlsx`);
   };
 
   return (
     <div className="space-y-4">
-      {/* KPI Strip */}
+      {/* Operational KPI Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            <span>Total Alat</span>
+            <span>Total Aset</span>
             <Wrench className="h-4 w-4 text-[#163A6C]" />
           </div>
           <p className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-slate-900">
             {stats.totalTools}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">Item bertipe Tool</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {stats.goodCount} baik · {stats.disposedCount} dihapusbukukan
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#163A6C]">
+            <span>Nilai Perolehan</span>
+            <Wallet className="h-4 w-4 text-[#163A6C]" />
+          </div>
+          <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-[#163A6C]">
+            {formatRupiah(stats.totalAcquisition)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-600">Total aset aktif</p>
+        </div>
+
+        <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-800">
+            <span>Akumulasi Penyusutan</span>
+            <TrendingDown className="h-4 w-4 text-amber-600" />
+          </div>
+          <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-amber-900">
+            {formatRupiah(stats.totalAccumDep)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-amber-700/80">Metode garis lurus</p>
         </div>
 
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs">
           <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-            <span>Kondisi Baik</span>
+            <span>Nilai Buku Bersih</span>
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           </div>
-          <p className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-emerald-800">
-            {stats.goodCount}
+          <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-emerald-800">
+            {formatRupiah(stats.totalBookValue)}
           </p>
-          <p className="mt-0.5 text-[11px] text-emerald-700/80">Siap digunakan lapangan</p>
-        </div>
-
-        <div
-          className={`rounded-xl border p-4 shadow-xs ${
-            stats.attentionCount > 0
-              ? 'border-rose-200 bg-rose-50/50'
-              : 'border-slate-200 bg-white'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-rose-700">
-            <span>Perlu Servis / Rusak</span>
-            <AlertTriangle className="h-4 w-4 text-rose-600" />
-          </div>
-          <p className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-rose-800">
-            {stats.attentionCount}
+          <p className="mt-0.5 text-[11px] text-emerald-700/80">
+            {stats.serviceDueCount > 0
+              ? `${stats.serviceDueCount} jatuh tempo servis ≤30 hr`
+              : `${stats.attentionCount} perlu servis/rusak`}
           </p>
-          <p className="mt-0.5 text-[11px] text-rose-700/80">Butuh pengecekan fisik</p>
-        </div>
-
-        <div
-          className={`rounded-xl border p-4 shadow-xs ${
-            stats.serviceDueCount > 0
-              ? 'border-amber-200 bg-amber-50/50'
-              : 'border-slate-200 bg-white'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-700">
-            <span>Servis &le; 30 Hari</span>
-            <CalendarClock className="h-4 w-4 text-amber-600" />
-          </div>
-          <p className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-amber-800">
-            {stats.serviceDueCount}
-          </p>
-          <p className="mt-0.5 text-[11px] text-amber-700/80">Mendekati atau jatuh tempo</p>
         </div>
       </div>
 
@@ -243,22 +407,25 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama, serial number, lokasi..."
+              placeholder="Cari nama, SN, rak/bin, PIC..."
               className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs focus:border-[#163A6C] focus:bg-white focus:outline-none"
             />
           </div>
           <select
             value={conditionFilter}
-            onChange={(e) => setConditionFilter(e.target.value as 'all' | ToolCondition)}
-            aria-label="Filter kondisi alat"
+            onChange={(e) =>
+              setConditionFilter(e.target.value as 'all' | ToolCondition | 'disposed')
+            }
+            aria-label="Filter kondisi aset"
             className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#163A6C] focus:outline-none"
           >
-            <option value="all">Semua Kondisi</option>
+            <option value="all">Semua Kondisi &amp; Status</option>
             {CONDITIONS.map((c) => (
               <option key={c} value={c}>
-                {c}
+                Kondisi: {c}
               </option>
             ))}
+            <option value="disposed">Dihapusbukukan / Disposal</option>
           </select>
           <label className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 cursor-pointer">
             <input
@@ -286,17 +453,17 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
       {/* Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[820px] border-collapse text-xs">
+          <table className="w-full min-w-[1050px] border-collapse text-xs">
             <thead>
               <tr className="bg-[#163A6C] text-left text-[11px] font-bold uppercase tracking-wider text-white">
                 <th className="border-r border-white/15 px-3 py-3 text-center w-10">No</th>
                 <th className="border-r border-white/15 px-3 py-3">Kode / Nama Aset</th>
                 <th className="border-r border-white/15 px-3 py-3">Serial Number</th>
                 <th className="border-r border-white/15 px-3 py-3 text-center">Kondisi</th>
-                <th className="border-r border-white/15 px-3 py-3">Lokasi / PIC</th>
-                <th className="border-r border-white/15 px-3 py-3 text-center">Kalibrasi Terakhir</th>
+                <th className="border-r border-white/15 px-3 py-3">Lokasi Rak / PIC</th>
+                <th className="border-r border-white/15 px-3 py-3 text-right">Perolehan / Nilai Buku</th>
                 <th className="border-r border-white/15 px-3 py-3 text-center">Jadwal Servis</th>
-                <th className="px-3 py-3 text-center w-24">Aksi</th>
+                <th className="px-3 py-3 text-center w-32">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -310,21 +477,40 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
                 filteredItems.map((item, idx) => {
                   const effectiveCond: ToolCondition = item.condition || 'Baik';
                   const daysLeft = daysUntil(item.nextServiceDate);
+                  const dep = computeAssetDepreciation(item, todayISO);
+                  const locText = formatStructuredLocation(item);
+                  const pic = item.assignedEmployeeId
+                    ? employeeMap.get(item.assignedEmployeeId)
+                    : undefined;
                   return (
                     <tr
                       key={item.id}
-                      className="border-t border-slate-200 transition-colors hover:bg-slate-50/80"
+                      className={`border-t border-slate-200 transition-colors ${
+                        item.disposal ? 'bg-slate-50/90 opacity-85' : 'hover:bg-slate-50/80'
+                      }`}
                     >
                       <td className="border-r border-slate-100 px-3 py-2.5 text-center font-mono text-slate-500">
                         {idx + 1}
                       </td>
                       <td className="border-r border-slate-100 px-3 py-2.5">
-                        <div className="font-semibold text-slate-900">{item.name}</div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`font-semibold ${item.disposal ? 'line-through text-slate-500' : 'text-slate-900'}`}>
+                            {item.name}
+                          </span>
+                          {item.disposal && (
+                            <span className="rounded border border-slate-300 bg-slate-200 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-700">
+                              {item.disposal.method}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
                           {item.code && <span className="font-mono">{item.code}</span>}
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600">
                             {item.type}
                           </span>
+                          {item.purchaseDate && (
+                            <span>Beli: {formatDisplayDateID(item.purchaseDate)}</span>
+                          )}
                         </div>
                       </td>
                       <td className="border-r border-slate-100 px-3 py-2.5 font-mono text-slate-700">
@@ -337,7 +523,7 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
                           >
                             <span className="inline-flex items-center gap-1">
                               <Hash className="h-3 w-3" />
-                              {item.serialUnits.length} SN unit (1/1)
+                              {item.serialUnits.length} SN unit
                             </span>
                             <span className="font-sans text-[9px] font-medium text-slate-600">
                               {item.serialUnits.filter((u) => u.status === 'Tersedia').length} siap ·{' '}
@@ -371,12 +557,53 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
                         </span>
                       </td>
                       <td className="border-r border-slate-100 px-3 py-2.5 text-slate-700">
-                        {item.location || <span className="text-slate-400">—</span>}
+                        <div>{locText || <span className="text-slate-400">—</span>}</div>
+                        {pic && (
+                          <div className="mt-0.5 text-[10px] font-semibold text-[#163A6C]">
+                            PIC: {pic.name}
+                          </div>
+                        )}
                       </td>
-                      <td className="border-r border-slate-100 px-3 py-2.5 text-center font-mono text-slate-700">
-                        {item.lastCalibrationDate
-                          ? formatDisplayDateID(item.lastCalibrationDate)
-                          : '—'}
+                      <td className="border-r border-slate-100 px-3 py-2.5 text-right">
+                        <div className="font-mono font-bold text-slate-900 tabular-nums">
+                          {formatRupiah(dep.bookValue)}
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                          Perolehan: {formatRupiah(dep.totalAcquisitionCost)}
+                        </div>
+                        {dep.hasAccountingData ? (
+                          <div className="mt-1 flex flex-col items-end gap-0.5">
+                            <div className="h-1.5 w-28 overflow-hidden rounded-full bg-slate-200">
+                              <div
+                                className={`h-full rounded-full ${
+                                  dep.depreciatedPercent >= 100
+                                    ? 'bg-rose-500'
+                                    : dep.depreciatedPercent >= 70
+                                      ? 'bg-amber-500'
+                                      : 'bg-emerald-500'
+                                }`}
+                                style={{ width: `${Math.min(100, dep.depreciatedPercent)}%` }}
+                              />
+                            </div>
+                            <span className="text-[9px] text-slate-500">
+                              Susut {dep.depreciatedPercent}% · {dep.elapsedMonths}/{dep.usefulLifeMonths} bln
+                            </span>
+                            {item.disposal && dep.disposalGainLoss !== undefined && (
+                              <span
+                                className={`text-[9px] font-bold ${
+                                  dep.disposalGainLoss >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                                }`}
+                              >
+                                {dep.disposalGainLoss >= 0 ? 'Laba' : 'Rugi'} pelepasan:{' '}
+                                {formatRupiah(Math.abs(dep.disposalGainLoss))}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] italic text-slate-400">
+                            Umur ekonomis belum diatur
+                          </span>
+                        )}
                       </td>
                       <td className="border-r border-slate-100 px-3 py-2.5 text-center">
                         {item.nextServiceDate ? (
@@ -408,14 +635,36 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
                       </td>
                       <td className="px-3 py-2.5 text-center">
                         {canEdit ? (
-                          <button
-                            type="button"
-                            onClick={() => openEdit(item)}
-                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-[#163A6C] hover:bg-blue-50 cursor-pointer"
-                          >
-                            <Pencil className="h-3 w-3" />
-                            Ubah
-                          </button>
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(item)}
+                              title="Ubah aset & penyusutan"
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-[#163A6C] hover:bg-blue-50 cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Ubah
+                            </button>
+                            {item.disposal ? (
+                              <button
+                                type="button"
+                                onClick={() => handleUndoDisposal(item)}
+                                title="Batalkan hapus buku"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openDisposalModal(item)}
+                                title="Hapus buku / disposal aset"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+                              >
+                                <ArchiveX className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-[11px] text-slate-400">Lihat</span>
                         )}
@@ -429,13 +678,13 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
         </div>
       </div>
 
-      {/* Edit Modal */}
+      {/* Edit Asset & Accounting Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto">
+          <div className="w-full max-w-xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl my-auto">
             <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
               <div>
-                <h3 className="text-sm font-bold">Kelola Aset &amp; Jadwal Servis</h3>
+                <h3 className="text-sm font-bold">Kelola Aset, Penyusutan &amp; Jadwal Servis</h3>
                 <p className="text-[11px] text-blue-100">{editing.name}</p>
               </div>
               <button
@@ -446,41 +695,174 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form onSubmit={handleSave} className="space-y-3.5 p-5 text-xs">
-              <div>
-                <label className="mb-1 block font-bold text-slate-700">Serial Number</label>
-                <input
-                  type="text"
-                  value={serialNumber}
-                  onChange={(e) => setSerialNumber(e.target.value)}
-                  placeholder="Contoh: SN-OTDR-2025-001"
-                  className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
-                />
+            <form onSubmit={handleSave} className="space-y-3.5 p-5 text-xs max-h-[82vh] overflow-y-auto">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Serial Number</label>
+                  <input
+                    type="text"
+                    value={serialNumber}
+                    onChange={(e) => setSerialNumber(e.target.value)}
+                    placeholder="SN-OTDR-2025-001"
+                    className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Kondisi Alat</label>
+                  <select
+                    value={condition}
+                    onChange={(e) => setCondition(e.target.value as ToolCondition)}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 focus:border-[#163A6C] focus:outline-none"
+                  >
+                    {CONDITIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block font-bold text-slate-700">Kondisi Alat</label>
-                <select
-                  value={condition}
-                  onChange={(e) => setCondition(e.target.value as ToolCondition)}
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 focus:border-[#163A6C] focus:outline-none"
-                >
-                  {CONDITIONS.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+
+              {/* Structured Rack / Bin */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#163A6C]">
+                  Lokasi Terstruktur (Zona / Rak / Bin) &amp; PIC
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Zona / Area</label>
+                    <input
+                      type="text"
+                      value={rackZone}
+                      onChange={(e) => setRackZone(e.target.value)}
+                      placeholder="Zona A / Lt.1"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Kode Rak</label>
+                    <input
+                      type="text"
+                      value={rackCode}
+                      onChange={(e) => setRackCode(e.target.value)}
+                      placeholder="RAK-02"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Kode Bin</label>
+                    <input
+                      type="text"
+                      value={binCode}
+                      onChange={(e) => setBinCode(e.target.value)}
+                      placeholder="BIN-B3"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Catatan Lokasi</label>
+                    <input
+                      type="text"
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
+                      placeholder="Mobil NOC 01 / Gudang"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">PIC Karyawan</label>
+                    <select
+                      value={assignedEmployeeId}
+                      onChange={(e) => setAssignedEmployeeId(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none"
+                    >
+                      <option value="">-- Tanpa PIC tetap --</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block font-bold text-slate-700">Lokasi / PIC Penyimpanan</label>
-                <input
-                  type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Contoh: Gudang Pusat / Mobil NOC 01"
-                  className="h-9 w-full rounded-lg border border-slate-300 px-3 focus:border-[#163A6C] focus:outline-none"
-                />
+
+              {/* Fixed Asset Accounting & Depreciation */}
+              <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 space-y-2.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#163A6C]">
+                  Akuntansi Aset Tetap &amp; Penyusutan (Garis Lurus)
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">Tanggal Perolehan</label>
+                    <input
+                      type="date"
+                      value={purchaseDate}
+                      onChange={(e) => setPurchaseDate(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">Harga Perolehan / Unit (Rp)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={purchasePrice}
+                      onChange={(e) => setPurchasePrice(e.target.value)}
+                      placeholder="Mis. 12500000"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">Umur Ekonomis (Bulan)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={600}
+                      value={usefulLifeMonths}
+                      onChange={(e) => setUsefulLifeMonths(e.target.value)}
+                      placeholder="Mis. 36, 48, 60"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">Nilai Sisa / Residu / Unit (Rp)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={residualValue}
+                      onChange={(e) => setResidualValue(e.target.value)}
+                      placeholder="0"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                {editPreviewDep && editPreviewDep.hasAccountingData && (
+                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-blue-200 bg-white p-2 text-[11px]">
+                    <div>
+                      <span className="text-slate-500 block">Beban / Bulan</span>
+                      <span className="font-mono font-bold text-slate-800">
+                        {formatRupiah(editPreviewDep.monthlyDepreciation)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Akum. Susut ({editPreviewDep.elapsedMonths} bln)</span>
+                      <span className="font-mono font-bold text-amber-700">
+                        {formatRupiah(editPreviewDep.accumulatedDepreciation)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Nilai Buku</span>
+                      <span className="font-mono font-bold text-emerald-700">
+                        {formatRupiah(editPreviewDep.bookValue)}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block font-bold text-slate-700">Kalibrasi Terakhir</label>
@@ -514,6 +896,124 @@ export const ToolAssetsPanel: React.FC<ToolAssetsPanelProps> = ({
                   className="h-9 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#102b50] cursor-pointer"
                 >
                   Simpan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Disposal / Hapus Buku Modal */}
+      {disposing && disposingDep && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between bg-rose-700 px-5 py-3 text-white">
+              <div>
+                <h3 className="text-sm font-bold flex items-center gap-1.5">
+                  <ArchiveX className="h-4 w-4" />
+                  Hapus Buku / Disposal Aset
+                </h3>
+                <p className="text-[11px] text-rose-100">{disposing.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDisposing(null)}
+                className="rounded-lg p-1 text-white/80 hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmDisposal} className="space-y-3 p-5 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-slate-500 block text-[10px]">Nilai Perolehan</span>
+                  <span className="font-mono font-bold text-slate-800">
+                    {formatRupiah(disposingDep.totalAcquisitionCost)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[10px]">Nilai Buku Saat Ini</span>
+                  <span className="font-mono font-bold text-[#163A6C]">
+                    {formatRupiah(disposingDep.bookValue)}
+                  </span>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Tanggal Disposal</label>
+                  <input
+                    type="date"
+                    value={disposalDate}
+                    onChange={(e) => setDisposalDate(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 focus:border-rose-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Metode Pelepasan</label>
+                  <select
+                    value={disposalMethod}
+                    onChange={(e) => setDisposalMethod(e.target.value as AssetDisposalMethod)}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 focus:border-rose-600 focus:outline-none"
+                  >
+                    {DISPOSAL_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Nilai Jual / Pemulihan (Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={disposalProceeds}
+                  onChange={(e) => setDisposalProceeds(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono focus:border-rose-600 focus:outline-none"
+                />
+                {(() => {
+                  const diff = (Number(disposalProceeds) || 0) - disposingDep.bookValue;
+                  return (
+                    <p
+                      className={`mt-1 text-[11px] font-semibold ${
+                        diff >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      Estimasi {diff >= 0 ? 'Laba' : 'Rugi'} Pelepasan:{' '}
+                      {formatRupiah(Math.abs(diff))}
+                    </p>
+                  );
+                })()}
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Alasan / Berita Acara *</label>
+                <textarea
+                  rows={2}
+                  value={disposalReason}
+                  onChange={(e) => setDisposalReason(e.target.value)}
+                  placeholder="Mis. Unit rusak permanen akibat petir, tidak ekonomis diperbaiki"
+                  className="w-full rounded-lg border border-slate-300 p-2.5 focus:border-rose-600 focus:outline-none"
+                />
+              </div>
+              {disposalError && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
+                  {disposalError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setDisposing(null)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-4 font-semibold text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 rounded-lg bg-rose-700 px-4 font-bold text-white hover:bg-rose-800 cursor-pointer"
+                >
+                  Konfirmasi Hapus Buku
                 </button>
               </div>
             </form>

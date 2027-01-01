@@ -19,4 +19,4 @@ export { StockAdjustModal } from './modals/StockAdjustModal';
 export { StockCardModal } from './modals/StockCardModal';
 export { WarehouseTransferModal } from './modals/WarehouseTransferModal';
 export { InventoryTypesModal } from './modals/InventoryTypesModal';
-
+export { ItemBatchesModal } from './modals/ItemBatchesModal';

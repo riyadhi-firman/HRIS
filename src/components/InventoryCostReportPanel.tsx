@@ -17,13 +17,24 @@ import {
   Search,
   Wallet,
 } from 'lucide-react';
-import { TaskToolRequest, ToolMaterialItem } from '../types';
+import { PurchaseOrder, StockMovement, TaskToolRequest, ToolMaterialItem } from '../types';
 import { downloadCSV, formatDisplayDateID } from '../utils/date';
 import { formatRupiah } from '../utils/payroll';
+import {
+  buildItemCostLayers,
+  computeEndingInventoryValue,
+  consumeFromCostPool,
+  CostLayer,
+  getMovingAverageUnitCost,
+  VALUATION_METHOD_LABELS,
+  ValuationMethod,
+} from '../utils/inventoryValuation';
 
 interface InventoryCostReportPanelProps {
   requests: TaskToolRequest[];
   catalog: ToolMaterialItem[];
+  purchaseOrders?: PurchaseOrder[];
+  stockMovements?: StockMovement[];
   canExport?: boolean;
 }
 
@@ -58,9 +69,12 @@ interface CustomerCostGroup {
 export const InventoryCostReportPanel: React.FC<InventoryCostReportPanelProps> = ({
   requests,
   catalog,
+  purchaseOrders = [],
+  stockMovements = [],
   canExport = true,
 }) => {
   const [scope, setScope] = useState<'habis_pakai' | 'all' | 'kembali'>('habis_pakai');
+  const [valuationMethod, setValuationMethod] = useState<ValuationMethod>('moving_avg');
   const [search, setSearch] = useState('');
   const [selectedMonth, setSelectedMonth] = useState('all');
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -82,15 +96,38 @@ export const InventoryCostReportPanel: React.FC<InventoryCostReportPanelProps> =
     return Array.from(set).sort().reverse();
   }, [requests]);
 
+  const endingInventoryValue = useMemo(
+    () =>
+      catalog.reduce(
+        (sum, item) =>
+          sum + computeEndingInventoryValue(item, valuationMethod, purchaseOrders, stockMovements),
+        0,
+      ),
+    [catalog, valuationMethod, purchaseOrders, stockMovements],
+  );
+
   const groups = useMemo<CustomerCostGroup[]>(() => {
     const map = new Map<string, CustomerCostGroup & { taskIds: Set<string>; reqIds: Set<string> }>();
     const q = search.trim().toLowerCase();
 
-    for (const req of requests) {
+    // Prepare mutable cost pools per catalog item so FIFO/LIFO consume layers chronologically
+    const poolMap = new Map<string, CostLayer[]>();
+    const avgMap = new Map<string, number>();
+    for (const item of catalog) {
+      poolMap.set(
+        item.id,
+        buildItemCostLayers(item, purchaseOrders, stockMovements).map((l) => ({ ...l })),
+      );
+      avgMap.set(item.id, getMovingAverageUnitCost(item, purchaseOrders, stockMovements));
+    }
+
+    const chronologicalRequests = [...requests].sort((a, b) =>
+      (a.issuedDate || a.taskDate || '').localeCompare(b.issuedDate || b.taskDate || ''),
+    );
+
+    for (const req of chronologicalRequests) {
       const refDate = req.issuedDate || req.taskDate;
-      if (selectedMonth !== 'all' && !refDate.startsWith(selectedMonth)) {
-        continue;
-      }
+      const inSelectedMonth = selectedMonth === 'all' || refDate.startsWith(selectedMonth);
       const customerLabel = (req.customerName || '').trim() || `Tanpa Pelanggan (${req.taskTitle})`;
 
       for (const line of req.items) {
@@ -104,14 +141,29 @@ export const InventoryCostReportPanel: React.FC<InventoryCostReportPanelProps> =
         );
         if (qtyNetUsed <= 0) continue;
 
+        const catItem = line.itemId ? catalogMap.get(line.itemId) : undefined;
+        const fallbackPrice = Math.max(0, Number(catItem?.unitPrice) || 0);
+        const avgPrice = catItem ? (avgMap.get(catItem.id) ?? fallbackPrice) : fallbackPrice;
+        const pool = catItem ? (poolMap.get(catItem.id) ?? []) : [];
+
+        // Always consume cost pool chronologically so month-filtered FIFO/LIFO stays accurate
+        const valued = consumeFromCostPool(
+          qtyNetUsed,
+          valuationMethod,
+          fallbackPrice,
+          avgPrice,
+          pool,
+        );
+
+        if (!inSelectedMonth) continue;
+
         if (q) {
           const hay = `${customerLabel} ${req.taskTitle} ${req.requestNumber} ${line.itemName} ${line.itemCode}`.toLowerCase();
           if (!hay.includes(q)) continue;
         }
 
-        const catItem = line.itemId ? catalogMap.get(line.itemId) : undefined;
-        const unitPrice = Math.max(0, Number(catItem?.unitPrice) || 0);
-        const subtotal = Math.round(qtyNetUsed * unitPrice);
+        const unitPrice = valued.unitCost;
+        const subtotal = valued.totalCost;
 
         const existing = map.get(customerLabel) ?? {
           key: customerLabel,
@@ -157,7 +209,7 @@ export const InventoryCostReportPanel: React.FC<InventoryCostReportPanelProps> =
     return Array.from(map.values())
       .map(({ taskIds: _t, reqIds: _r, ...rest }) => rest)
       .sort((a, b) => b.totalCost - a.totalCost || b.totalNetQty - a.totalNetQty);
-  }, [requests, catalogMap, scope, search, selectedMonth]);
+  }, [requests, catalog, catalogMap, purchaseOrders, stockMovements, valuationMethod, scope, search, selectedMonth]);
 
   const totals = useMemo(() => {
     const cost = groups.reduce((s, g) => s + g.totalCost, 0);
@@ -240,7 +292,12 @@ export const InventoryCostReportPanel: React.FC<InventoryCostReportPanelProps> =
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-xs text-slate-600">
         <span>
           <strong className="font-bold text-[#163A6C] tabular-nums">{formatRupiah(totals.cost)}</strong>{' '}
-          estimasi total HPP material
+          HPP material ({VALUATION_METHOD_LABELS[valuationMethod]})
+        </span>
+        <span aria-hidden="true" className="text-slate-300">·</span>
+        <span>
+          <strong className="font-bold text-emerald-700 tabular-nums">{formatRupiah(endingInventoryValue)}</strong>{' '}
+          nilai persediaan akhir
         </span>
         <span aria-hidden="true" className="text-slate-300">·</span>
         <span>
@@ -256,7 +313,7 @@ export const InventoryCostReportPanel: React.FC<InventoryCostReportPanelProps> =
           <>
             <span aria-hidden="true" className="text-slate-300">·</span>
             <span className="font-semibold text-amber-700">
-              {totals.missing} baris belum memiliki harga satuan di katalog
+              {totals.missing} baris belum memiliki harga satuan
             </span>
           </>
         )}
@@ -287,6 +344,19 @@ export const InventoryCostReportPanel: React.FC<InventoryCostReportPanelProps> =
               </button>
             ))}
           </div>
+
+          <select
+            value={valuationMethod}
+            onChange={(e) => setValuationMethod(e.target.value as ValuationMethod)}
+            aria-label="Metode valuasi stok"
+            className="h-9 rounded-lg border border-blue-200 bg-blue-50/50 px-2.5 text-xs font-bold text-[#163A6C] focus:border-[#163A6C] focus:outline-none"
+          >
+            {(Object.keys(VALUATION_METHOD_LABELS) as ValuationMethod[]).map((m) => (
+              <option key={m} value={m}>
+                {VALUATION_METHOD_LABELS[m]}
+              </option>
+            ))}
+          </select>
 
           <select
             value={selectedMonth}

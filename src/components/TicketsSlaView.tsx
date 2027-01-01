@@ -480,8 +480,20 @@ export const TicketsSlaView: React.FC<TicketsSlaViewProps> = ({
                         </td>
                         <td className="px-3 py-2.5">
                           <span
-                            className={`rounded border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${SEVERITY_STYLE[t.severity]}`}
+                            className={`badge-transition inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${SEVERITY_STYLE[t.severity]} ${
+                              t.status !== 'Selesai' && t.severity === 'P1 - Kritis'
+                                ? 'badge-pulse-critical'
+                                : t.status !== 'Selesai' && t.severity === 'P2 - Tinggi'
+                                  ? 'badge-pulse-high'
+                                  : ''
+                            }`}
                           >
+                            {t.status !== 'Selesai' && t.severity === 'P1 - Kritis' && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" aria-hidden="true" />
+                            )}
+                            {t.status !== 'Selesai' && t.severity === 'P2 - Tinggi' && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-orange-500" aria-hidden="true" />
+                            )}
                             {t.severity}
                           </span>
                         </td>
@@ -504,7 +516,9 @@ export const TicketsSlaView: React.FC<TicketsSlaViewProps> = ({
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <span
-                            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_STYLE[t.status]}`}
+                            className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_STYLE[t.status]} ${
+                              t.status === 'Terbuka' ? 'badge-pulse-critical' : t.status === 'Menunggu' ? 'badge-pulse-pending' : ''
+                            }`}
                           >
                             {t.status}
                           </span>

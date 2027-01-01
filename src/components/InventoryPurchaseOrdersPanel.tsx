@@ -8,6 +8,7 @@ import {
   PackageCheck,
   Plus,
   Printer,
+  RotateCcw,
   Search,
   ShoppingCart,
   Sparkles,
@@ -39,6 +40,7 @@ interface InventoryPurchaseOrdersPanelProps {
   warehouses: Warehouse[];
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrder[];
+  actorName?: string;
   autoPrefillLowStockKey?: number;
   onAddPurchaseOrder: (
     po: Omit<PurchaseOrder, 'id' | 'poNumber' | 'createdAt' | 'status'>,
@@ -48,6 +50,30 @@ interface InventoryPurchaseOrdersPanelProps {
     status: PurchaseOrderStatus,
     receivedSerials?: Record<number, string[]>,
   ) => void;
+  onReceivePartial?: (payload: {
+    poId: string;
+    date: string;
+    deliveryNoteNo?: string;
+    note?: string;
+    lines: Array<{
+      lineIndex: number;
+      qtyReceived: number;
+      serialNumbers?: string[];
+      batchNumber?: string;
+      expiryDate?: string;
+    }>;
+  }) => void;
+  onReturnPurchaseOrder?: (payload: {
+    poId: string;
+    date: string;
+    note?: string;
+    lines: Array<{
+      lineIndex: number;
+      qtyReturned: number;
+      serialNumbers?: string[];
+      reason: string;
+    }>;
+  }) => void;
   onDeletePurchaseOrder: (poId: string) => void;
   canEdit?: boolean;
   canExport?: boolean;
@@ -56,6 +82,7 @@ interface InventoryPurchaseOrdersPanelProps {
 const STATUS_BADGE: Record<PurchaseOrderStatus, string> = {
   Draft: 'border-slate-200 bg-slate-100 text-slate-700',
   Dipesan: 'border-blue-200 bg-blue-50 text-blue-800',
+  'Diterima Sebagian': 'border-amber-200 bg-amber-50 text-amber-800',
   Diterima: 'border-emerald-200 bg-emerald-50 text-emerald-800',
   Dibatalkan: 'border-rose-200 bg-rose-50 text-rose-700',
 };
@@ -71,9 +98,12 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
   warehouses,
   suppliers,
   purchaseOrders,
+  actorName = 'Admin Gudang',
   autoPrefillLowStockKey = 0,
   onAddPurchaseOrder,
   onUpdateStatus,
+  onReceivePartial,
+  onReturnPurchaseOrder,
   onDeletePurchaseOrder,
   canEdit = true,
   canExport = true,
@@ -98,6 +128,21 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
   const [receiveBatchLine, setReceiveBatchLine] = useState<number | null>(null);
   const [receiveBatchText, setReceiveBatchText] = useState('');
   const [receiveError, setReceiveError] = useState('');
+  const [receiveDate, setReceiveDate] = useState(todayISO());
+  const [receiveDeliveryNoteNo, setReceiveDeliveryNoteNo] = useState('');
+  const [receiveNote, setReceiveNote] = useState('');
+  const [receiveQtys, setReceiveQtys] = useState<Record<number, string>>({});
+  const [receiveBatchCodes, setReceiveBatchCodes] = useState<Record<number, string>>({});
+  const [receiveExpiryDates, setReceiveExpiryDates] = useState<Record<number, string>>({});
+
+  // Supplier Purchase Return modal state
+  const [returningPo, setReturningPo] = useState<PurchaseOrder | null>(null);
+  const [returnDate, setReturnDate] = useState(todayISO());
+  const [returnNote, setReturnNote] = useState('');
+  const [returnQtys, setReturnQtys] = useState<Record<number, string>>({});
+  const [returnReasons, setReturnReasons] = useState<Record<number, string>>({});
+  const [returnSerials, setReturnSerials] = useState<Record<number, string[]>>({});
+  const [returnError, setReturnError] = useState('');
 
   const existingCatalogSnMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -116,17 +161,43 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
   const openReceiveModal = (po: PurchaseOrder) => {
     const initialSerials: Record<number, string[]> = {};
     const initialExpanded: Record<number, boolean> = {};
+    const initialQtys: Record<number, string> = {};
     po.items.forEach((line, idx) => {
-      const slotCount = Math.min(Math.max(0, Math.floor(Number(line.qty) || 0)), 200);
+      const already = Number(line.receivedQty ?? (po.status === 'Diterima' ? line.qty : 0)) || 0;
+      const remaining = Math.max(0, Math.round((Number(line.qty) - already) * 100) / 100);
+      initialQtys[idx] = String(remaining);
+      const slotCount = Math.min(Math.max(0, Math.floor(remaining)), 200);
       initialSerials[idx] = Array.from({ length: slotCount }, () => '');
       initialExpanded[idx] = false;
     });
     setReceivingPo(po);
+    setReceiveDate(todayISO());
+    setReceiveDeliveryNoteNo('');
+    setReceiveNote('');
+    setReceiveQtys(initialQtys);
+    setReceiveBatchCodes({});
+    setReceiveExpiryDates({});
     setReceiveSerials(initialSerials);
     setReceiveExpanded(initialExpanded);
     setReceiveBatchLine(null);
     setReceiveBatchText('');
     setReceiveError('');
+  };
+
+  const openReturnModal = (po: PurchaseOrder) => {
+    const initialQtys: Record<number, string> = {};
+    const initialReasons: Record<number, string> = {};
+    po.items.forEach((_line, idx) => {
+      initialQtys[idx] = '0';
+      initialReasons[idx] = 'Rusak / Cacat';
+    });
+    setReturningPo(po);
+    setReturnDate(todayISO());
+    setReturnNote('');
+    setReturnQtys(initialQtys);
+    setReturnReasons(initialReasons);
+    setReturnSerials({});
+    setReturnError('');
   };
 
   const applyBatchToReceiveLine = (lineIdx: number, slotCount: number) => {
@@ -195,11 +266,34 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
     setReceiveError('');
     const seen = new Set<string>();
     const cleanedMap: Record<number, string[]> = {};
+    const partialLines: Array<{
+      lineIndex: number;
+      qtyReceived: number;
+      serialNumbers?: string[];
+      batchNumber?: string;
+      expiryDate?: string;
+    }> = [];
 
     for (let lineIdx = 0; lineIdx < receivingPo.items.length; lineIdx += 1) {
+      const line = receivingPo.items[lineIdx];
+      const already = Number(line.receivedQty ?? 0) || 0;
+      const remaining = Math.max(0, Math.round((Number(line.qty) - already) * 100) / 100);
+      const rawQty = receiveQtys[lineIdx];
+      const qtyRec =
+        rawQty !== undefined && rawQty !== ''
+          ? Math.max(0, Math.round((Number(rawQty) || 0) * 100) / 100)
+          : remaining;
+      if (qtyRec > remaining + 0.0001) {
+        setReceiveError(
+          `Qty diterima untuk "${line.itemName}" (${qtyRec}) melebihi sisa PO (${remaining} ${line.unit}).`,
+        );
+        return;
+      }
+      if (qtyRec <= 0) continue;
+
       const arr = receiveSerials[lineIdx] ?? [];
       const cleaned: string[] = [];
-      for (const raw of arr) {
+      for (const raw of arr.slice(0, Math.ceil(qtyRec))) {
         const sn = raw.trim();
         if (!sn) continue;
         const key = sn.toUpperCase();
@@ -216,14 +310,82 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
         cleaned.push(sn);
       }
       if (cleaned.length > 0) cleanedMap[lineIdx] = cleaned;
+      partialLines.push({
+        lineIndex: lineIdx,
+        qtyReceived: qtyRec,
+        serialNumbers: cleaned.length > 0 ? cleaned : undefined,
+        batchNumber: (receiveBatchCodes[lineIdx] ?? '').trim() || undefined,
+        expiryDate: (receiveExpiryDates[lineIdx] ?? '').trim() || undefined,
+      });
     }
 
-    onUpdateStatus(
-      receivingPo.id,
-      'Diterima',
-      Object.keys(cleanedMap).length > 0 ? cleanedMap : undefined,
-    );
+    if (partialLines.length === 0) {
+      setReceiveError('Masukkan minimal 1 baris dengan Qty diterima > 0.');
+      return;
+    }
+
+    if (onReceivePartial) {
+      onReceivePartial({
+        poId: receivingPo.id,
+        date: receiveDate || todayISO(),
+        deliveryNoteNo: receiveDeliveryNoteNo.trim() || undefined,
+        note: receiveNote.trim() || undefined,
+        lines: partialLines,
+      });
+    } else {
+      onUpdateStatus(receivingPo.id, 'Diterima', cleanedMap);
+    }
     setReceivingPo(null);
+  };
+
+  const handleConfirmReturn = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!returningPo || !onReturnPurchaseOrder) return;
+    setReturnError('');
+    const linesToReturn: Array<{
+      lineIndex: number;
+      qtyReturned: number;
+      serialNumbers?: string[];
+      reason: string;
+    }> = [];
+
+    for (let i = 0; i < returningPo.items.length; i += 1) {
+      const line = returningPo.items[i];
+      const recQty = Number(line.receivedQty ?? (returningPo.status === 'Diterima' ? line.qty : 0)) || 0;
+      const retAlready = Number(line.returnedQty ?? 0) || 0;
+      const maxReturn = Math.max(0, Math.round((recQty - retAlready) * 100) / 100);
+      const sns = returnSerials[i] ?? [];
+      const qtyRet =
+        sns.length > 0
+          ? sns.length
+          : Math.max(0, Math.round((Number(returnQtys[i]) || 0) * 100) / 100);
+      if (qtyRet <= 0) continue;
+      if (qtyRet > maxReturn + 0.0001) {
+        setReturnError(
+          `Qty retur untuk "${line.itemName}" (${qtyRet}) melebihi batas yang dapat diretur (${maxReturn} ${line.unit}).`,
+        );
+        return;
+      }
+      linesToReturn.push({
+        lineIndex: i,
+        qtyReturned: qtyRet,
+        serialNumbers: sns.length > 0 ? sns : undefined,
+        reason: (returnReasons[i] ?? 'Rusak / Cacat').trim() || 'Rusak / Cacat',
+      });
+    }
+
+    if (linesToReturn.length === 0) {
+      setReturnError('Pilih minimal 1 barang dengan jumlah retur > 0.');
+      return;
+    }
+
+    onReturnPurchaseOrder({
+      poId: returningPo.id,
+      date: returnDate || todayISO(),
+      note: returnNote.trim() || `Diretur oleh ${actorName}`,
+      lines: linesToReturn,
+    });
+    setReturningPo(null);
   };
 
   const warehouseMap = useMemo(() => {
@@ -428,6 +590,7 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
               <option value="all">Semua Status</option>
               <option value="Draft">Draft</option>
               <option value="Dipesan">Dipesan</option>
+              <option value="Diterima Sebagian">Diterima Sebagian</option>
               <option value="Diterima">Diterima</option>
               <option value="Dibatalkan">Dibatalkan</option>
             </select>
@@ -481,10 +644,22 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                         <ul className="space-y-0.5 text-[11px] text-slate-700">
                           {po.items.map((line, i) => {
                             const isUnlinked = !line.itemId || line.itemCode === 'PR-ITEM';
+                            const recQty = Number(line.receivedQty ?? (po.status === 'Diterima' ? line.qty : 0)) || 0;
+                            const retQty = Number(line.returnedQty ?? 0) || 0;
                             return (
                               <li key={`${line.itemId || line.itemName}-${i}`}>
                                 <strong>{line.itemName}</strong> — {line.qty} {line.unit}
                                 {line.unitPrice > 0 ? ` × ${formatRupiah(line.unitPrice)}` : ''}
+                                {recQty > 0 && (
+                                  <span className="ml-1.5 inline-block rounded border border-emerald-200 bg-emerald-50 px-1 py-0 font-mono text-[9px] font-bold text-emerald-700">
+                                    Diterima {recQty}/{line.qty}
+                                  </span>
+                                )}
+                                {retQty > 0 && (
+                                  <span className="ml-1 inline-block rounded border border-rose-200 bg-rose-50 px-1 py-0 font-mono text-[9px] font-bold text-rose-700">
+                                    Retur {retQty}
+                                  </span>
+                                )}
                                 {isUnlinked && po.status !== 'Diterima' && po.status !== 'Dibatalkan' && (
                                   <span className="ml-1.5 inline-block rounded border border-amber-200 bg-amber-50 px-1 py-0 text-[9px] font-semibold text-amber-800">
                                     Auto-masuk Inventory saat Diterima
@@ -506,13 +681,44 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                             );
                           })}
                         </ul>
+                        {((po.receipts && po.receipts.length > 0) || (po.returns && po.returns.length > 0)) && (
+                          <div className="mt-1.5 flex flex-wrap gap-1 text-[9px]">
+                            {(po.receipts ?? []).map((r) => (
+                              <span
+                                key={r.id}
+                                title={`Tgl ${formatDisplayDateID(r.date)}${r.deliveryNoteNo ? ` · SJ: ${r.deliveryNoteNo}` : ''}`}
+                                className="rounded border border-emerald-200 bg-emerald-50/70 px-1.5 py-0.5 font-mono text-emerald-800"
+                              >
+                                {r.grnNumber} ({formatDisplayDateID(r.date)})
+                              </span>
+                            ))}
+                            {(po.returns ?? []).map((rt) => (
+                              <span
+                                key={rt.id}
+                                title={`Tgl ${formatDisplayDateID(rt.date)} · Refund ${formatRupiah(rt.totalRefundAmount)}`}
+                                className="rounded border border-rose-200 bg-rose-50/70 px-1.5 py-0.5 font-mono text-rose-800"
+                              >
+                                {rt.returnNumber} (-{formatRupiah(rt.totalRefundAmount)})
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         {po.note && <p className="mt-1 text-[10px] italic text-slate-500">{po.note}</p>}
                       </td>
                       <td className="border border-slate-200 px-3 py-2 text-right font-mono font-bold text-slate-900">
                         {formatRupiah(po.totalAmount)}
                       </td>
                       <td className="border border-slate-200 px-3 py-2 text-center">
-                        <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[po.status]}`}>
+                        <span
+                          className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[po.status]} ${
+                            po.status === 'Draft' || po.status === 'Diterima Sebagian'
+                              ? 'badge-pulse-pending'
+                              : ''
+                          }`}
+                        >
+                          {(po.status === 'Draft' || po.status === 'Diterima Sebagian') && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                          )}
                           {po.status}
                         </span>
                       </td>
@@ -566,16 +772,32 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                                 Pesan
                               </button>
                             )}
-                            {canEdit && (po.status === 'Draft' || po.status === 'Dipesan') && (
-                              <button
-                                type="button"
-                                onClick={() => openReceiveModal(po)}
-                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                              >
-                                <PackageCheck className="h-3 w-3" />
-                                Terima
-                              </button>
-                            )}
+                            {canEdit &&
+                              (po.status === 'Draft' ||
+                                po.status === 'Dipesan' ||
+                                po.status === 'Diterima Sebagian') && (
+                                <button
+                                  type="button"
+                                  onClick={() => openReceiveModal(po)}
+                                  className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                >
+                                  <PackageCheck className="h-3 w-3" />
+                                  {po.status === 'Diterima Sebagian' ? 'Terima Sisa' : 'Terima'}
+                                </button>
+                              )}
+                            {canEdit &&
+                              onReturnPurchaseOrder &&
+                              (po.status === 'Diterima Sebagian' || po.status === 'Diterima') && (
+                                <button
+                                  type="button"
+                                  onClick={() => openReturnModal(po)}
+                                  title="Retur barang ke supplier"
+                                  className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  Retur
+                                </button>
+                              )}
                             {canEdit && (po.status === 'Draft' || po.status === 'Dipesan') && (
                               <button
                                 type="button"
@@ -586,16 +808,18 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                                 <Ban className="h-3.5 w-3.5" />
                               </button>
                             )}
-                            {canEdit && po.status !== 'Diterima' && (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(po.id)}
-                                title="Hapus PO"
-                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
+                            {canEdit &&
+                              po.status !== 'Diterima' &&
+                              po.status !== 'Diterima Sebagian' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(po.id)}
+                                  title="Hapus PO"
+                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             {po.status === 'Diterima' && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
                                 <CheckCircle2 className="h-3 w-3" /> Stok Masuk
@@ -810,8 +1034,40 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Tgl Penerimaan (GRN)</label>
+                  <input
+                    type="date"
+                    value={receiveDate}
+                    onChange={(e) => setReceiveDate(e.target.value)}
+                    className="h-8 w-full rounded border border-slate-300 bg-white px-2 text-xs focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">No. Surat Jalan Supplier</label>
+                  <input
+                    type="text"
+                    value={receiveDeliveryNoteNo}
+                    onChange={(e) => setReceiveDeliveryNoteNo(e.target.value)}
+                    placeholder="SJ-2027-001 (opsional)"
+                    className="h-8 w-full rounded border border-slate-300 bg-white px-2 font-mono text-xs focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Catatan GRN</label>
+                  <input
+                    type="text"
+                    value={receiveNote}
+                    onChange={(e) => setReceiveNote(e.target.value)}
+                    placeholder="Pengiriman tahap 1, kondisi baik..."
+                    className="h-8 w-full rounded border border-slate-300 bg-white px-2 text-xs focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+              </div>
+
               <div className="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-[11px] text-[#163A6C]">
-                Input serial number per unit (<strong>opsional</strong>) untuk perangkat seperti Router, ONT, SFP, atau Splicer. Item tanpa SN tetap otomatis bertambah stoknya di Inventory.
+                Mendukung <strong>penerimaan bertahap (GRN)</strong>. Ubah jumlah diterima per baris jika barang tiba sebagian. Batch/Lot, kedaluwarsa, dan serial number per unit bersifat opsional.
               </div>
 
               {receiveError && (
@@ -822,9 +1078,12 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
               )}
 
               {receivingPo.items.map((line, lineIdx) => {
-                const slotCount = Math.min(Math.max(0, Math.floor(Number(line.qty) || 0)), 200);
+                const alreadyRec = Number(line.receivedQty ?? 0) || 0;
+                const remainingQty = Math.max(0, Math.round((Number(line.qty) - alreadyRec) * 100) / 100);
+                const curQty = Math.max(0, Math.min(remainingQty, Number(receiveQtys[lineIdx] ?? remainingQty) || 0));
+                const slotCount = Math.min(Math.max(0, Math.floor(curQty)), 200);
                 const snArr = receiveSerials[lineIdx] ?? [];
-                const filledCount = snArr.filter((s) => s.trim().length > 0).length;
+                const filledCount = snArr.slice(0, slotCount).filter((s) => s.trim().length > 0).length;
                 const expanded = !!receiveExpanded[lineIdx];
                 const isUnlinked = !line.itemId || line.itemCode === 'PR-ITEM';
 
@@ -834,11 +1093,13 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                     className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
+                      <div className="space-y-1">
                         <p className="font-bold text-slate-900">{line.itemName}</p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
                           <span>
-                            Qty diterima: <strong className="font-mono">{line.qty}</strong> {line.unit}
+                            PO: <strong className="font-mono">{line.qty}</strong> · Sudah diterima:{' '}
+                            <strong className="font-mono text-emerald-700">{alreadyRec}</strong> · Sisa:{' '}
+                            <strong className="font-mono text-[#163A6C]">{remainingQty}</strong> {line.unit}
                           </span>
                           {isUnlinked && (
                             <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
@@ -851,6 +1112,52 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
                             </span>
                           )}
                         </div>
+                        {remainingQty > 0 && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <label className="text-[10px] font-bold text-slate-600">
+                              Terima sekarang:
+                              <input
+                                type="number"
+                                min={0}
+                                max={remainingQty}
+                                step="any"
+                                value={receiveQtys[lineIdx] ?? String(remainingQty)}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setReceiveQtys((prev) => ({ ...prev, [lineIdx]: v }));
+                                  const n = Math.min(Math.max(0, Math.floor(Number(v) || 0)), 200);
+                                  setReceiveSerials((prev) => {
+                                    const old = prev[lineIdx] ?? [];
+                                    if (old.length >= n) return prev;
+                                    return {
+                                      ...prev,
+                                      [lineIdx]: [...old, ...Array.from({ length: n - old.length }, () => '')],
+                                    };
+                                  });
+                                }}
+                                className="ml-1.5 h-7 w-20 rounded border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
+                              />
+                            </label>
+                            <input
+                              type="text"
+                              value={receiveBatchCodes[lineIdx] ?? ''}
+                              onChange={(e) =>
+                                setReceiveBatchCodes((prev) => ({ ...prev, [lineIdx]: e.target.value }))
+                              }
+                              placeholder="Batch/Lot (ops.)"
+                              className="h-7 w-28 rounded border border-slate-300 bg-white px-2 font-mono text-[11px] focus:border-[#163A6C] focus:outline-none"
+                            />
+                            <input
+                              type="date"
+                              title="Tanggal kedaluwarsa (opsional)"
+                              value={receiveExpiryDates[lineIdx] ?? ''}
+                              onChange={(e) =>
+                                setReceiveExpiryDates((prev) => ({ ...prev, [lineIdx]: e.target.value }))
+                              }
+                              className="h-7 rounded border border-slate-300 bg-white px-1.5 text-[11px] focus:border-[#163A6C] focus:outline-none"
+                            />
+                          </div>
+                        )}
                       </div>
                       {slotCount > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -983,6 +1290,160 @@ export const InventoryPurchaseOrdersPanel: React.FC<InventoryPurchaseOrdersPanel
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Supplier Purchase Return Modal */}
+      {returningPo && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+          <form
+            onSubmit={handleConfirmReturn}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-rose-700 px-5 py-3.5 text-white">
+              <div>
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <RotateCcw className="h-4 w-4" />
+                  Retur Pembelian ke Supplier
+                </h3>
+                <p className="text-[11px] text-rose-100">
+                  {returningPo.poNumber} · {returningPo.supplierName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReturningPo(null)}
+                className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Tanggal Retur</label>
+                  <input
+                    type="date"
+                    value={returnDate}
+                    onChange={(e) => setReturnDate(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 focus:border-rose-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Catatan Umum</label>
+                  <input
+                    type="text"
+                    value={returnNote}
+                    onChange={(e) => setReturnNote(e.target.value)}
+                    placeholder="No. surat retur / ekspedisi..."
+                    className="h-9 w-full rounded-lg border border-slate-300 px-2.5 focus:border-rose-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {returnError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
+                  {returnError}
+                </div>
+              )}
+
+              {returningPo.items.map((line, i) => {
+                const recQty = Number(line.receivedQty ?? (returningPo.status === 'Diterima' ? line.qty : 0)) || 0;
+                const retAlready = Number(line.returnedQty ?? 0) || 0;
+                const maxRet = Math.max(0, Math.round((recQty - retAlready) * 100) / 100);
+                if (maxRet <= 0) return null;
+                const availableSns = (line.serialNumbers ?? []).filter(
+                  (sn) => !(returningPo.returns ?? []).some((rt) =>
+                    rt.lines.some((rl) => rl.serialNumbers?.includes(sn)),
+                  ),
+                );
+                const pickedSns = returnSerials[i] ?? [];
+                return (
+                  <div key={`${line.itemId || line.itemName}-ret-${i}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">{line.itemName}</p>
+                        <p className="text-[11px] text-slate-600">
+                          Diterima: {recQty} · Sudah diretur: {retAlready} · Bisa diretur:{' '}
+                          <strong className="font-mono text-rose-700">{maxRet} {line.unit}</strong>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={maxRet}
+                          step="any"
+                          disabled={pickedSns.length > 0}
+                          value={pickedSns.length > 0 ? String(pickedSns.length) : (returnQtys[i] ?? '0')}
+                          onChange={(e) => setReturnQtys((prev) => ({ ...prev, [i]: e.target.value }))}
+                          className="h-8 w-20 rounded border border-slate-300 bg-white px-2 font-mono text-xs disabled:bg-slate-100"
+                        />
+                        <input
+                          type="text"
+                          value={returnReasons[i] ?? 'Rusak / Cacat'}
+                          onChange={(e) => setReturnReasons((prev) => ({ ...prev, [i]: e.target.value }))}
+                          placeholder="Alasan retur"
+                          className="h-8 w-40 rounded border border-slate-300 bg-white px-2 text-xs"
+                        />
+                      </div>
+                    </div>
+                    {availableSns.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {availableSns.map((sn) => {
+                          const checked = pickedSns.includes(sn);
+                          return (
+                            <label
+                              key={sn}
+                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] cursor-pointer ${
+                                checked
+                                  ? 'border-rose-600 bg-rose-100 font-bold text-rose-800'
+                                  : 'border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setReturnSerials((prev) => {
+                                    const cur = prev[i] ?? [];
+                                    return {
+                                      ...prev,
+                                      [i]: cur.includes(sn)
+                                        ? cur.filter((x) => x !== sn)
+                                        : [...cur, sn],
+                                    };
+                                  })
+                                }
+                                className="accent-rose-600"
+                              />
+                              {sn}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setReturningPo(null)}
+                className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-700 px-4 text-xs font-bold text-white hover:bg-rose-800 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Proses Retur &amp; Kurangi Stok
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -322,7 +322,25 @@ export const HsePermitView: React.FC<HsePermitViewProps> = ({
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="text-slate-700">{p.workType}</div>
-                        <span className={`mt-0.5 inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold ${RISK_STYLE[p.riskLevel]}`}>{p.riskLevel}</span>
+                        <span
+                          className={`badge-transition mt-0.5 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${RISK_STYLE[p.riskLevel]} ${
+                            p.status !== 'Selesai' && p.status !== 'Ditolak'
+                              ? p.riskLevel === 'Kritis'
+                                ? 'badge-pulse-critical'
+                                : p.riskLevel === 'Tinggi'
+                                  ? 'badge-pulse-high'
+                                  : ''
+                              : ''
+                          }`}
+                        >
+                          {p.status !== 'Selesai' && p.status !== 'Ditolak' && (p.riskLevel === 'Kritis' || p.riskLevel === 'Tinggi') && (
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full animate-pulse ${p.riskLevel === 'Kritis' ? 'bg-rose-500' : 'bg-orange-500'}`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          {p.riskLevel}
+                        </span>
                       </td>
                       <td className="px-3 py-2.5 tabular-nums">
                         <div className="text-slate-800">{p.location}</div>
@@ -345,7 +363,16 @@ export const HsePermitView: React.FC<HsePermitViewProps> = ({
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-center">
-                        <span className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${PERMIT_STYLE[p.status]}`}>{p.status}</span>
+                        <span
+                          className={`badge-transition inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${PERMIT_STYLE[p.status]} ${
+                            p.status === 'Diajukan' ? 'badge-pulse-pending' : ''
+                          }`}
+                        >
+                          {p.status === 'Diajukan' && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                          )}
+                          {p.status}
+                        </span>
                       </td>
                       <td className="px-3 py-2.5 text-center">
                         <div className="inline-flex items-center gap-1">
@@ -397,7 +424,35 @@ export const HsePermitView: React.FC<HsePermitViewProps> = ({
                   filteredIncidents.map((inc) => (
                     <tr key={inc.id} className="align-top hover:bg-slate-50/60">
                       <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums">{formatDisplayDateID(inc.date)}</td>
-                      <td className="px-3 py-2.5 font-semibold text-slate-800">{inc.severity}</td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                            inc.severity === 'Berat'
+                              ? 'border-rose-200 bg-rose-50 text-rose-700'
+                              : inc.severity === 'Sedang'
+                                ? 'border-orange-200 bg-orange-50 text-orange-800'
+                                : inc.severity === 'Ringan'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700'
+                          } ${
+                            inc.status !== 'Ditutup'
+                              ? inc.severity === 'Berat'
+                                ? 'badge-pulse-critical'
+                                : inc.severity === 'Sedang'
+                                  ? 'badge-pulse-high'
+                                  : ''
+                              : ''
+                          }`}
+                        >
+                          {inc.status !== 'Ditutup' && (inc.severity === 'Berat' || inc.severity === 'Sedang') && (
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full animate-pulse ${inc.severity === 'Berat' ? 'bg-rose-500' : 'bg-orange-500'}`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          {inc.severity}
+                        </span>
+                      </td>
                       <td className="px-3 py-2.5">
                         <div className="text-slate-900">{inc.location}</div>
                         <div className="text-[11px] text-slate-500">Oleh: {inc.reportedBy}</div>

@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   Hash,
   History,
+  Layers,
   PackagePlus,
   Pencil,
   Plus,
@@ -69,8 +70,13 @@ import { computeRestockRecommendations } from '../utils/restockForecast';
 import { countPendingWarehouseActions } from '../utils/taskToolRequest';
 import { getLocalTodayISO as getTodayISO } from '../modules/shared';
 import {
+  formatStructuredLocation,
+  getBatchExpirySummary,
+} from '../utils/assetAccounting';
+import {
   InventoryImportModal,
   InventoryTypesModal,
+  ItemBatchesModal,
   StockAdjustModal,
   StockCardModal,
   WarehouseTransferModal,
@@ -110,6 +116,7 @@ interface ToolsMaterialsViewProps {
     qty: number,
     date: string,
     note: string,
+    selectedSerials?: string[],
   ) => void;
   onBorrowTool: (loan: Omit<ToolLoan, 'id' | 'status' | 'createdAt'>) => void;
   onReturnTool: (loanId: string, returnDate: string, conditionNote: string) => void;
@@ -131,6 +138,30 @@ interface ToolsMaterialsViewProps {
     status: PurchaseOrderStatus,
     receivedSerials?: Record<number, string[]>,
   ) => void;
+  onReceivePurchaseOrderPartial?: (payload: {
+    poId: string;
+    date: string;
+    deliveryNoteNo?: string;
+    note?: string;
+    lines: Array<{
+      lineIndex: number;
+      qtyReceived: number;
+      serialNumbers?: string[];
+      batchNumber?: string;
+      expiryDate?: string;
+    }>;
+  }) => void;
+  onReturnPurchaseOrder?: (payload: {
+    poId: string;
+    date: string;
+    note?: string;
+    lines: Array<{
+      lineIndex: number;
+      qtyReturned: number;
+      serialNumbers?: string[];
+      reason: string;
+    }>;
+  }) => void;
   onDeletePurchaseOrder?: (poId: string) => void;
   onSubmitStockOpname?: (
     payload: Omit<StockOpnameRecord, 'id' | 'opnameNumber' | 'createdAt'>,
@@ -200,6 +231,8 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   onDeleteSupplier,
   onAddPurchaseOrder,
   onUpdatePurchaseOrderStatus,
+  onReceivePurchaseOrderPartial,
+  onReturnPurchaseOrder,
   onDeletePurchaseOrder,
   onSubmitStockOpname,
   inventoryTypes,
@@ -274,6 +307,11 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
   const [transferDate, setTransferDate] = useState(todayISO);
   const [transferNote, setTransferNote] = useState('');
   const [transferError, setTransferError] = useState('');
+  const [transferSelectedSerials, setTransferSelectedSerials] = useState<string[]>([]);
+  const [batchItemId, setBatchItemId] = useState<string | null>(null);
+  const [formRackZone, setFormRackZone] = useState('');
+  const [formRackCode, setFormRackCode] = useState('');
+  const [formBinCode, setFormBinCode] = useState('');
 
   // Inline quick-add row state
   const [quickCode, setQuickCode] = useState('');
@@ -446,6 +484,16 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setTransferDate(todayISO);
     setTransferNote('');
     setTransferError('');
+    setTransferSelectedSerials([]);
+  };
+
+  const toggleTransferSerial = (sn: string) => {
+    setTransferSelectedSerials((prev) => {
+      const next = prev.includes(sn) ? prev.filter((x) => x !== sn) : [...prev, sn];
+      if (next.length > 0) setTransferQty(String(next.length));
+      else if (transferItem) setTransferQty(String(transferItem.stock));
+      return next;
+    });
   };
 
   const handleSubmitTransfer = (e: React.FormEvent) => {
@@ -455,13 +503,24 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       setTransferError('Pilih gudang tujuan.');
       return;
     }
-    const qty = Math.round((Number(transferQty) || 0) * 100) / 100;
+    const qty =
+      transferSelectedSerials.length > 0
+        ? transferSelectedSerials.length
+        : Math.round((Number(transferQty) || 0) * 100) / 100;
     if (transferItem.stock > 0 && (qty <= 0 || qty > transferItem.stock)) {
       setTransferError(`Jumlah transfer harus antara 1 sampai ${transferItem.stock}.`);
       return;
     }
-    onTransferWarehouse(transferItem.id, transferTargetWhId, qty, transferDate, transferNote);
+    onTransferWarehouse(
+      transferItem.id,
+      transferTargetWhId,
+      qty,
+      transferDate,
+      transferNote,
+      transferSelectedSerials.length > 0 ? transferSelectedSerials : undefined,
+    );
     setTransferItem(null);
+    setTransferSelectedSerials([]);
   };
 
   const handleGenerateBarcode = () => {
@@ -535,6 +594,9 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setFormWarehouseId(warehouses[0]?.id ?? '');
     setFormSerialNumber('');
     setFormBarcode('');
+    setFormRackZone('');
+    setFormRackCode('');
+    setFormBinCode('');
     setFormNote('');
     setFormError('');
     setModalOpen(true);
@@ -552,6 +614,9 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
     setFormWarehouseId(item.warehouseId ?? '');
     setFormSerialNumber(item.serialNumber ?? '');
     setFormBarcode(item.barcode ?? '');
+    setFormRackZone(item.rackZone ?? '');
+    setFormRackCode(item.rackCode ?? '');
+    setFormBinCode(item.binCode ?? '');
     setFormNote(item.note);
     setFormError('');
     setModalOpen(true);
@@ -574,6 +639,9 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       warehouseId: formWarehouseId || undefined,
       serialNumber: formSerialNumber.trim() || undefined,
       barcode: formBarcode.trim() || undefined,
+      rackZone: formRackZone.trim() || undefined,
+      rackCode: formRackCode.trim() || undefined,
+      binCode: formBinCode.trim() || undefined,
       note: formNote.trim(),
     };
     if (editingItem) {
@@ -834,9 +902,12 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           warehouses={warehouses}
           suppliers={suppliers}
           purchaseOrders={purchaseOrders}
+          actorName={actorName}
           autoPrefillLowStockKey={poPrefillKey}
           onAddPurchaseOrder={onAddPurchaseOrder}
           onUpdateStatus={onUpdatePurchaseOrderStatus}
+          onReceivePartial={onReceivePurchaseOrderPartial}
+          onReturnPurchaseOrder={onReturnPurchaseOrder}
           onDeletePurchaseOrder={onDeletePurchaseOrder}
           canEdit={canEdit}
           canExport={canExport}
@@ -863,6 +934,8 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
       ) : activeTab === 'assets' ? (
         <ToolAssetsPanel
           items={items}
+          employees={employees}
+          actorName={actorName}
           onUpdateItem={onUpdateItem}
           onOpenSerials={(id) => setSerialItemId(id)}
           canEdit={canEdit}
@@ -872,6 +945,8 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
         <InventoryCostReportPanel
           requests={taskToolRequests}
           catalog={items}
+          purchaseOrders={purchaseOrders}
+          stockMovements={stockMovements}
           canExport={canExport}
         />
       ) : activeTab === 'restock' ? (
@@ -1171,6 +1246,36 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                               {formatRupiah(item.unitPrice)} · Total {formatRupiah(item.unitPrice * item.stock)}
                             </span>
                           )}
+                          {formatStructuredLocation(item) && (
+                            <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0 font-mono text-[9px] text-slate-700">
+                              Rak: {formatStructuredLocation(item)}
+                            </span>
+                          )}
+                          {(() => {
+                            const bsum = getBatchExpirySummary(item, todayISO);
+                            if (bsum.totalBatches === 0) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setBatchItemId(item.id)}
+                                className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0 font-mono text-[9px] font-bold cursor-pointer ${
+                                  bsum.expiredCount > 0
+                                    ? 'border-rose-300 bg-rose-50 text-rose-700'
+                                    : bsum.expiringSoonCount > 0
+                                      ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                      : 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                                }`}
+                              >
+                                <Layers className="h-2.5 w-2.5" />
+                                {bsum.totalBatches} batch
+                                {bsum.expiredCount > 0
+                                  ? ` · ${bsum.expiredCount} exp`
+                                  : bsum.expiringSoonCount > 0
+                                    ? ` · ${bsum.expiringSoonCount} ≤30hr`
+                                    : ''}
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                       <td className="border border-black px-2 py-2 text-center">
@@ -1258,6 +1363,14 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                               className="rounded p-1 text-slate-600 hover:bg-blue-50 hover:text-[#163A6C] cursor-pointer"
                             >
                               <Hash className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBatchItemId(item.id)}
+                              title={`Kelola Batch / Lot & Kedaluwarsa ${item.name}`}
+                              className="rounded p-1 text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                            >
+                              <Layers className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
@@ -1624,6 +1737,40 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                 </div>
               </div>
 
+              {/* Structured Rack / Bin */}
+              <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">Zona / Area</label>
+                  <input
+                    type="text"
+                    value={formRackZone}
+                    onChange={(e) => setFormRackZone(e.target.value)}
+                    placeholder="Zona A"
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">Kode Rak</label>
+                  <input
+                    type="text"
+                    value={formRackCode}
+                    onChange={(e) => setFormRackCode(e.target.value)}
+                    placeholder="RAK-02"
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">Kode Bin</label>
+                  <input
+                    type="text"
+                    value={formBinCode}
+                    onChange={(e) => setFormBinCode(e.target.value)}
+                    placeholder="BIN-B3"
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs focus:border-[#163A6C] focus:outline-none"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Keterangan
@@ -1632,7 +1779,7 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
                   value={formNote}
                   onChange={(e) => setFormNote(e.target.value)}
                   rows={2}
-                  placeholder="Spesifikasi, merek, atau lokasi penyimpanan..."
+                  placeholder="Spesifikasi, merek, atau catatan penyimpanan..."
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#163A6C] focus:outline-none"
                 />
               </div>
@@ -1723,12 +1870,17 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
           transferDate={transferDate}
           transferNote={transferNote}
           transferError={transferError}
+          selectedSerials={transferSelectedSerials}
+          onToggleSerial={toggleTransferSerial}
           onChangeTargetWhId={setTransferTargetWhId}
           onChangeQty={setTransferQty}
           onChangeDate={setTransferDate}
           onChangeNote={setTransferNote}
           onSubmit={handleSubmitTransfer}
-          onClose={() => setTransferItem(null)}
+          onClose={() => {
+            setTransferItem(null);
+            setTransferSelectedSerials([]);
+          }}
         />
       )}
 
@@ -1771,6 +1923,19 @@ export const ToolsMaterialsView: React.FC<ToolsMaterialsViewProps> = ({
             canEdit={canEdit}
             onUpdateItem={onUpdateItem}
             onClose={() => setSerialItemId(null)}
+          />
+        );
+      })()}
+      {batchItemId && (() => {
+        const activeBatchItem = items.find((it) => it.id === batchItemId);
+        if (!activeBatchItem) return null;
+        return (
+          <ItemBatchesModal
+            item={activeBatchItem}
+            todayISO={todayISO}
+            canEdit={canEdit}
+            onUpdateItem={onUpdateItem}
+            onClose={() => setBatchItemId(null)}
           />
         );
       })()}

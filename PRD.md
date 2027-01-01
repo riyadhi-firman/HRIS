@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD) — KelolaKerja
 
-> **Versi Dokumen:** 1.1  
-> **Tanggal:** 31 Desember 2026  
+> **Versi Dokumen:** 1.2  
+> **Tanggal:** 1 Januari 2027  
 > **Status:** Aktif / Production-Ready (Local-First PWA, Tanpa Data Simulasi)  
 > **Nama Aplikasi:** KelolaKerja — Manajemen Perusahaan, SDM, Penjadwalan & Operasional ISP  
 
@@ -49,10 +49,11 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 ## 5. Ruang Lingkup Fitur
 
 ### 5.1 Utama
-- **Ringkasan (Dashboard):** KPI ringkas harian/bulanan, pengumuman internal, ringkasan jadwal, stok kritis, tugas jatuh tempo, dan pintasan cepat. Menjadi **halaman utama setelah login** (dan setelah pembuatan akun Admin pertama) bagi seluruh peran yang memiliki izin lihat `ringkasan` (Admin & Supervisor secara default).
+- **Ringkasan (Dashboard):** KPI ringkas harian/bulanan, pengumuman internal, ringkasan jadwal, stok kritis, tugas jatuh tempo, pintasan cepat, serta **ekspor PDF Ringkasan Eksekutif Dashboard** berformat tabel rapi. Menjadi **halaman utama setelah login** (dan setelah pembuatan akun Admin pertama) bagi seluruh peran yang memiliki izin lihat `ringkasan` (Admin & Supervisor secara default).
 - **Portal Karyawan:** Self-service bagi karyawan untuk melihat jadwal shift, daftar tugas lapangan, saldo cuti, slip/ringkasan lembur, dan status pengajuan. Menjadi halaman tujuan login default bagi peran **Karyawan** yang tidak diberi izin halaman Ringkasan.
-- **Pusat Persetujuan (Approval Center):** Persetujuan berjenjang terpadu untuk Cuti, Lembur, Tukar Shift, Reimbursement, Pembelian Perangkat (PR), dan Penawaran (Quotation) di atas ambang nominal.
-- **Command Palette & Notifikasi:** Pencarian cepat lintas menu dan lonceng notifikasi real-time di dalam aplikasi.
+- **Pusat Persetujuan (Approval Center):** Persetujuan berjenjang terpadu untuk Cuti, Lembur, Tukar Shift, Reimbursement, Pembelian Perangkat (PR), dan Penawaran (Quotation) di atas ambang nominal, dilengkapi **animasi pulse & transisi halus** pada lencana status.
+- **Panduan Aplikasi Interaktif:** Modal panduan lengkap yang dapat diakses dari tombol **Panduan** di header atas pada seluruh halaman. Mencakup mulai cepat berbasis peran (`Admin`, `Supervisor`, `Karyawan`), panduan seluruh **32 modul** per kelompok menu dengan tombol buka langsung (terfilter izin RBAC), 4 alur kerja terpadu, kolom pencarian langsung, FAQ, dan daftar pintasan keyboard.
+- **Command Palette & Notifikasi:** Pencarian cepat lintas menu (`Ctrl+K`) dan lonceng notifikasi real-time di dalam aplikasi.
 
 ### 5.2 Operasional
 - **Jadwal Kerja (Shift):** Matriks jadwal bulanan bergaya spreadsheet, pengelolaan hari libur nasional, dan sinkronisasi otomatis dengan cuti yang disetujui serta tukar shift.
@@ -63,8 +64,12 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
   - Alur lengkap: **BoQ** → **Penawaran (Quotation)** → **PO Pelanggan** → **SPK / Jadwal** → **Invoice & Termin** → **Umur Piutang (AR Aging)** → **Laba Proyek**.
   - Perhitungan HPP lengkap otomatis (material gudang + reimbursement + lembur teknisi) beserta grafik perbandingan (Recharts).
   - Lampiran PDF PO & bukti bayar, tanda tangan digital, cetak/PDF dokumen, serta pesan cepat WA/Email/Telegram.
-- **Tiket & SLA:** Pencatatan tiket gangguan, prioritas, timer/peringatan SLA, eskalasi, dan integrasi digest harian Telegram.
-- **Laporan:** Rekap operasional, produktivitas, dan ekspor PDF/Excel.
+- **Tiket & SLA:** Pencatatan tiket gangguan, prioritas dengan indikator severity beranimasi halus, timer/peringatan SLA, eskalasi, dan integrasi digest harian Telegram.
+- **Laporan & Analitik:**
+  - Rekapitulasi pekerjaan per status, divisi, pelanggan, beban kerja tim, serta pemakaian tool/material.
+  - **Analisis Komparatif Performa Tiket SLA & Preventive Maintenance per Divisi:** grafik kepatuhan SLA, penyelesaian PM & kondisi aset, volume tiket/PM, rata-rata MTTR vs target SLA, serta tabel skor komposit yang dapat diurutkan + ekspor **PDF** dan sheet Excel **`SLA & PM per Divisi`**.
+  - **Analisis Tren Absensi & Tingkat Kedisiplinan per Divisi:** kartu ringkasan KPI, grafik tren absensi otomatis (harian untuk filter per bulan, bulanan untuk semua periode) dengan mode *Komposisi* & *Tren %*, grafik perbandingan kedisiplinan per divisi, serta tabel yang dapat diurutkan dengan rumus **Skor Disiplin (0–100)** transparan (*Hadir = 100, Terlambat = 70, Alpha = 0; Sakit/Izin/Cuti/Libur dikecualikan*) + ekspor **PDF** dan sheet Excel **`Absensi & Disiplin`** serta **`Tren Absensi`**.
+  - Ekspor **Excel (`.xlsx`)** multi-sheet dan dukungan cetak/PDF.
 - **Lembur & Tukar Shift:** Pengajuan, perhitungan tarif/jam lembur, dan penukaran jadwal antar karyawan.
 - **PM & BAST Digital:** Jadwal Preventive Maintenance dan Berita Acara Serah Terima digital.
 - **Reimbursement:** Klaim biaya operasional lapangan terhubung ke proyek/PO untuk perhitungan HPP.
@@ -82,8 +87,9 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 ### 5.3 Master Data
 - **Data Pelanggan:** Master pelanggan, kontak PIC, lokasi Maps, layanan, dan aset perangkat terpasang (CMDB ringan).
 - **Inventory & Aset:**
-  - Katalog alat/material, multi-gudang, supplier, PO pembelian, restock & forecast, stock opname, peminjaman alat, dan kartu stok/riwayat mutasi.
-  - Manajemen jenis item custom, pelacakan **Serial Number (SN)**, scanner barcode/QR (`html5-qrcode`), cetak label QR (`qrcode`), impor/ekspor Excel, dan transfer antar gudang.
+  - Katalog alat/material, multi-gudang (dengan lokasi detail **Zone / Rack / Bin**), pelacakan **Batch & Tanggal Kedaluwarsa (Expired)**, supplier, PO pembelian dengan **penerimaan barang parsial (GRN) & retur pembelian**, restock & forecast, stock opname, peminjaman alat, dan kartu stok/riwayat mutasi.
+  - Valuasi persediaan otomatis (**FIFO / LIFO / Moving Average**), perhitungan **penyusutan aset (depreciation)**, serta pencatatan **penghapusan / disposal aset**.
+  - Manajemen jenis item custom, pelacakan **Serial Number (SN)** yang tersinkron otomatis saat transfer gudang dan klaim RMA, scanner barcode/QR (`html5-qrcode`), cetak label QR (`qrcode`), impor/ekspor Excel, dan transfer antar gudang.
 - **Preset Jadwal Rutin:** Template pekerjaan berulang untuk mempercepat penjadwalan.
 - **Dokumen & SOP:** Penyimpanan metadata dan akses referensi SOP perusahaan.
 
@@ -93,7 +99,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 - **Onboarding:** Checklist onboarding/offboarding karyawan.
 - **KPI & Kontrak:** Pemantauan masa berlaku PKWT, sertifikasi teknis (MTCNA/CCNA/K3), dan skor KPI otomatis.
 - **Manajemen Cuti:** Pengajuan, saldo cuti, persetujuan otomatis terintegrasi ke jadwal kerja.
-- **Absensi:** Pencatatan harian tersinkron jadwal, normalizer impor Excel/CSV, geofence, dan rekap bulanan.
+- **Absensi:** Pencatatan harian tersinkron jadwal, normalizer impor Excel/CSV, geofence, rekap bulanan, serta **ekspor PDF Rekapitulasi Absensi Bulanan** berformat tabel rapi lengkap dengan metadata periode dan baris total.
 - **Log Audit:** Pencatatan otomatis aktivitas perubahan data penting di seluruh modul.
 - **Hak Akses (RBAC):** Konfigurasi matriks izin dan penentuan peran pengguna.
 
@@ -107,8 +113,9 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 | **Ketersediaan Offline** | Dukungan **PWA** (`vite-plugin-pwa` + Workbox) untuk caching aset dan indikator status offline. |
 | **Keamanan** | Token Telegram (`TELEGRAM_BOT_TOKEN`) hanya disimpan di server (`server.ts`) dan tidak pernah dikirim ke browser; validasi input ketat pada endpoint proxy; header `x-powered-by` dinonaktifkan; pembatasan ukuran payload JSON (`64kb`). |
 | **Penyimpanan & State Awal** | `localStorage` browser (`src/utils/storage.ts`, skema `v12`) dengan ekspor/impor backup JSON. Seluruh master data & transaksi dimulai kosong (**tanpa data simulasi hardcoded**); tanggal awal mengikuti waktu sistem secara dinamis. |
-| **Kompatibilitas** | Browser modern desktop & mobile (Chrome, Edge, Firefox, Safari) serta dukungan tata letak cetak (`@media print` untuk SPK, matriks jadwal, dan invoice). |
-| **Maintainability** | Arsitektur modular berbasis domain (`src/types/*`, `src/modules/*`) yang terdokumentasi di `ARCHITECTURE.md`. |
+| **Kompatibilitas** | Browser modern desktop & mobile (Chrome, Edge, Firefox, Safari) serta dukungan tata letak cetak (`@media print` untuk SPK, matriks jadwal, laporan, dan invoice). |
+| **UX & Umpan Balik Visual** | Animasi pulse halus dan efek transisi pada lencana status persetujuan (approval) serta indikator tingkat keparahan tiket di seluruh tampilan daftar, plus panduan interaktif kontekstual di dalam aplikasi. |
+| **Maintainability** | Arsitektur modular berbasis domain (`src/types/*`, `src/modules/*`, `src/utils/*Analytics.ts`) yang terdokumentasi di `ARCHITECTURE.md`. |
 
 ---
 

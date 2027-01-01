@@ -8,15 +8,17 @@ Aplikasi web **HRIS & Operasional ISP** berbasis **React 19 + TypeScript + Vite 
 
 ## Fitur Utama
 
-- **Utama:** Ringkasan (Dashboard — halaman awal setelah login), Portal Karyawan, Pusat Persetujuan Berjenjang, Command Palette, Notifikasi.
+- **Utama:** Ringkasan (Dashboard — halaman awal setelah login, lengkap dengan ekspor **PDF Ringkasan Eksekutif**), Portal Karyawan, Pusat Persetujuan Berjenjang, **Panduan Aplikasi Interaktif** (tombol *Panduan* di bar atas), Command Palette, Notifikasi.
 - **Operasional:**
   - Jadwal Kerja (Shift) matriks bulanan & sinkron cuti/libur nasional.
   - Jadwal Pekerjaan (Tabel, Matriks, Kanban, Kalender Bulanan/Mingguan, Pengajuan NOC, Peta Operasional, Heatmap Beban Kerja, Checklist, Foto Bukti & TTD, Cetak SPK).
   - Penjualan & Proyek (**BoQ → Penawaran → PO Pelanggan → SPK → Invoice & Termin → Umur Piutang / AR Aging → Laba Proyek & HPP lengkap**).
-  - Tiket & SLA, PM & BAST Digital, Reimbursement, Pembelian Perangkat (PR), Rekap Payroll, dan Laporan.
+  - Tiket & SLA (dengan animasi indikator severity & transisi status halus), PM & BAST Digital, Reimbursement, Pembelian Perangkat (PR), Rekap Payroll.
+  - **Laporan & Analitik:** Rekap pekerjaan & beban tim, **Analisis Komparatif Tiket SLA & PM per Divisi** (grafik kepatuhan, MTTR vs target, skor komposit), serta **Analisis Tren Absensi & Tingkat Kedisiplinan per Divisi** (tren harian/bulanan, ketepatan waktu, skor disiplin 0–100) — lengkap dengan ekspor **Excel (`.xlsx`)** multi-sheet dan **PDF**.
   - **7 Modul Operasional ISP:** Armada & BBM, Aset POP / ODP, IPAM & VLAN, RMA & Garansi, Kas Operasional, Vendor Upstream, serta K3 & Izin Kerja.
-- **Master Data:** Data Pelanggan (+ aset terpasang / CMDB), Inventory & Aset (multi-gudang, Serial Number, QR Label & Scanner, Stock Opname, PO, Restock, Kartu Stok), Preset Jadwal Rutin, Dokumen & SOP.
-- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan, Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi, Log Audit, dan Hak Akses (RBAC).
+- **Master Data:** Data Pelanggan (+ aset terpasang / CMDB), Inventory & Aset (multi-gudang dengan **Zone / Rack / Bin**, **Batch & Expired**, Serial Number tersinkron saat transfer & RMA, QR Label & Scanner, Stock Opname, PO dengan **penerimaan parsial / GRN & retur**, Restock, Kartu Stok, **valuasi FIFO / LIFO / Moving Average**, serta **penyusutan & disposal aset**), Preset Jadwal Rutin, Dokumen & SOP.
+- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan, Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi (termasuk ekspor **PDF Rekapitulasi Bulanan** berformat tabel dengan metadata & total), Log Audit, dan Hak Akses (RBAC).
+- **UI & Pengalaman Pengguna:** Animasi pulse halus dan transisi hover pada lencana status persetujuan (approval) serta indikator keparahan tiket di seluruh tampilan daftar.
 
 ---
 
@@ -172,7 +174,9 @@ NODE_ENV=production npx tsx server.ts
 ├── server.ts            # Express server, middleware Vite (no-op WS HMR), & proxy Telegram API
 ├── src/
 │   ├── App.tsx          # Shell aplikasi, state utama, routing (default login → Ringkasan) & lazy loading
-│   ├── data/seed.ts     # Skema initial state kosong & default aturan sistem (tanpa data simulasi)
+│   ├── data/
+│   │   ├── seed.ts      # Skema initial state kosong & default aturan sistem (tanpa data simulasi)
+│   │   └── userGuideData.ts # Konten panduan interaktif (peran, 32 modul, alur kerja & FAQ)
 │   ├── types.ts         # Barrel re-export tipe data dari src/types/
 │   ├── types/           # Definisi tipe TypeScript per domain (10 file)
 │   ├── modules/         # Logika hook, helper, tabs, modals & views per domain
@@ -186,8 +190,8 @@ NODE_ENV=production npx tsx server.ts
 │   │   ├── isp-ops/     # 7 modul operasional ISP (lazy loaded)
 │   │   ├── notifications/ # Digest Telegram otomatis
 │   │   └── system/      # Pengumuman, pengaturan & fallback loading modul
-│   ├── components/      # Komponen tampilan & modal aplikasi
-│   └── utils/           # Utilitas penyimpanan localStorage, Excel, PDF, QR, dll.
+│   ├── components/      # Komponen tampilan & modal (termasuk AppGuideModal, ReportsSlaPmSection, ReportsAttendanceSection)
+│   └── utils/           # Utilitas localStorage, Excel, PDF (pdfExport.ts), analitik (slaPmAnalytics.ts, attendanceAnalytics.ts), QR, dll.
 ├── PRD.md               # Product Requirements Document
 ├── ARCHITECTURE.md      # Peta arsitektur modular aplikasi
 ├── install.sh           # Script auto-install (Linux / macOS)

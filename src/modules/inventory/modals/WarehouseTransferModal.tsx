@@ -11,6 +11,8 @@ interface WarehouseTransferModalProps {
   transferDate: string;
   transferNote: string;
   transferError: string;
+  selectedSerials?: string[];
+  onToggleSerial?: (sn: string) => void;
   onChangeTargetWhId: (id: string) => void;
   onChangeQty: (val: string) => void;
   onChangeDate: (val: string) => void;
@@ -28,6 +30,8 @@ export const WarehouseTransferModal: React.FC<WarehouseTransferModalProps> = ({
   transferDate,
   transferNote,
   transferError,
+  selectedSerials = [],
+  onToggleSerial,
   onChangeTargetWhId,
   onChangeQty,
   onChangeDate,
@@ -35,6 +39,9 @@ export const WarehouseTransferModal: React.FC<WarehouseTransferModalProps> = ({
   onSubmit,
   onClose,
 }) => {
+  const transferableSerials = (item.serialUnits ?? []).filter(
+    (u) => u.status === 'Tersedia',
+  );
   return (
     <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
       <form
@@ -54,7 +61,7 @@ export const WarehouseTransferModal: React.FC<WarehouseTransferModalProps> = ({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="space-y-3 p-5 text-xs">
+        <div className="space-y-3 p-5 text-xs max-h-[80vh] overflow-y-auto">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p className="font-bold text-slate-900">{item.name}</p>
             <p className="mt-0.5 text-[11px] text-slate-600">
@@ -99,10 +106,13 @@ export const WarehouseTransferModal: React.FC<WarehouseTransferModalProps> = ({
                 step="any"
                 value={transferQty}
                 onChange={(e) => onChangeQty(e.target.value)}
-                className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
+                disabled={selectedSerials.length > 0}
+                className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
               />
               <p className="mt-0.5 text-[10px] text-slate-500">
-                Isi penuh untuk pindah lokasi seluruh stok.
+                {selectedSerials.length > 0
+                  ? `Mengikuti ${selectedSerials.length} SN terpilih.`
+                  : 'Isi penuh untuk pindah seluruh stok.'}
               </p>
             </div>
             <div>
@@ -115,6 +125,39 @@ export const WarehouseTransferModal: React.FC<WarehouseTransferModalProps> = ({
               />
             </div>
           </div>
+          {transferableSerials.length > 0 && onToggleSerial && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-[#163A6C]">
+                  Pilih Serial Number (Opsional · {selectedSerials.length}/{transferableSerials.length})
+                </span>
+                <span className="text-[10px] text-slate-500">Status Tersedia</span>
+              </div>
+              <div className="max-h-32 overflow-y-auto grid grid-cols-2 gap-1.5">
+                {transferableSerials.map((u) => {
+                  const checked = selectedSerials.includes(u.serialNumber);
+                  return (
+                    <label
+                      key={u.id}
+                      className={`flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10px] cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-[#163A6C] bg-[#163A6C]/10 font-bold text-[#163A6C]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => onToggleSerial(u.serialNumber)}
+                        className="accent-[#163A6C]"
+                      />
+                      <span className="truncate">{u.serialNumber}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div>
             <label className="mb-1 block font-semibold text-slate-700">Catatan</label>
             <input

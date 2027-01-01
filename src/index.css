@@ -93,8 +93,81 @@
   background: #94a3b8;
 }
 
+/* Subtle status pulse & transition utilities for approval and severity indicators */
+@keyframes status-pulse-amber {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.32);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0);
+    opacity: 0.92;
+  }
+}
+
+@keyframes status-pulse-rose {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.36);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 3.5px rgba(225, 29, 72, 0);
+    opacity: 0.92;
+  }
+}
+
+@keyframes status-pulse-orange {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.25);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 2.5px rgba(234, 88, 12, 0);
+    opacity: 0.94;
+  }
+}
+
+.badge-transition {
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, box-shadow 200ms ease, transform 200ms ease, opacity 200ms ease;
+}
+
+.badge-transition:hover {
+  transform: translateY(-0.5px);
+}
+
+.badge-pulse-pending {
+  animation: status-pulse-amber 2.4s ease-in-out infinite;
+}
+
+.badge-pulse-critical {
+  animation: status-pulse-rose 1.85s ease-in-out infinite;
+}
+
+.badge-pulse-high {
+  animation: status-pulse-orange 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge-pulse-pending,
+  .badge-pulse-critical,
+  .badge-pulse-high {
+    animation: none;
+  }
+  .badge-transition,
+  .badge-transition:hover {
+    transition: none;
+    transform: none;
+  }
+}
+
 /* Exact landscape print layout matching spreadsheet output */
 @media print {
+  .badge-pulse-pending,
+  .badge-pulse-critical,
+  .badge-pulse-high {
+    animation: none !important;
+    box-shadow: none !important;
+  }
   @page {
     size: landscape;
     margin: 8mm;

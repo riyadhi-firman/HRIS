@@ -394,8 +394,13 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                           </td>
                           <td className="border border-slate-200 px-2.5 py-2.5 text-center">
                             <span
-                              className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[req.status]}`}
+                              className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[req.status]} ${
+                                req.status === 'Menunggu' ? 'badge-pulse-pending' : ''
+                              }`}
                             >
+                              {req.status === 'Menunggu' && (
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                              )}
                               {req.status}
                             </span>
                             <div className="flex justify-center">
@@ -620,8 +625,13 @@ export const OvertimeSwapView: React.FC<OvertimeSwapViewProps> = ({
                           </td>
                           <td className="border border-slate-200 px-2.5 py-2.5 text-center">
                             <span
-                              className={`inline-block rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[sw.status]}`}
+                              className={`badge-transition inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[sw.status]} ${
+                                sw.status === 'Menunggu' ? 'badge-pulse-pending' : ''
+                              }`}
                             >
+                              {sw.status === 'Menunggu' && (
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+                              )}
                               {sw.status}
                             </span>
                             <div className="flex justify-center">

@@ -13,7 +13,37 @@ export interface SerializedUnit {
   location?: string;
   sourcePoNumber?: string;
   receivedAt?: string;
+  batchNumber?: string;
+  expiryDate?: string; // YYYY-MM-DD
   note?: string;
+}
+
+export interface BatchLotRecord {
+  id: string;
+  batchNumber: string;
+  qty: number;
+  expiryDate?: string; // YYYY-MM-DD
+  receivedDate?: string; // YYYY-MM-DD
+  sourcePoNumber?: string;
+  unitCost?: number;
+  note?: string;
+}
+
+export type AssetDisposalMethod =
+  | 'Dijual'
+  | 'Dihapusbukukan'
+  | 'Rusak Total'
+  | 'Hilang'
+  | 'Hibah';
+
+export interface FixedAssetDisposal {
+  date: string; // YYYY-MM-DD
+  method: AssetDisposalMethod;
+  proceedsAmount?: number;
+  bookValueAtDisposal?: number;
+  reason: string;
+  disposedBy: string;
+  recordedAt: string;
 }
 
 export interface ToolMaterialItem {
@@ -32,8 +62,22 @@ export interface ToolMaterialItem {
   warehouseId?: string;
   condition?: ToolCondition;
   location?: string;
+  // Structured rack/bin location
+  rackZone?: string;
+  rackCode?: string;
+  binCode?: string;
+  // Batch / Lot & Expiry tracking
+  batches?: BatchLotRecord[];
+  // Service & calibration
   lastCalibrationDate?: string; // YYYY-MM-DD
   nextServiceDate?: string; // YYYY-MM-DD
+  // Fixed asset accounting
+  purchaseDate?: string; // YYYY-MM-DD
+  purchasePrice?: number; // Historical acquisition cost per unit
+  usefulLifeMonths?: number;
+  residualValue?: number; // Salvage value per unit
+  assignedEmployeeId?: string;
+  disposal?: FixedAssetDisposal;
 }
 
 export interface Warehouse {
@@ -56,7 +100,12 @@ export interface Supplier {
   note: string;
 }
 
-export type PurchaseOrderStatus = 'Draft' | 'Dipesan' | 'Diterima' | 'Dibatalkan';
+export type PurchaseOrderStatus =
+  | 'Draft'
+  | 'Dipesan'
+  | 'Diterima Sebagian'
+  | 'Diterima'
+  | 'Dibatalkan';
 
 export interface PurchaseOrderItem {
   itemId: string;
@@ -64,8 +113,53 @@ export interface PurchaseOrderItem {
   itemName: string;
   unit: string;
   qty: number;
+  receivedQty?: number;
+  returnedQty?: number;
   unitPrice: number;
   serialNumbers?: string[];
+}
+
+export interface GoodsReceiptLine {
+  lineIndex: number;
+  itemId: string;
+  itemName: string;
+  qtyReceived: number;
+  unitPrice: number;
+  serialNumbers?: string[];
+  batchNumber?: string;
+  expiryDate?: string; // YYYY-MM-DD
+}
+
+export interface GoodsReceiptRecord {
+  id: string;
+  grnNumber: string;
+  date: string; // YYYY-MM-DD
+  receivedBy: string;
+  deliveryNoteNo?: string;
+  note?: string;
+  lines: GoodsReceiptLine[];
+  createdAt: string;
+}
+
+export interface PurchaseReturnLine {
+  lineIndex: number;
+  itemId: string;
+  itemName: string;
+  qtyReturned: number;
+  unitPrice: number;
+  serialNumbers?: string[];
+  reason: string;
+}
+
+export interface PurchaseReturnRecord {
+  id: string;
+  returnNumber: string;
+  date: string; // YYYY-MM-DD
+  returnedBy: string;
+  note?: string;
+  totalRefundAmount: number;
+  lines: PurchaseReturnLine[];
+  createdAt: string;
 }
 
 export interface PurchaseOrder {
@@ -81,6 +175,8 @@ export interface PurchaseOrder {
   totalAmount: number;
   note: string;
   receivedAt?: string;
+  receipts?: GoodsReceiptRecord[];
+  returns?: PurchaseReturnRecord[];
   createdAt: string;
   approvalSteps?: ApprovalStepRecord[];
   currentApprovalLevel?: number;
@@ -260,6 +356,8 @@ export interface StockMovement {
   type: StockMovementType;
   qtyChange: number; // positive = masuk, negative = keluar
   stockAfter: number;
+  unitCost?: number;
+  batchNumber?: string;
   source: string; // e.g., 'Pemakaian Pekerjaan', 'Pengembalian', 'Restock', 'Penyesuaian', 'Stok Awal'
   note: string;
   taskId?: string;

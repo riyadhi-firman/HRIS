@@ -1436,6 +1436,9 @@ export interface ExportAttendanceMonthlyRecapPdfParams {
   lateTolerance: number;
   divisionMap: Map<string, Division>;
   rows: AttendanceMonthlyRecapRow[];
+  totalDaysInMonth?: number;
+  holidayCount?: number;
+  actorName?: string;
 }
 
 export function exportAttendanceMonthlyRecapPdf({
@@ -1446,16 +1449,29 @@ export function exportAttendanceMonthlyRecapPdf({
   lateTolerance,
   divisionMap,
   rows,
+  totalDaysInMonth,
+  holidayCount,
+  actorName,
 }: ExportAttendanceMonthlyRecapPdfParams): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const marginX = 10;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const usableWidth = pageWidth - marginX * 2;
   const monthLabel = `${MONTH_NAMES_TITLE_ID[monthIndex]} ${year}`;
   const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
 
-  const startY = drawAttendancePdfHeader(
+  const subtitleParts = [
+    `Divisi: ${divisionLabel}`,
+    `${rows.length} karyawan`,
+    totalDaysInMonth ? `${totalDaysInMonth} hari` : '',
+    typeof holidayCount === 'number' && holidayCount > 0 ? `${holidayCount} libur nasional` : '',
+  ].filter(Boolean);
+
+  let cursorY = drawAttendancePdfHeader(
     doc,
-    `REKAP ABSENSI BULANAN — ${monthLabel.toUpperCase()}`,
-    `Divisi: ${divisionLabel}  ·  ${rows.length} karyawan`,
+    `REKAPITULASI ABSENSI BULANAN — ${monthLabel.toUpperCase()}`,
+    subtitleParts.join('  ·  '),
     companyName,
     `Toleransi Telat: ${lateTolerance} menit`,
   );
@@ -1472,9 +1488,35 @@ export function exportAttendanceMonthlyRecapPdf({
     lateMin: 0,
   };
 
+  type DivisionAgg = {
+    name: string;
+    employees: number;
+    Hadir: number;
+    Terlambat: number;
+    Sakit: number;
+    Izin: number;
+    Cuti: number;
+    Alpha: number;
+    Libur: number;
+    workMin: number;
+    lateMin: number;
+  };
+  const divisionAggMap = new Map<string, DivisionAgg>();
+
+  const formatWorkDurationPdf = (mins: number): string =>
+    mins > 0 ? formatDurationShort(mins) : '-';
+
   const body: RowInput[] =
     rows.length === 0
-      ? [[{ content: 'Tidak ada data absensi pada periode ini.', colSpan: 14, styles: { halign: 'center', textColor: MUTED } }]]
+      ? [
+          [
+            {
+              content: 'Tidak ada data absensi pada periode ini.',
+              colSpan: 14,
+              styles: { halign: 'center', textColor: MUTED, cellPadding: 8 },
+            },
+          ],
+        ]
       : rows.map(({ emp, counts, totalWorkMinutes, totalLateMinutes, pct }, idx) => {
           totals.Hadir += counts.Hadir;
           totals.Terlambat += counts.Terlambat;
@@ -1486,40 +1528,185 @@ export function exportAttendanceMonthlyRecapPdf({
           totals.workMin += totalWorkMinutes;
           totals.lateMin += totalLateMinutes;
 
+          const divName = divisionMap.get(emp.divisionId)?.name ?? 'Tanpa Divisi';
+          const divKey = emp.divisionId || '__none__';
+          const agg = divisionAggMap.get(divKey) ?? {
+            name: divName,
+            employees: 0,
+            Hadir: 0,
+            Terlambat: 0,
+            Sakit: 0,
+            Izin: 0,
+            Cuti: 0,
+            Alpha: 0,
+            Libur: 0,
+            workMin: 0,
+            lateMin: 0,
+          };
+          agg.employees += 1;
+          agg.Hadir += counts.Hadir;
+          agg.Terlambat += counts.Terlambat;
+          agg.Sakit += counts.Sakit;
+          agg.Izin += counts.Izin;
+          agg.Cuti += counts.Cuti;
+          agg.Alpha += counts.Alpha;
+          agg.Libur += counts.Libur;
+          agg.workMin += totalWorkMinutes;
+          agg.lateMin += totalLateMinutes;
+          divisionAggMap.set(divKey, agg);
+
+          const pctBg: [number, number, number] | undefined =
+            pct === null
+              ? undefined
+              : pct >= 90
+                ? [236, 253, 245]
+                : pct >= 75
+                  ? [255, 251, 235]
+                  : [255, 241, 242];
+          const pctFg: [number, number, number] =
+            pct === null
+              ? MUTED
+              : pct >= 90
+                ? [4, 120, 87]
+                : pct >= 75
+                  ? [180, 83, 9]
+                  : [190, 18, 60];
+
           return [
-            { content: String(idx + 1), styles: { halign: 'center' } },
-            emp.nik || '-',
-            emp.name,
-            divisionMap.get(emp.divisionId)?.name ?? '-',
-            { content: String(counts.Hadir), styles: { halign: 'center', fontStyle: counts.Hadir > 0 ? 'bold' : 'normal', textColor: counts.Hadir > 0 ? [4, 120, 87] : MUTED } },
-            { content: String(counts.Terlambat), styles: { halign: 'center', textColor: counts.Terlambat > 0 ? [180, 83, 9] : MUTED } },
-            { content: String(counts.Sakit), styles: { halign: 'center', textColor: counts.Sakit > 0 ? [109, 40, 217] : MUTED } },
-            { content: String(counts.Izin), styles: { halign: 'center', textColor: counts.Izin > 0 ? [15, 118, 110] : MUTED } },
-            { content: String(counts.Cuti), styles: { halign: 'center', textColor: counts.Cuti > 0 ? [194, 65, 12] : MUTED } },
-            { content: String(counts.Alpha), styles: { halign: 'center', fontStyle: counts.Alpha > 0 ? 'bold' : 'normal', textColor: counts.Alpha > 0 ? [190, 18, 60] : MUTED } },
-            { content: String(counts.Libur), styles: { halign: 'center', textColor: [71, 85, 105] } },
-            { content: formatDurationShort(totalWorkMinutes), styles: { halign: 'right' } },
-            { content: totalLateMinutes > 0 ? `${totalLateMinutes} mnt` : '-', styles: { halign: 'right', textColor: totalLateMinutes > 0 ? [180, 83, 9] : MUTED } },
+            { content: String(idx + 1), styles: { halign: 'center', textColor: MUTED } },
+            { content: emp.nik || '-', styles: { font: 'courier', fontSize: 7 } },
+            { content: emp.name, styles: { fontStyle: 'bold' } },
+            divName,
+            {
+              content: String(counts.Hadir),
+              styles: {
+                halign: 'center',
+                fontStyle: counts.Hadir > 0 ? 'bold' : 'normal',
+                textColor: counts.Hadir > 0 ? [4, 120, 87] : MUTED,
+              },
+            },
+            {
+              content: String(counts.Terlambat),
+              styles: {
+                halign: 'center',
+                fontStyle: counts.Terlambat > 0 ? 'bold' : 'normal',
+                textColor: counts.Terlambat > 0 ? [180, 83, 9] : MUTED,
+              },
+            },
+            {
+              content: String(counts.Sakit),
+              styles: {
+                halign: 'center',
+                textColor: counts.Sakit > 0 ? [109, 40, 217] : MUTED,
+              },
+            },
+            {
+              content: String(counts.Izin),
+              styles: {
+                halign: 'center',
+                textColor: counts.Izin > 0 ? [15, 118, 110] : MUTED,
+              },
+            },
+            {
+              content: String(counts.Cuti),
+              styles: {
+                halign: 'center',
+                textColor: counts.Cuti > 0 ? [194, 65, 12] : MUTED,
+              },
+            },
+            {
+              content: String(counts.Alpha),
+              styles: {
+                halign: 'center',
+                fontStyle: counts.Alpha > 0 ? 'bold' : 'normal',
+                fillColor: counts.Alpha > 0 ? [255, 241, 242] : undefined,
+                textColor: counts.Alpha > 0 ? [190, 18, 60] : MUTED,
+              },
+            },
+            {
+              content: String(counts.Libur),
+              styles: { halign: 'center', textColor: [71, 85, 105] },
+            },
+            { content: formatWorkDurationPdf(totalWorkMinutes), styles: { halign: 'right' } },
+            {
+              content: totalLateMinutes > 0 ? `${totalLateMinutes} mnt` : '-',
+              styles: {
+                halign: 'right',
+                fontStyle: totalLateMinutes > 0 ? 'bold' : 'normal',
+                textColor: totalLateMinutes > 0 ? [180, 83, 9] : MUTED,
+              },
+            },
             {
               content: pct === null ? '-' : `${pct}%`,
               styles: {
                 halign: 'right',
                 fontStyle: 'bold',
-                textColor: pct === null ? MUTED : pct >= 90 ? [4, 120, 87] : pct >= 75 ? [180, 83, 9] : [190, 18, 60],
+                fillColor: pctBg,
+                textColor: pctFg,
               },
             },
           ];
         });
 
   const totalLogged = totals.Hadir + totals.Terlambat + totals.Alpha;
-  const avgPct =
-    totalLogged > 0
-      ? `${Math.round(((totals.Hadir + totals.Terlambat) / totalLogged) * 100)}%`
-      : '-';
+  const avgPctValue =
+    totalLogged > 0 ? Math.round(((totals.Hadir + totals.Terlambat) / totalLogged) * 100) : null;
+  const avgPct = avgPctValue === null ? '-' : `${avgPctValue}%`;
 
+  // KPI summary cards strip
+  const kpis: Array<{ label: string; value: string; color: [number, number, number] }> = [
+    { label: 'Karyawan', value: String(rows.length), color: NAVY },
+    { label: 'Total Hadir', value: String(totals.Hadir), color: [4, 120, 87] },
+    { label: 'Terlambat', value: String(totals.Terlambat), color: [180, 83, 9] },
+    { label: 'Sakit / Izin', value: `${totals.Sakit} / ${totals.Izin}`, color: [109, 40, 217] },
+    { label: 'Cuti', value: String(totals.Cuti), color: [194, 65, 12] },
+    { label: 'Alpha', value: String(totals.Alpha), color: [190, 18, 60] },
+    { label: 'Total Jam Kerja', value: formatWorkDurationPdf(totals.workMin), color: NAVY },
+    {
+      label: 'Total Telat',
+      value: totals.lateMin > 0 ? `${totals.lateMin} mnt` : '-',
+      color: totals.lateMin > 0 ? [180, 83, 9] : MUTED,
+    },
+    {
+      label: 'Rata-rata % Hadir',
+      value: avgPct,
+      color:
+        avgPctValue === null
+          ? MUTED
+          : avgPctValue >= 90
+            ? [4, 120, 87]
+            : avgPctValue >= 75
+              ? [180, 83, 9]
+              : [190, 18, 60],
+    },
+  ];
+  const gap = 2;
+  const cardW = (usableWidth - gap * (kpis.length - 1)) / kpis.length;
+  kpis.forEach((kpi, idx) => {
+    const x = marginX + idx * (cardW + gap);
+    doc.setFillColor(...SLATE_BG);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(x, cursorY, cardW, 12.5, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6);
+    doc.setTextColor(...MUTED);
+    doc.text(kpi.label.toUpperCase(), x + cardW / 2, cursorY + 4.3, { align: 'center' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...kpi.color);
+    doc.text(kpi.value, x + cardW / 2, cursorY + 9.9, { align: 'center' });
+  });
+  cursorY += 16.5;
+
+  // Main monthly recapitulation table
   autoTable(doc, {
-    startY,
-    margin: { left: marginX, right: marginX, bottom: 14 },
+    startY: cursorY,
+    margin: { left: marginX, right: marginX, top: 12, bottom: 15 },
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
     head: [
       [
         'No',
@@ -1543,78 +1730,229 @@ export function exportAttendanceMonthlyRecapPdf({
       rows.length > 0
         ? [
             [
-              { content: 'TOTAL', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: 'TOTAL KESELURUHAN', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
               { content: String(totals.Hadir), styles: { halign: 'center', fontStyle: 'bold' } },
               { content: String(totals.Terlambat), styles: { halign: 'center', fontStyle: 'bold' } },
               { content: String(totals.Sakit), styles: { halign: 'center', fontStyle: 'bold' } },
               { content: String(totals.Izin), styles: { halign: 'center', fontStyle: 'bold' } },
               { content: String(totals.Cuti), styles: { halign: 'center', fontStyle: 'bold' } },
-              { content: String(totals.Alpha), styles: { halign: 'center', fontStyle: 'bold' } },
+              {
+                content: String(totals.Alpha),
+                styles: {
+                  halign: 'center',
+                  fontStyle: 'bold',
+                  textColor: totals.Alpha > 0 ? [190, 18, 60] : NAVY,
+                },
+              },
               { content: String(totals.Libur), styles: { halign: 'center', fontStyle: 'bold' } },
-              { content: formatDurationShort(totals.workMin), styles: { halign: 'right', fontStyle: 'bold' } },
-              { content: totals.lateMin > 0 ? `${totals.lateMin} mnt` : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: formatWorkDurationPdf(totals.workMin), styles: { halign: 'right', fontStyle: 'bold' } },
+              {
+                content: totals.lateMin > 0 ? `${totals.lateMin} mnt` : '-',
+                styles: { halign: 'right', fontStyle: 'bold' },
+              },
               { content: avgPct, styles: { halign: 'right', fontStyle: 'bold' } },
             ],
           ]
         : undefined,
     theme: 'grid',
     styles: {
-      fontSize: 7.6,
-      cellPadding: 2.3,
+      fontSize: 7.5,
+      cellPadding: 2.1,
       lineColor: [226, 232, 240],
       lineWidth: 0.2,
       textColor: BLACK,
       valign: 'middle',
+      overflow: 'linebreak',
     },
     headStyles: {
       fillColor: NAVY,
       textColor: WHITE,
-      fontSize: 7.5,
+      fontSize: 7.3,
       fontStyle: 'bold',
       halign: 'center',
-      cellPadding: 2.5,
+      cellPadding: 2.4,
+      lineColor: [15, 42, 80],
+      lineWidth: 0.25,
     },
     footStyles: {
-      fillColor: [241, 245, 249],
+      fillColor: [239, 246, 255],
       textColor: NAVY,
-      fontSize: 7.6,
-      lineColor: [203, 213, 225],
+      fontSize: 7.5,
+      lineColor: [191, 219, 254],
       lineWidth: 0.3,
+      cellPadding: 2.3,
     },
     alternateRowStyles: { fillColor: [250, 251, 253] },
     columnStyles: {
-      0: { cellWidth: 10 },
-      1: { cellWidth: 24 },
+      0: { cellWidth: 9 },
+      1: { cellWidth: 22 },
       2: { cellWidth: 'auto' },
-      3: { cellWidth: 42 },
-      4: { cellWidth: 14 },
-      5: { cellWidth: 14 },
-      6: { cellWidth: 14 },
-      7: { cellWidth: 14 },
-      8: { cellWidth: 14 },
-      9: { cellWidth: 14 },
-      10: { cellWidth: 14 },
-      11: { cellWidth: 22 },
-      12: { cellWidth: 22 },
-      13: { cellWidth: 18 },
+      3: { cellWidth: 38 },
+      4: { cellWidth: 13 },
+      5: { cellWidth: 13 },
+      6: { cellWidth: 12.5 },
+      7: { cellWidth: 12.5 },
+      8: { cellWidth: 12.5 },
+      9: { cellWidth: 12.5 },
+      10: { cellWidth: 12.5 },
+      11: { cellWidth: 21 },
+      12: { cellWidth: 20 },
+      13: { cellWidth: 17 },
     },
   });
 
-  const afterY = getDocMeta(doc).finalY + 5;
-  if (afterY < doc.internal.pageSize.getHeight() - 16) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7);
-    doc.setTextColor(...MUTED);
-    doc.text(
-      'Catatan: Persentase kehadiran dihitung dari (Hadir + Terlambat) ÷ (Hadir + Terlambat + Alpha).',
-      marginX,
-      afterY,
-    );
+  let afterY = getDocMeta(doc).finalY + 6;
+
+  // Compact Division Recap Table when more than one division is represented
+  const divisionAggList = Array.from(divisionAggMap.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, 'id'),
+  );
+  if (divisionAggList.length > 1) {
+    const estHeight = 14 + divisionAggList.length * 6.5;
+    if (afterY + estHeight > pageHeight - 18) {
+      doc.addPage();
+      afterY = 14;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...NAVY);
+    doc.text('Ringkasan per Divisi', marginX, afterY);
+
+    const divBody: RowInput[] = divisionAggList.map((d, i) => {
+      const logged = d.Hadir + d.Terlambat + d.Alpha;
+      const dPct = logged > 0 ? Math.round(((d.Hadir + d.Terlambat) / logged) * 100) : null;
+      return [
+        { content: String(i + 1), styles: { halign: 'center', textColor: MUTED } },
+        { content: d.name, styles: { fontStyle: 'bold' } },
+        { content: String(d.employees), styles: { halign: 'center' } },
+        { content: String(d.Hadir), styles: { halign: 'center', textColor: d.Hadir > 0 ? [4, 120, 87] : MUTED } },
+        { content: String(d.Terlambat), styles: { halign: 'center', textColor: d.Terlambat > 0 ? [180, 83, 9] : MUTED } },
+        { content: String(d.Sakit), styles: { halign: 'center', textColor: d.Sakit > 0 ? [109, 40, 217] : MUTED } },
+        { content: String(d.Izin), styles: { halign: 'center', textColor: d.Izin > 0 ? [15, 118, 110] : MUTED } },
+        { content: String(d.Cuti), styles: { halign: 'center', textColor: d.Cuti > 0 ? [194, 65, 12] : MUTED } },
+        { content: String(d.Alpha), styles: { halign: 'center', fontStyle: d.Alpha > 0 ? 'bold' : 'normal', textColor: d.Alpha > 0 ? [190, 18, 60] : MUTED } },
+        { content: String(d.Libur), styles: { halign: 'center', textColor: [71, 85, 105] } },
+        { content: formatWorkDurationPdf(d.workMin), styles: { halign: 'right' } },
+        { content: d.lateMin > 0 ? `${d.lateMin} mnt` : '-', styles: { halign: 'right', textColor: d.lateMin > 0 ? [180, 83, 9] : MUTED } },
+        {
+          content: dPct === null ? '-' : `${dPct}%`,
+          styles: {
+            halign: 'right',
+            fontStyle: 'bold',
+            textColor: dPct === null ? MUTED : dPct >= 90 ? [4, 120, 87] : dPct >= 75 ? [180, 83, 9] : [190, 18, 60],
+          },
+        },
+      ];
+    });
+
+    autoTable(doc, {
+      startY: afterY + 2.5,
+      margin: { left: marginX, right: marginX, bottom: 15 },
+      head: [
+        [
+          'No',
+          'Nama Divisi',
+          'Jml',
+          'Hadir',
+          'Telat',
+          'Sakit',
+          'Izin',
+          'Cuti',
+          'Alpha',
+          'Libur',
+          'Total Jam',
+          'Total Telat',
+          '% Hadir',
+        ],
+      ],
+      body: divBody,
+      theme: 'grid',
+      styles: {
+        fontSize: 7.2,
+        cellPadding: 1.8,
+        lineColor: [226, 232, 240],
+        lineWidth: 0.2,
+        textColor: BLACK,
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [51, 65, 85],
+        textColor: WHITE,
+        fontSize: 7,
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      alternateRowStyles: { fillColor: [250, 251, 253] },
+      columnStyles: {
+        0: { cellWidth: 9 },
+        1: { cellWidth: 'auto' },
+        2: { cellWidth: 14 },
+        3: { cellWidth: 14 },
+        4: { cellWidth: 14 },
+        5: { cellWidth: 14 },
+        6: { cellWidth: 14 },
+        7: { cellWidth: 14 },
+        8: { cellWidth: 14 },
+        9: { cellWidth: 14 },
+        10: { cellWidth: 22 },
+        11: { cellWidth: 22 },
+        12: { cellWidth: 18 },
+      },
+    });
+
+    afterY = getDocMeta(doc).finalY + 5;
+  }
+
+  // Note line
+  if (afterY + 6 > pageHeight - 14) {
+    doc.addPage();
+    afterY = 14;
+  }
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(6.8);
+  doc.setTextColor(...MUTED);
+  doc.text(
+    'Catatan: Persentase kehadiran = (Hadir + Terlambat) ÷ (Hadir + Terlambat + Alpha). Durasi kerja dan keterlambatan dihitung dari log absensi harian berdasarkan toleransi yang berlaku.',
+    marginX,
+    afterY,
+    { maxWidth: usableWidth },
+  );
+  afterY += 8;
+
+  // Print-ready signature block
+  if (rows.length > 0) {
+    if (afterY + 28 > pageHeight - 13) {
+      doc.addPage();
+      afterY = 16;
+    }
+    const sigCols = [
+      { label: 'Dibuat Oleh,', name: actorName || 'Admin / HRD', role: 'HRD & Personalia', x: marginX + 42 },
+      { label: 'Diperiksa Oleh,', name: '_______________________', role: 'Manajer Operasional', x: pageWidth / 2 },
+      { label: 'Mengetahui,', name: '_______________________', role: companyName || 'Pimpinan Perusahaan', x: pageWidth - marginX - 42 },
+    ];
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...BLACK);
+    sigCols.forEach((col) => {
+      doc.text(col.label, col.x, afterY, { align: 'center' });
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.25);
+      doc.line(col.x - 24, afterY + 17, col.x + 24, afterY + 17);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.setTextColor(...BLACK);
+      doc.text(col.name, col.x, afterY + 21, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.7);
+      doc.setTextColor(...MUTED);
+      doc.text(col.role, col.x, afterY + 24.5, { align: 'center' });
+    });
   }
 
   drawPdfPageFooters(
     doc,
-    `${companyName || 'NetKerja'} · Rekap Absensi Bulanan (${monthLabel})`,
+    `${companyName || 'NetKerja'} · Rekapitulasi Absensi Bulanan (${monthLabel})`,
     marginX,
   );
   doc.save(`rekap-absensi-bulanan-${monthKey}.pdf`);
@@ -1790,6 +2128,1295 @@ export function exportAttendanceMatrixPdf({
     marginX,
   );
   doc.save(`matriks-absensi-${monthKey}.pdf`);
+}
+
+export interface ExecutiveDivisionSummaryRow {
+  divisionName: string;
+  activeEmployees: number;
+  hadir14d: number;
+  terlambat14d: number;
+  alpha14d: number;
+  lateMinutes14d: number;
+  approvedOvertimeHours: number;
+  activeTasks: number;
+}
+
+export interface ExecutiveTaskRow {
+  date: string;
+  category?: string;
+  title: string;
+  customerName?: string;
+  teamNames: string;
+  toolsText?: string;
+  status: WorkTaskStatus;
+}
+
+export interface ExecutiveStockAlertRow {
+  code?: string;
+  name: string;
+  type: string;
+  stock: number;
+  minStock: number;
+  unit: string;
+  statusLabel: 'Habis' | 'Menipis';
+}
+
+export interface ExecutiveLeaveRow {
+  employeeName: string;
+  divisionName: string;
+  type: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+}
+
+export interface ExecutiveConflictRow {
+  date: string;
+  employeeName: string;
+  taskTitle: string;
+  reasons: string;
+}
+
+export interface ExecutiveOverdueLoanRow {
+  itemName: string;
+  qty: number;
+  unit: string;
+  borrowerName: string;
+  dueDate: string;
+}
+
+export interface ExportExecutiveDashboardPdfParams {
+  companyName: string;
+  actorName?: string;
+  todayISO: string;
+  tomorrowISO: string;
+  activeEmployeeCount: number;
+  totalDivisions: number;
+  totalTasks: number;
+  taskStatusCounts: Array<{ label: string; count: number; color: [number, number, number] }>;
+  opsAlerts: {
+    openTickets: number;
+    criticalTickets: number;
+    expiringContracts: number;
+    expiringCerts: number;
+    toolServiceDue: number;
+  };
+  divisionSummaries: ExecutiveDivisionSummaryRow[];
+  overdueTasks: ExecutiveTaskRow[];
+  todayTasks: ExecutiveTaskRow[];
+  tomorrowTasks: ExecutiveTaskRow[];
+  alertTools: ExecutiveStockAlertRow[];
+  pendingLeaves: ExecutiveLeaveRow[];
+  conflicts: ExecutiveConflictRow[];
+  overdueLoans: ExecutiveOverdueLoanRow[];
+  attendanceAnchorLabel: string;
+}
+
+export function exportExecutiveDashboardPdf({
+  companyName,
+  actorName,
+  todayISO,
+  tomorrowISO,
+  activeEmployeeCount,
+  totalDivisions,
+  totalTasks,
+  taskStatusCounts,
+  opsAlerts,
+  divisionSummaries,
+  overdueTasks,
+  todayTasks,
+  tomorrowTasks,
+  alertTools,
+  pendingLeaves,
+  conflicts,
+  overdueLoans,
+  attendanceAnchorLabel,
+}: ExportExecutiveDashboardPdfParams): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const marginX = 10;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const usableWidth = pageWidth - marginX * 2;
+
+  let cursorY = drawAttendancePdfHeader(
+    doc,
+    'RINGKASAN EKSEKUTIF DASHBOARD',
+    `Tanggal: ${formatDisplayDateID(todayISO)}  ·  ${activeEmployeeCount} karyawan aktif  ·  ${totalDivisions} divisi  ·  ${totalTasks} total SPK/tugas`,
+    companyName,
+    `Periode: ${formatDisplayDateID(todayISO)}`,
+  );
+
+  const ensureSpace = (neededMm: number): void => {
+    if (cursorY + neededMm > pageHeight - 15) {
+      doc.addPage();
+      cursorY = 13;
+    }
+  };
+
+  const drawSectionHeading = (numLabel: string, title: string, rightMeta?: string): void => {
+    ensureSpace(16);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(...NAVY);
+    doc.text(`${numLabel}. ${title}`, marginX, cursorY);
+    if (rightMeta) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      doc.setTextColor(...MUTED);
+      doc.text(rightMeta, pageWidth - marginX, cursorY, { align: 'right' });
+    }
+    cursorY += 2.2;
+  };
+
+  // KPI strip
+  const kpis: Array<{
+    label: string;
+    value: string;
+    sub: string;
+    color: [number, number, number];
+    border: [number, number, number];
+  }> = [
+    {
+      label: 'Karyawan Aktif',
+      value: String(activeEmployeeCount),
+      sub: `${totalDivisions} divisi`,
+      color: NAVY,
+      border: [203, 213, 225],
+    },
+    {
+      label: 'SPK Terlambat',
+      value: String(overdueTasks.length),
+      sub: 'Lewat batas jadwal',
+      color: overdueTasks.length > 0 ? [190, 18, 60] : [4, 120, 87],
+      border: overdueTasks.length > 0 ? [253, 164, 175] : [203, 213, 225],
+    },
+    {
+      label: 'Tugas Hari Ini',
+      value: String(todayTasks.length),
+      sub: formatDisplayDateID(todayISO),
+      color: [29, 78, 216],
+      border: [191, 219, 254],
+    },
+    {
+      label: 'Tugas Besok',
+      value: String(tomorrowTasks.length),
+      sub: formatDisplayDateID(tomorrowISO),
+      color: [51, 65, 85],
+      border: [203, 213, 225],
+    },
+    {
+      label: 'Tiket Terbuka',
+      value: String(opsAlerts.openTickets),
+      sub: opsAlerts.criticalTickets > 0 ? `${opsAlerts.criticalTickets} P1/P2 kritis` : 'Pantau SLA',
+      color: opsAlerts.openTickets > 0 ? [190, 18, 60] : [4, 120, 87],
+      border: opsAlerts.openTickets > 0 ? [253, 164, 175] : [203, 213, 225],
+    },
+    {
+      label: 'Stok Perlu Dicek',
+      value: String(alertTools.length),
+      sub: 'Menipis / habis',
+      color: alertTools.length > 0 ? [180, 83, 9] : [4, 120, 87],
+      border: alertTools.length > 0 ? [252, 211, 77] : [203, 213, 225],
+    },
+    {
+      label: 'Cuti Menunggu',
+      value: String(pendingLeaves.length),
+      sub: 'Perlu persetujuan',
+      color: pendingLeaves.length > 0 ? [67, 56, 202] : [4, 120, 87],
+      border: pendingLeaves.length > 0 ? [199, 210, 254] : [203, 213, 225],
+    },
+  ];
+  const kpiGap = 2.2;
+  const kpiW = (usableWidth - kpiGap * (kpis.length - 1)) / kpis.length;
+  kpis.forEach((k, idx) => {
+    const x = marginX + idx * (kpiW + kpiGap);
+    doc.setFillColor(...SLATE_BG);
+    doc.setDrawColor(...k.border);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x, cursorY, kpiW, 15.5, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.7);
+    doc.setTextColor(...MUTED);
+    doc.text(k.label.toUpperCase(), x + 3, cursorY + 4.4);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(...k.color);
+    doc.text(k.value, x + 3, cursorY + 10.6);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.6);
+    doc.setTextColor(...MUTED);
+    doc.text(k.sub, x + 3, cursorY + 13.9, { maxWidth: kpiW - 5 });
+  });
+  cursorY += 20;
+
+  // Section 1 & 2 side by side: Task Completion Status + Operational & Compliance Alerts
+  const halfGap = 5;
+  const halfW = (usableWidth - halfGap) / 2;
+  const blockStartY = cursorY;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(...NAVY);
+  doc.text('1. Status Penyelesaian SPK / Tugas', marginX, blockStartY);
+  doc.text('2. Indikator Kepatuhan & Alert Operasional', marginX + halfW + halfGap, blockStartY);
+
+  const taskStatusBody: RowInput[] = taskStatusCounts.map((s) => {
+    const pct = totalTasks > 0 ? Math.round((s.count / totalTasks) * 100) : 0;
+    return [
+      { content: s.label, styles: { fontStyle: 'bold', textColor: s.color } },
+      { content: String(s.count), styles: { halign: 'center', fontStyle: 'bold' } },
+      { content: `${pct}%`, styles: { halign: 'right' } },
+    ];
+  });
+  autoTable(doc, {
+    startY: blockStartY + 2.2,
+    margin: { left: marginX, right: pageWidth - marginX - halfW, bottom: 15 },
+    head: [['Status Tugas', 'Jumlah', 'Porsi']],
+    body: taskStatusBody,
+    foot: [
+      [
+        { content: 'TOTAL SPK / TUGAS', styles: { fontStyle: 'bold' } },
+        { content: String(totalTasks), styles: { halign: 'center', fontStyle: 'bold' } },
+        { content: totalTasks > 0 ? '100%' : '0%', styles: { halign: 'right', fontStyle: 'bold' } },
+      ],
+    ],
+    theme: 'grid',
+    styles: {
+      fontSize: 7.3,
+      cellPadding: 1.9,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+    },
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 7.2, halign: 'center' },
+    footStyles: { fillColor: [239, 246, 255], textColor: NAVY, fontSize: 7.3 },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 'auto' },
+      1: { cellWidth: 24 },
+      2: { cellWidth: 24 },
+    },
+  });
+  const leftEndY = getDocMeta(doc).finalY;
+
+  const alertRows: Array<{ label: string; count: number; status: string; critical?: boolean }> = [
+    {
+      label: 'Tiket Gangguan Terbuka (SLA)',
+      count: opsAlerts.openTickets,
+      status: opsAlerts.criticalTickets > 0 ? `${opsAlerts.criticalTickets} prioritas P1/P2` : opsAlerts.openTickets > 0 ? 'Perlu dipantau' : 'Aman',
+      critical: opsAlerts.criticalTickets > 0,
+    },
+    {
+      label: 'Kontrak Karyawan <= 30 Hari',
+      count: opsAlerts.expiringContracts,
+      status: opsAlerts.expiringContracts > 0 ? 'Perlu perpanjangan' : 'Aman',
+    },
+    {
+      label: 'Sertifikasi <= 30 Hari',
+      count: opsAlerts.expiringCerts,
+      status: opsAlerts.expiringCerts > 0 ? 'Perlu pembaruan' : 'Aman',
+    },
+    {
+      label: 'Alat Perlu Servis / Rusak',
+      count: opsAlerts.toolServiceDue,
+      status: opsAlerts.toolServiceDue > 0 ? 'Cek jadwal kalibrasi' : 'Aman',
+    },
+    {
+      label: 'Peminjaman Alat Lewat Batas',
+      count: overdueLoans.length,
+      status: overdueLoans.length > 0 ? 'Tindak lanjuti' : 'Aman',
+      critical: overdueLoans.length > 0,
+    },
+    {
+      label: 'Bentrok Jadwal & Beban Tim',
+      count: conflicts.length,
+      status: conflicts.length > 0 ? 'Perlu penyesuaian' : 'Aman',
+    },
+  ];
+  autoTable(doc, {
+    startY: blockStartY + 2.2,
+    margin: { left: marginX + halfW + halfGap, right: marginX, bottom: 15 },
+    head: [['Indikator Operasional', 'Jml', 'Keterangan']],
+    body: alertRows.map((a) => [
+      a.label,
+      {
+        content: String(a.count),
+        styles: {
+          halign: 'center',
+          fontStyle: 'bold',
+          textColor: a.count === 0 ? [4, 120, 87] : a.critical ? [190, 18, 60] : [180, 83, 9],
+        },
+      },
+      {
+        content: a.status,
+        styles: {
+          textColor: a.count === 0 ? [4, 120, 87] : a.critical ? [190, 18, 60] : [180, 83, 9],
+          fontStyle: a.count > 0 ? 'bold' : 'normal',
+        },
+      },
+    ]),
+    theme: 'grid',
+    styles: {
+      fontSize: 7.1,
+      cellPadding: 1.75,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+    },
+    headStyles: { fillColor: [51, 65, 85], textColor: WHITE, fontSize: 7.1, halign: 'center' },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 'auto' },
+      1: { cellWidth: 16 },
+      2: { cellWidth: 42 },
+    },
+  });
+  const rightEndY = getDocMeta(doc).finalY;
+  cursorY = Math.max(leftEndY, rightEndY) + 6;
+
+  // Section 3: Division Summary (SDM, Attendance 14d, Overtime, Active Tasks)
+  drawSectionHeading(
+    '3',
+    'Ringkasan SDM, Kehadiran 14 Hari & Lembur per Divisi',
+    attendanceAnchorLabel,
+  );
+  const divTotals = divisionSummaries.reduce(
+    (acc, r) => ({
+      activeEmployees: acc.activeEmployees + r.activeEmployees,
+      hadir14d: acc.hadir14d + r.hadir14d,
+      terlambat14d: acc.terlambat14d + r.terlambat14d,
+      alpha14d: acc.alpha14d + r.alpha14d,
+      lateMinutes14d: acc.lateMinutes14d + r.lateMinutes14d,
+      approvedOvertimeHours: acc.approvedOvertimeHours + r.approvedOvertimeHours,
+      activeTasks: acc.activeTasks + r.activeTasks,
+    }),
+    {
+      activeEmployees: 0,
+      hadir14d: 0,
+      terlambat14d: 0,
+      alpha14d: 0,
+      lateMinutes14d: 0,
+      approvedOvertimeHours: 0,
+      activeTasks: 0,
+    },
+  );
+  const divLoggedTotal = divTotals.hadir14d + divTotals.terlambat14d + divTotals.alpha14d;
+  const divPctTotal =
+    divLoggedTotal > 0
+      ? `${Math.round(((divTotals.hadir14d + divTotals.terlambat14d) / divLoggedTotal) * 100)}%`
+      : '-';
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: marginX, right: marginX, bottom: 15 },
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+    head: [
+      [
+        'No',
+        'Divisi',
+        'Karyawan Aktif',
+        'Hadir (14h)',
+        'Telat (14h)',
+        'Alpha (14h)',
+        'Menit Telat',
+        '% Hadir (14h)',
+        'Lembur Disetujui',
+        'SPK Aktif',
+      ],
+    ],
+    body:
+      divisionSummaries.length === 0
+        ? [[{ content: 'Belum ada data divisi.', colSpan: 10, styles: { halign: 'center', textColor: MUTED } }]]
+        : divisionSummaries.map((d, i) => {
+            const logged = d.hadir14d + d.terlambat14d + d.alpha14d;
+            const pct = logged > 0 ? Math.round(((d.hadir14d + d.terlambat14d) / logged) * 100) : null;
+            return [
+              { content: String(i + 1), styles: { halign: 'center', textColor: MUTED } },
+              { content: d.divisionName, styles: { fontStyle: 'bold' } },
+              { content: String(d.activeEmployees), styles: { halign: 'center' } },
+              { content: String(d.hadir14d), styles: { halign: 'center', textColor: d.hadir14d > 0 ? [4, 120, 87] : MUTED } },
+              { content: String(d.terlambat14d), styles: { halign: 'center', textColor: d.terlambat14d > 0 ? [180, 83, 9] : MUTED } },
+              {
+                content: String(d.alpha14d),
+                styles: {
+                  halign: 'center',
+                  fontStyle: d.alpha14d > 0 ? 'bold' : 'normal',
+                  textColor: d.alpha14d > 0 ? [190, 18, 60] : MUTED,
+                },
+              },
+              { content: d.lateMinutes14d > 0 ? `${d.lateMinutes14d} mnt` : '-', styles: { halign: 'right', textColor: d.lateMinutes14d > 0 ? [180, 83, 9] : MUTED } },
+              {
+                content: pct === null ? '-' : `${pct}%`,
+                styles: {
+                  halign: 'right',
+                  fontStyle: 'bold',
+                  textColor: pct === null ? MUTED : pct >= 90 ? [4, 120, 87] : pct >= 75 ? [180, 83, 9] : [190, 18, 60],
+                },
+              },
+              { content: d.approvedOvertimeHours > 0 ? `${Math.round(d.approvedOvertimeHours * 10) / 10} jam` : '-', styles: { halign: 'right' } },
+              { content: String(d.activeTasks), styles: { halign: 'center', fontStyle: d.activeTasks > 0 ? 'bold' : 'normal' } },
+            ];
+          }),
+    foot:
+      divisionSummaries.length > 0
+        ? [
+            [
+              { content: 'TOTAL KESELURUHAN', colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: String(divTotals.activeEmployees), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(divTotals.hadir14d), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(divTotals.terlambat14d), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(divTotals.alpha14d), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: divTotals.lateMinutes14d > 0 ? `${divTotals.lateMinutes14d} mnt` : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: divPctTotal, styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: divTotals.approvedOvertimeHours > 0 ? `${Math.round(divTotals.approvedOvertimeHours * 10) / 10} jam` : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: String(divTotals.activeTasks), styles: { halign: 'center', fontStyle: 'bold' } },
+            ],
+          ]
+        : undefined,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.3,
+      cellPadding: 1.9,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+      valign: 'middle',
+    },
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 7.1, halign: 'center' },
+    footStyles: { fillColor: [239, 246, 255], textColor: NAVY, fontSize: 7.3 },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 9 },
+      1: { cellWidth: 'auto' },
+      2: { cellWidth: 26 },
+      3: { cellWidth: 21 },
+      4: { cellWidth: 21 },
+      5: { cellWidth: 21 },
+      6: { cellWidth: 22 },
+      7: { cellWidth: 24 },
+      8: { cellWidth: 28 },
+      9: { cellWidth: 20 },
+    },
+  });
+  cursorY = getDocMeta(doc).finalY + 6;
+
+  // Helper to render neat task tables
+  const renderTaskSection = (
+    num: string,
+    title: string,
+    meta: string,
+    tasks: ExecutiveTaskRow[],
+    emptyMessage: string,
+    headBg: [number, number, number],
+  ): void => {
+    drawSectionHeading(num, title, meta);
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, top: 12, bottom: 15 },
+      showHead: 'everyPage',
+      head: [['No', 'Tanggal', 'Kategori & Pekerjaan', 'Pelanggan', 'Tim', 'Tool / Material', 'Status']],
+      body:
+        tasks.length === 0
+          ? [[{ content: emptyMessage, colSpan: 7, styles: { halign: 'center', textColor: MUTED, cellPadding: 4 } }]]
+          : tasks.map((t, idx) => {
+              const tone = MATRIX_STATUS_RGB[t.status];
+              return [
+                { content: String(idx + 1), styles: { halign: 'center', textColor: MUTED } },
+                { content: formatDisplayDateID(t.date), styles: { halign: 'center', fontSize: 6.9 } },
+                t.category ? `[${t.category}] ${t.title}` : t.title,
+                t.customerName || '-',
+                t.teamNames || '-',
+                t.toolsText || '-',
+                {
+                  content: t.status,
+                  styles: {
+                    halign: 'center',
+                    fontStyle: 'bold',
+                    fillColor: tone ? tone.bg : undefined,
+                    textColor: tone ? tone.fg : BLACK,
+                  },
+                },
+              ];
+            }),
+      theme: 'grid',
+      styles: {
+        fontSize: 7.1,
+        cellPadding: 1.8,
+        lineColor: [226, 232, 240],
+        lineWidth: 0.2,
+        textColor: BLACK,
+        valign: 'middle',
+        overflow: 'linebreak',
+      },
+      headStyles: { fillColor: headBg, textColor: WHITE, fontSize: 7, halign: 'center' },
+      alternateRowStyles: { fillColor: [250, 251, 253] },
+      columnStyles: {
+        0: { cellWidth: 9 },
+        1: { cellWidth: 26 },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 42 },
+        4: { cellWidth: 42 },
+        5: { cellWidth: 42 },
+        6: { cellWidth: 28 },
+      },
+    });
+    cursorY = getDocMeta(doc).finalY + 5.5;
+  };
+
+  renderTaskSection(
+    '4',
+    'Pekerjaan Terlambat',
+    `${overdueTasks.length} tugas`,
+    overdueTasks,
+    'Bagus! Tidak ada pekerjaan yang terlambat.',
+    overdueTasks.length > 0 ? [190, 18, 60] : NAVY,
+  );
+  renderTaskSection(
+    '5',
+    'Jadwal Pekerjaan Hari Ini',
+    `${formatDisplayDateID(todayISO)} · ${todayTasks.length} tugas`,
+    todayTasks,
+    'Belum ada pekerjaan dijadwalkan untuk hari ini.',
+    NAVY,
+  );
+  renderTaskSection(
+    '6',
+    'Persiapan Pekerjaan Besok',
+    `${formatDisplayDateID(tomorrowISO)} · ${tomorrowTasks.length} tugas`,
+    tomorrowTasks,
+    'Belum ada pekerjaan dijadwalkan untuk besok.',
+    [51, 65, 85],
+  );
+
+  // Section 7: Stock Alerts
+  drawSectionHeading('7', 'Peringatan Stok Menipis & Habis', `${alertTools.length} item`);
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: marginX, right: marginX, bottom: 15 },
+    showHead: 'everyPage',
+    head: [['No', 'Kode', 'Nama Item', 'Jenis', 'Stok', 'Min. Stok', 'Satuan', 'Status']],
+    body:
+      alertTools.length === 0
+        ? [[{ content: 'Seluruh stok tool & material dalam kondisi aman.', colSpan: 8, styles: { halign: 'center', textColor: MUTED, cellPadding: 4 } }]]
+        : alertTools.map((it, idx) => [
+            { content: String(idx + 1), styles: { halign: 'center', textColor: MUTED } },
+            { content: it.code || '-', styles: { font: 'courier', fontSize: 6.9, halign: 'center' } },
+            { content: it.name, styles: { fontStyle: 'bold' } },
+            { content: it.type, styles: { halign: 'center' } },
+            { content: String(it.stock), styles: { halign: 'right', fontStyle: 'bold' } },
+            { content: String(it.minStock), styles: { halign: 'right' } },
+            { content: it.unit, styles: { halign: 'center' } },
+            {
+              content: it.statusLabel,
+              styles: {
+                halign: 'center',
+                fontStyle: 'bold',
+                fillColor: it.statusLabel === 'Habis' ? [255, 241, 242] : [255, 251, 235],
+                textColor: it.statusLabel === 'Habis' ? [190, 18, 60] : [180, 83, 9],
+              },
+            },
+          ]),
+    theme: 'grid',
+    styles: {
+      fontSize: 7.1,
+      cellPadding: 1.8,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+    },
+    headStyles: { fillColor: [180, 83, 9], textColor: WHITE, fontSize: 7, halign: 'center' },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 9 },
+      1: { cellWidth: 26 },
+      2: { cellWidth: 'auto' },
+      3: { cellWidth: 32 },
+      4: { cellWidth: 18 },
+      5: { cellWidth: 20 },
+      6: { cellWidth: 18 },
+      7: { cellWidth: 24 },
+    },
+  });
+  cursorY = getDocMeta(doc).finalY + 5.5;
+
+  // Section 8: Pending Leaves
+  drawSectionHeading('8', 'Pengajuan Cuti Menunggu Persetujuan', `${pendingLeaves.length} pengajuan`);
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: marginX, right: marginX, bottom: 15 },
+    showHead: 'everyPage',
+    head: [['No', 'Nama Karyawan', 'Divisi', 'Jenis Cuti', 'Tanggal Mulai', 'Tanggal Selesai', 'Durasi']],
+    body:
+      pendingLeaves.length === 0
+        ? [[{ content: 'Tidak ada pengajuan cuti yang menunggu persetujuan.', colSpan: 7, styles: { halign: 'center', textColor: MUTED, cellPadding: 4 } }]]
+        : pendingLeaves.map((lv, idx) => [
+            { content: String(idx + 1), styles: { halign: 'center', textColor: MUTED } },
+            { content: lv.employeeName, styles: { fontStyle: 'bold' } },
+            lv.divisionName,
+            { content: lv.type, styles: { halign: 'center' } },
+            { content: formatDisplayDateID(lv.startDate), styles: { halign: 'center' } },
+            { content: formatDisplayDateID(lv.endDate), styles: { halign: 'center' } },
+            { content: `${lv.days} hari`, styles: { halign: 'center', fontStyle: 'bold' } },
+          ]),
+    theme: 'grid',
+    styles: {
+      fontSize: 7.1,
+      cellPadding: 1.8,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+    },
+    headStyles: { fillColor: [67, 56, 202], textColor: WHITE, fontSize: 7, halign: 'center' },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 9 },
+      1: { cellWidth: 'auto' },
+      2: { cellWidth: 46 },
+      3: { cellWidth: 34 },
+      4: { cellWidth: 32 },
+      5: { cellWidth: 32 },
+      6: { cellWidth: 20 },
+    },
+  });
+  cursorY = getDocMeta(doc).finalY + 5.5;
+
+  // Optional Section 9: Conflicts & Overdue Loans when present
+  if (conflicts.length > 0) {
+    drawSectionHeading('9', 'Bentrok Jadwal & Beban Tim', `${conflicts.length} temuan`);
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, bottom: 15 },
+      showHead: 'everyPage',
+      head: [['No', 'Tanggal', 'Karyawan', 'Pekerjaan', 'Penyebab Bentrok']],
+      body: conflicts.map((c, idx) => [
+        { content: String(idx + 1), styles: { halign: 'center', textColor: MUTED } },
+        { content: formatDisplayDateID(c.date), styles: { halign: 'center' } },
+        { content: c.employeeName, styles: { fontStyle: 'bold' } },
+        c.taskTitle,
+        { content: c.reasons, styles: { textColor: [154, 52, 18] } },
+      ]),
+      theme: 'grid',
+      styles: {
+        fontSize: 7.1,
+        cellPadding: 1.8,
+        lineColor: [226, 232, 240],
+        lineWidth: 0.2,
+        textColor: BLACK,
+      },
+      headStyles: { fillColor: [234, 88, 12], textColor: WHITE, fontSize: 7, halign: 'center' },
+      alternateRowStyles: { fillColor: [250, 251, 253] },
+      columnStyles: {
+        0: { cellWidth: 9 },
+        1: { cellWidth: 28 },
+        2: { cellWidth: 48 },
+        3: { cellWidth: 'auto' },
+        4: { cellWidth: 74 },
+      },
+    });
+    cursorY = getDocMeta(doc).finalY + 5.5;
+  }
+
+  if (overdueLoans.length > 0) {
+    drawSectionHeading(
+      conflicts.length > 0 ? '10' : '9',
+      'Alat Terlambat Dikembalikan',
+      `${overdueLoans.length} pinjaman`,
+    );
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginX, right: marginX, bottom: 15 },
+      showHead: 'everyPage',
+      head: [['No', 'Nama Alat', 'Jumlah', 'Peminjam', 'Batas Kembali']],
+      body: overdueLoans.map((l, idx) => [
+        { content: String(idx + 1), styles: { halign: 'center', textColor: MUTED } },
+        { content: l.itemName, styles: { fontStyle: 'bold' } },
+        { content: `${l.qty} ${l.unit}`, styles: { halign: 'center' } },
+        l.borrowerName,
+        { content: formatDisplayDateID(l.dueDate), styles: { halign: 'center', textColor: [190, 18, 60], fontStyle: 'bold' } },
+      ]),
+      theme: 'grid',
+      styles: {
+        fontSize: 7.1,
+        cellPadding: 1.8,
+        lineColor: [226, 232, 240],
+        lineWidth: 0.2,
+        textColor: BLACK,
+      },
+      headStyles: { fillColor: [190, 18, 60], textColor: WHITE, fontSize: 7, halign: 'center' },
+      alternateRowStyles: { fillColor: [250, 251, 253] },
+      columnStyles: {
+        0: { cellWidth: 9 },
+        1: { cellWidth: 'auto' },
+        2: { cellWidth: 28 },
+        3: { cellWidth: 64 },
+        4: { cellWidth: 34 },
+      },
+    });
+    cursorY = getDocMeta(doc).finalY + 6;
+  }
+
+  // Signature block
+  ensureSpace(30);
+  cursorY += 3;
+  const sigCols = [
+    { label: 'Disusun Oleh,', name: actorName || 'Operasional / Admin', role: 'Koordinator Operasional', x: marginX + 42 },
+    { label: 'Diperiksa Oleh,', name: '_______________________', role: 'Manajer Operasional / HRD', x: pageWidth / 2 },
+    { label: 'Mengetahui,', name: '_______________________', role: companyName || 'Pimpinan Perusahaan', x: pageWidth - marginX - 42 },
+  ];
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...BLACK);
+  sigCols.forEach((col) => {
+    doc.text(col.label, col.x, cursorY, { align: 'center' });
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.25);
+    doc.line(col.x - 24, cursorY + 17, col.x + 24, cursorY + 17);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    doc.setTextColor(...BLACK);
+    doc.text(col.name, col.x, cursorY + 21, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.7);
+    doc.setTextColor(...MUTED);
+    doc.text(col.role, col.x, cursorY + 24.5, { align: 'center' });
+  });
+
+  drawPdfPageFooters(
+    doc,
+    `${companyName || 'NetKerja'} · Ringkasan Eksekutif Dashboard (${formatDisplayDateID(todayISO)})`,
+    marginX,
+  );
+  doc.save(`ringkasan-eksekutif-${todayISO}.pdf`);
+}
+
+export function exportSlaPmComparisonPdf({
+  companyName,
+  periodLabel,
+  rows,
+  totals,
+}: {
+  companyName: string;
+  periodLabel: string;
+  rows: Array<{
+    divisionName: string;
+    divisionCode: string;
+    totalTickets: number;
+    resolvedTickets: number;
+    openTickets: number;
+    criticalTickets: number;
+    metSlaCount: number;
+    breachedSlaCount: number;
+    slaCompliancePct: number | null;
+    avgMttrMinutes: number | null;
+    avgSlaTargetMinutes: number | null;
+    totalPm: number;
+    completedPm: number;
+    pmCompletionPct: number | null;
+    goodCheckItems: number;
+    attentionCheckItems: number;
+    assetHealthPct: number | null;
+    compositeScore: number | null;
+  }>;
+  totals: {
+    totalTickets: number;
+    resolvedTickets: number;
+    openTickets: number;
+    criticalTickets: number;
+    metSlaCount: number;
+    breachedSlaCount: number;
+    slaCompliancePct: number | null;
+    avgMttrMinutes: number | null;
+    avgSlaTargetMinutes: number | null;
+    totalPm: number;
+    completedPm: number;
+    pmCompletionPct: number | null;
+    goodCheckItems: number;
+    attentionCheckItems: number;
+    assetHealthPct: number | null;
+    compositeScore: number | null;
+  };
+}): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const marginX = 10;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const usableWidth = pageWidth - marginX * 2;
+
+  const fmtMin = (m: number | null): string => {
+    if (m === null || !Number.isFinite(m)) return '-';
+    if (m < 60) return `${Math.round(m)} mnt`;
+    const h = Math.floor(m / 60);
+    const rem = Math.round(m % 60);
+    return rem === 0 ? `${h} jam` : `${h}j ${rem}m`;
+  };
+
+  let cursorY = drawAttendancePdfHeader(
+    doc,
+    'ANALISIS KOMPARATIF TIKET SLA & PREVENTIVE MAINTENANCE',
+    `Per Divisi  ·  Periode: ${periodLabel}  ·  ${rows.length} divisi`,
+    companyName,
+    `Periode: ${periodLabel}`,
+  );
+
+  // KPI strip
+  const kpis: Array<{ label: string; value: string; sub: string; color: [number, number, number] }> = [
+    {
+      label: 'Total Tiket SLA',
+      value: String(totals.totalTickets),
+      sub: `${totals.resolvedTickets} selesai · ${totals.openTickets} terbuka`,
+      color: NAVY,
+    },
+    {
+      label: 'Kepatuhan SLA',
+      value: totals.slaCompliancePct === null ? '-' : `${totals.slaCompliancePct}%`,
+      sub: `${totals.metSlaCount} hit · ${totals.breachedSlaCount} miss`,
+      color: totals.slaCompliancePct !== null && totals.slaCompliancePct >= 90 ? [4, 120, 87] : [180, 83, 9],
+    },
+    {
+      label: 'Rata-rata MTTR',
+      value: fmtMin(totals.avgMttrMinutes),
+      sub: `Target: ${fmtMin(totals.avgSlaTargetMinutes)}`,
+      color: [29, 78, 216],
+    },
+    {
+      label: 'PM / BAST Selesai',
+      value: `${totals.completedPm} / ${totals.totalPm}`,
+      sub: totals.pmCompletionPct === null ? '-' : `${totals.pmCompletionPct}% selesai`,
+      color: [15, 118, 110],
+    },
+    {
+      label: 'Checklist Kondisi Baik',
+      value: totals.assetHealthPct === null ? '-' : `${totals.assetHealthPct}%`,
+      sub: `${totals.goodCheckItems} / ${totals.goodCheckItems + totals.attentionCheckItems} item`,
+      color: [4, 120, 87],
+    },
+    {
+      label: 'Skor Komposit',
+      value: totals.compositeScore === null ? '-' : String(totals.compositeScore),
+      sub: 'Rata-rata performa',
+      color: NAVY,
+    },
+  ];
+  const gap = 2.5;
+  const cardW = (usableWidth - gap * (kpis.length - 1)) / kpis.length;
+  kpis.forEach((k, idx) => {
+    const x = marginX + idx * (cardW + gap);
+    doc.setFillColor(...SLATE_BG);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(x, cursorY, cardW, 14.5, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.9);
+    doc.setTextColor(...MUTED);
+    doc.text(k.label.toUpperCase(), x + 3, cursorY + 4.3);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...k.color);
+    doc.text(k.value, x + 3, cursorY + 9.9);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.8);
+    doc.setTextColor(...MUTED);
+    doc.text(k.sub, x + 3, cursorY + 13.1);
+  });
+  cursorY += 19;
+
+  const pctColors = (pct: number | null): { bg?: [number, number, number]; fg: [number, number, number] } => {
+    if (pct === null) return { fg: MUTED };
+    if (pct >= 90) return { bg: [236, 253, 245], fg: [4, 120, 87] };
+    if (pct >= 75) return { bg: [255, 251, 235], fg: [180, 83, 9] };
+    return { bg: [255, 241, 242], fg: [190, 18, 60] };
+  };
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: marginX, right: marginX, top: 12, bottom: 15 },
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+    head: [
+      [
+        'No',
+        'Divisi',
+        'Tiket (S/T)',
+        'P1/P2',
+        'SLA Hit / Miss',
+        '% SLA',
+        'Avg MTTR',
+        'Target SLA',
+        'PM (S/T)',
+        '% PM',
+        'Kondisi Baik',
+        'Skor',
+      ],
+    ],
+    body:
+      rows.length === 0
+        ? [[{ content: 'Belum ada data tiket SLA atau PM pada periode ini.', colSpan: 12, styles: { halign: 'center', textColor: MUTED, cellPadding: 8 } }]]
+        : rows.map((r, i) => {
+            const slaTone = pctColors(r.slaCompliancePct);
+            const pmTone = pctColors(r.pmCompletionPct);
+            const scoreTone = pctColors(r.compositeScore);
+            return [
+              { content: String(i + 1), styles: { halign: 'center', textColor: MUTED } },
+              {
+                content: r.divisionCode !== '-' ? `${r.divisionName} (${r.divisionCode})` : r.divisionName,
+                styles: { fontStyle: 'bold' },
+              },
+              { content: `${r.resolvedTickets} / ${r.totalTickets}`, styles: { halign: 'center' } },
+              {
+                content: String(r.criticalTickets),
+                styles: {
+                  halign: 'center',
+                  fontStyle: r.criticalTickets > 0 ? 'bold' : 'normal',
+                  textColor: r.criticalTickets > 0 ? [190, 18, 60] : MUTED,
+                },
+              },
+              { content: `${r.metSlaCount} / ${r.breachedSlaCount}`, styles: { halign: 'center' } },
+              {
+                content: r.slaCompliancePct === null ? '-' : `${r.slaCompliancePct}%`,
+                styles: { halign: 'center', fontStyle: 'bold', fillColor: slaTone.bg, textColor: slaTone.fg },
+              },
+              { content: fmtMin(r.avgMttrMinutes), styles: { halign: 'center' } },
+              { content: fmtMin(r.avgSlaTargetMinutes), styles: { halign: 'center', textColor: MUTED } },
+              { content: `${r.completedPm} / ${r.totalPm}`, styles: { halign: 'center' } },
+              {
+                content: r.pmCompletionPct === null ? '-' : `${r.pmCompletionPct}%`,
+                styles: { halign: 'center', fontStyle: 'bold', fillColor: pmTone.bg, textColor: pmTone.fg },
+              },
+              {
+                content:
+                  r.assetHealthPct === null
+                    ? '-'
+                    : `${r.assetHealthPct}% (${r.goodCheckItems}/${r.goodCheckItems + r.attentionCheckItems})`,
+                styles: { halign: 'center' },
+              },
+              {
+                content: r.compositeScore === null ? '-' : String(r.compositeScore),
+                styles: { halign: 'center', fontStyle: 'bold', fillColor: scoreTone.bg, textColor: scoreTone.fg },
+              },
+            ];
+          }),
+    foot:
+      rows.length > 0
+        ? [
+            [
+              { content: 'TOTAL / RATA-RATA', colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: `${totals.resolvedTickets} / ${totals.totalTickets}`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.criticalTickets), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: `${totals.metSlaCount} / ${totals.breachedSlaCount}`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.slaCompliancePct === null ? '-' : `${totals.slaCompliancePct}%`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: fmtMin(totals.avgMttrMinutes), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: fmtMin(totals.avgSlaTargetMinutes), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: `${totals.completedPm} / ${totals.totalPm}`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.pmCompletionPct === null ? '-' : `${totals.pmCompletionPct}%`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.assetHealthPct === null ? '-' : `${totals.assetHealthPct}%`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.compositeScore === null ? '-' : String(totals.compositeScore), styles: { halign: 'center', fontStyle: 'bold' } },
+            ],
+          ]
+        : undefined,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.4,
+      cellPadding: 2.2,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+      valign: 'middle',
+    },
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 7.2, halign: 'center', cellPadding: 2.5 },
+    footStyles: { fillColor: [239, 246, 255], textColor: NAVY, fontSize: 7.4 },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 9 },
+      1: { cellWidth: 'auto' },
+      2: { cellWidth: 21 },
+      3: { cellWidth: 14 },
+      4: { cellWidth: 24 },
+      5: { cellWidth: 18 },
+      6: { cellWidth: 21 },
+      7: { cellWidth: 21 },
+      8: { cellWidth: 20 },
+      9: { cellWidth: 18 },
+      10: { cellWidth: 28 },
+      11: { cellWidth: 16 },
+    },
+  });
+
+  const noteY = getDocMeta(doc).finalY + 5;
+  if (noteY < doc.internal.pageSize.getHeight() - 16) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(6.8);
+    doc.setTextColor(...MUTED);
+    doc.text(
+      'Catatan: S/T = Selesai / Total. Skor Komposit = rata-rata persentase yang tersedia dari Kepatuhan SLA, Penyelesaian PM, dan Checklist Kondisi Baik.',
+      marginX,
+      noteY,
+    );
+  }
+
+  drawPdfPageFooters(
+    doc,
+    `${companyName || 'NetKerja'} · Analisis Komparatif SLA & PM per Divisi (${periodLabel})`,
+    marginX,
+  );
+  doc.save(`analisis-sla-pm-divisi-${sanitizeFilenamePart(periodLabel)}.pdf`);
+}
+
+export function exportAttendanceDivisionAnalyticsPdf({
+  companyName,
+  periodLabel,
+  rows,
+  totals,
+}: {
+  companyName: string;
+  periodLabel: string;
+  rows: Array<{
+    divisionName: string;
+    divisionCode: string;
+    employeeCount: number;
+    activeDays: number;
+    attendedDays: number;
+    hadir: number;
+    terlambat: number;
+    sakit: number;
+    izin: number;
+    cuti: number;
+    alpha: number;
+    avgLateMinutes: number | null;
+    attendanceRatePct: number | null;
+    punctualityPct: number | null;
+    disciplineScore: number | null;
+  }>;
+  totals: {
+    employeeCount: number;
+    activeDays: number;
+    attendedDays: number;
+    hadir: number;
+    terlambat: number;
+    sakit: number;
+    izin: number;
+    cuti: number;
+    alpha: number;
+    avgLateMinutes: number | null;
+    attendanceRatePct: number | null;
+    punctualityPct: number | null;
+    disciplineScore: number | null;
+  };
+}): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const marginX = 10;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const usableWidth = pageWidth - marginX * 2;
+
+  let cursorY = drawAttendancePdfHeader(
+    doc,
+    'ANALISIS ABSENSI & TINGKAT KEDISIPLINAN PER DIVISI',
+    `Periode: ${periodLabel}  ·  ${rows.length} divisi`,
+    companyName,
+    `Periode: ${periodLabel}`,
+  );
+
+  const kpis: Array<{ label: string; value: string; sub: string; color: [number, number, number] }> = [
+    {
+      label: 'Hari Kerja Tercatat',
+      value: String(totals.activeDays),
+      sub: `${totals.employeeCount} karyawan`,
+      color: NAVY,
+    },
+    {
+      label: 'Tingkat Kehadiran',
+      value: totals.attendanceRatePct === null ? '-' : `${totals.attendanceRatePct}%`,
+      sub: `${totals.attendedDays} / ${totals.activeDays} hari aktif`,
+      color: totals.attendanceRatePct !== null && totals.attendanceRatePct >= 90 ? [4, 120, 87] : [180, 83, 9],
+    },
+    {
+      label: 'Ketepatan Waktu',
+      value: totals.punctualityPct === null ? '-' : `${totals.punctualityPct}%`,
+      sub: `${totals.hadir} tepat · ${totals.terlambat} telat`,
+      color: [180, 83, 9],
+    },
+    {
+      label: 'Rata-rata Telat',
+      value: totals.avgLateMinutes === null ? '-' : `${totals.avgLateMinutes} mnt`,
+      sub: `${totals.terlambat} kejadian terlambat`,
+      color: [29, 78, 216],
+    },
+    {
+      label: 'Tidak Hadir',
+      value: `${totals.alpha} A`,
+      sub: `S:${totals.sakit} · I:${totals.izin} · C:${totals.cuti}`,
+      color: totals.alpha > 0 ? [190, 18, 60] : [15, 118, 110],
+    },
+    {
+      label: 'Skor Kedisiplinan',
+      value: totals.disciplineScore === null ? '-' : String(totals.disciplineScore),
+      sub: 'Skala 0 – 100',
+      color: NAVY,
+    },
+  ];
+  const gap = 2.5;
+  const cardW = (usableWidth - gap * (kpis.length - 1)) / kpis.length;
+  kpis.forEach((k, idx) => {
+    const x = marginX + idx * (cardW + gap);
+    doc.setFillColor(...SLATE_BG);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(x, cursorY, cardW, 14.5, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.9);
+    doc.setTextColor(...MUTED);
+    doc.text(k.label.toUpperCase(), x + 3, cursorY + 4.3);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(...k.color);
+    doc.text(k.value, x + 3, cursorY + 9.9);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.8);
+    doc.setTextColor(...MUTED);
+    doc.text(k.sub, x + 3, cursorY + 13.1);
+  });
+  cursorY += 19;
+
+  const pctColors = (pct: number | null): { bg?: [number, number, number]; fg: [number, number, number] } => {
+    if (pct === null) return { fg: MUTED };
+    if (pct >= 90) return { bg: [236, 253, 245], fg: [4, 120, 87] };
+    if (pct >= 75) return { bg: [255, 251, 235], fg: [180, 83, 9] };
+    return { bg: [255, 241, 242], fg: [190, 18, 60] };
+  };
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: marginX, right: marginX, top: 12, bottom: 15 },
+    showHead: 'everyPage',
+    showFoot: 'lastPage',
+    head: [
+      [
+        'No',
+        'Divisi',
+        'Karyawan',
+        'Hadir',
+        'Terlambat',
+        'Avg Telat',
+        'S / I / C',
+        'Alpha',
+        '% Hadir',
+        '% Tepat',
+        'Skor Disiplin',
+      ],
+    ],
+    body:
+      rows.length === 0
+        ? [[{ content: 'Belum ada data absensi pada periode ini.', colSpan: 11, styles: { halign: 'center', textColor: MUTED, cellPadding: 8 } }]]
+        : rows.map((r, i) => {
+            const attTone = pctColors(r.attendanceRatePct);
+            const puncTone = pctColors(r.punctualityPct);
+            const discTone = pctColors(r.disciplineScore);
+            return [
+              { content: String(i + 1), styles: { halign: 'center', textColor: MUTED } },
+              {
+                content: r.divisionCode !== '-' ? `${r.divisionName} (${r.divisionCode})` : r.divisionName,
+                styles: { fontStyle: 'bold' },
+              },
+              { content: String(r.employeeCount), styles: { halign: 'center' } },
+              { content: String(r.hadir), styles: { halign: 'center', fontStyle: 'bold', textColor: [4, 120, 87] } },
+              {
+                content: String(r.terlambat),
+                styles: { halign: 'center', textColor: r.terlambat > 0 ? [180, 83, 9] : MUTED },
+              },
+              { content: r.avgLateMinutes === null ? '-' : `${r.avgLateMinutes} mnt`, styles: { halign: 'center' } },
+              { content: `${r.sakit} / ${r.izin} / ${r.cuti}`, styles: { halign: 'center' } },
+              {
+                content: String(r.alpha),
+                styles: {
+                  halign: 'center',
+                  fontStyle: r.alpha > 0 ? 'bold' : 'normal',
+                  textColor: r.alpha > 0 ? [190, 18, 60] : MUTED,
+                },
+              },
+              {
+                content: r.attendanceRatePct === null ? '-' : `${r.attendanceRatePct}%`,
+                styles: { halign: 'center', fontStyle: 'bold', fillColor: attTone.bg, textColor: attTone.fg },
+              },
+              {
+                content: r.punctualityPct === null ? '-' : `${r.punctualityPct}%`,
+                styles: { halign: 'center', fontStyle: 'bold', fillColor: puncTone.bg, textColor: puncTone.fg },
+              },
+              {
+                content: r.disciplineScore === null ? '-' : String(r.disciplineScore),
+                styles: { halign: 'center', fontStyle: 'bold', fillColor: discTone.bg, textColor: discTone.fg },
+              },
+            ];
+          }),
+    foot:
+      rows.length > 0
+        ? [
+            [
+              { content: 'TOTAL / RATA-RATA', colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: String(totals.employeeCount), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.hadir), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.terlambat), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.avgLateMinutes === null ? '-' : `${totals.avgLateMinutes} mnt`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: `${totals.sakit} / ${totals.izin} / ${totals.cuti}`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.alpha), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.attendanceRatePct === null ? '-' : `${totals.attendanceRatePct}%`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.punctualityPct === null ? '-' : `${totals.punctualityPct}%`, styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: totals.disciplineScore === null ? '-' : String(totals.disciplineScore), styles: { halign: 'center', fontStyle: 'bold' } },
+            ],
+          ]
+        : undefined,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.5,
+      cellPadding: 2.3,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+      valign: 'middle',
+    },
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontSize: 7.3, halign: 'center', cellPadding: 2.5 },
+    footStyles: { fillColor: [239, 246, 255], textColor: NAVY, fontSize: 7.5 },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 10 },
+      1: { cellWidth: 'auto' },
+      2: { cellWidth: 20 },
+      3: { cellWidth: 18 },
+      4: { cellWidth: 20 },
+      5: { cellWidth: 21 },
+      6: { cellWidth: 25 },
+      7: { cellWidth: 16 },
+      8: { cellWidth: 20 },
+      9: { cellWidth: 20 },
+      10: { cellWidth: 24 },
+    },
+  });
+
+  const noteY = getDocMeta(doc).finalY + 5;
+  if (noteY < doc.internal.pageSize.getHeight() - 16) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(6.8);
+    doc.setTextColor(...MUTED);
+    doc.text(
+      'Catatan: Skor Disiplin (0–100) dari hari kerja wajib: Hadir tepat waktu = 100, Terlambat = 70, Alpha = 0 (Sakit/Izin/Cuti/Libur dikecualikan).',
+      marginX,
+      noteY,
+    );
+  }
+
+  drawPdfPageFooters(
+    doc,
+    `${companyName || 'NetKerja'} · Analisis Absensi & Kedisiplinan per Divisi (${periodLabel})`,
+    marginX,
+  );
+  doc.save(`analisis-absensi-disiplin-divisi-${sanitizeFilenamePart(periodLabel)}.pdf`);
 }
 
 
