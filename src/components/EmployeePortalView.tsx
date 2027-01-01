@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Briefcase,
   CalendarDays,
@@ -54,14 +54,16 @@ import {
   formatDisplayDateID,
 } from '../utils/date';
 import {
-  compressSelfieFile,
   computeLateMinutes,
   findNearestGeofenceLocation,
   formatDistanceMeters,
   getAllowedGeofenceLocations,
   getShiftDisplayName,
+  hasAttendanceGps,
+  hasAttendancePhoto,
   isSafeImageDataUrl,
   isShiftBadgeCode,
+  requestBrowserGps,
   resolvePiketBadge,
   resolveShiftBadge,
   resolveShiftHours,
@@ -70,6 +72,7 @@ import { computeMonthlyPayroll, formatRupiah } from '../utils/payroll';
 import { formatPayslipSummaryMessage } from '../utils/messaging';
 import { resolveGoogleMapsUrl } from '../utils/maps';
 import { QuickMessageModal, QuickMessagePayload } from './QuickMessageModal';
+import { LiveCameraCaptureModal } from './LiveCameraCaptureModal';
 
 interface EmployeePortalViewProps {
   employees: Employee[];
@@ -192,8 +195,8 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveError, setLeaveError] = useState('');
 
-  // GPS & Selfie state
-  const selfieInputRef = useRef<HTMLInputElement>(null);
+  // Live GPS & Camera state
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [selfieDataUrl, setSelfieDataUrl] = useState('');
   const [gpsCoords, setGpsCoords] = useState<{
     lat: number;
@@ -205,7 +208,10 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     insideGeofence?: boolean;
   } | null>(null);
   const [gpsStatus, setGpsStatus] = useState('');
+  const [gpsError, setGpsError] = useState('');
+  const [gpsBusy, setGpsBusy] = useState(false);
   const [checkMsg, setCheckMsg] = useState('');
+  const [checkError, setCheckError] = useState('');
 
   // Correction request state
   const [corrDate, setCorrDate] = useState(todayISO);
@@ -380,68 +386,96 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     overtimeRequests,
   ]);
 
-  const handleCaptureGps = () => {
-    if (!navigator.geolocation) {
-      setGpsStatus('Browser tidak mendukung geolokasi.');
-      return;
-    }
-    setGpsStatus('Mengambil lokasi GPS...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const accuracy = Math.round(pos.coords.accuracy || 0);
-        const match = geofenceSettings.enabled
-          ? findNearestGeofenceLocation(lat, lng, geofenceSettings, employee.id)
-          : null;
-        setGpsCoords({
-          lat,
-          lng,
-          accuracy,
-          distanceM: match?.distanceM,
-          locationLabel: match?.location.label,
-          locationRadiusM: match?.location.radiusMeters,
-          insideGeofence: geofenceSettings.enabled ? Boolean(match?.inside) : undefined,
-        });
-        setGpsStatus(
-          match
-            ? `Lokasi terdeteksi · ${formatDistanceMeters(match.distanceM)} dari ${match.location.label}`
-            : geofenceSettings.enabled && allowedLocations.length === 0
-              ? 'Belum ada lokasi kantor yang ditetapkan untuk Anda.'
-              : `Lokasi terdeteksi (${lat}, ${lng})`,
-        );
-      },
-      () => {
-        setGpsStatus('Gagal mengambil lokasi. Pastikan izin GPS diaktifkan.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
-  };
-
-  const handleSelfieChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const compressed = await compressSelfieFile(file);
-      setSelfieDataUrl(compressed);
-      setCheckMsg('');
-    } catch {
-      setCheckMsg('Gagal memproses foto selfie.');
-    }
-  };
-
   const allowedLocations = useMemo(
     () => getAllowedGeofenceLocations(geofenceSettings, employee.id),
     [geofenceSettings, employee.id],
   );
 
+  const handleCaptureGps = async () => {
+    setGpsBusy(true);
+    setGpsError('');
+    setCheckError('');
+    setCheckMsg('');
+    setGpsStatus('Mengambil lokasi GPS...');
+    const res = await requestBrowserGps();
+    setGpsBusy(false);
+    if (!res.ok) {
+      setGpsCoords(null);
+      setGpsStatus('');
+      setGpsError(res.error);
+      return;
+    }
+    const { lat, lng, accuracy } = res;
+    const match = geofenceSettings.enabled
+      ? findNearestGeofenceLocation(lat, lng, geofenceSettings, employee.id)
+      : null;
+    setGpsCoords({
+      lat,
+      lng,
+      accuracy,
+      distanceM: match?.distanceM,
+      locationLabel: match?.location.label,
+      locationRadiusM: match?.location.radiusMeters,
+      insideGeofence: geofenceSettings.enabled ? Boolean(match?.inside) : undefined,
+    });
+    setGpsStatus(
+      match
+        ? `GPS aktif · ${formatDistanceMeters(match.distanceM)} dari ${match.location.label} (±${accuracy} m)`
+        : geofenceSettings.enabled && allowedLocations.length === 0
+          ? 'Belum ada lokasi kantor yang ditetapkan untuk Anda.'
+          : `GPS aktif (${lat}, ${lng}) · akurasi ±${accuracy} m`,
+    );
+  };
+
+  const hasLiveSelfie = hasAttendancePhoto(selfieDataUrl);
+  const hasLiveGps = gpsCoords !== null && hasAttendanceGps(gpsCoords.lat, gpsCoords.lng);
   const isOutsideGeofence =
     geofenceSettings.enabled &&
     gpsCoords !== null &&
     gpsCoords.insideGeofence === false;
+  const geofenceBlocked =
+    geofenceSettings.enabled &&
+    (allowedLocations.length === 0 || isOutsideGeofence);
+  const canSubmitPresence = hasLiveSelfie && hasLiveGps && !geofenceBlocked;
+
+  const validatePresenceProof = (): boolean => {
+    if (!hasLiveSelfie) {
+      setCheckError('Wajib ambil foto kamera langsung terlebih dahulu.');
+      return false;
+    }
+    if (!hasLiveGps || !gpsCoords) {
+      setCheckError('Wajib ambil lokasi GPS terlebih dahulu.');
+      return false;
+    }
+    if (geofenceSettings.enabled) {
+      if (allowedLocations.length === 0) {
+        setCheckError('Belum ada lokasi kantor yang diizinkan untuk akun Anda.');
+        return false;
+      }
+      const match = findNearestGeofenceLocation(
+        gpsCoords.lat,
+        gpsCoords.lng,
+        geofenceSettings,
+        employee.id,
+      );
+      if (!match?.inside) {
+        setCheckError('Lokasi Anda berada di luar radius kantor yang diizinkan.');
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const resetPresenceProof = () => {
+    setSelfieDataUrl('');
+    setGpsCoords(null);
+    setGpsStatus('');
+    setGpsError('');
+    setCheckError('');
+  };
 
   const handleCheckIn = () => {
+    if (!validatePresenceProof() || !gpsCoords) return;
     const nowTime = getNowHHMM();
     const isLate =
       computeLateMinutes(
@@ -450,7 +484,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
         workHourSettings.lateToleranceMinutes,
         workHourSettings,
       ) > 0;
-    const matchedLabel = gpsCoords?.locationLabel;
+    const matchedLabel = gpsCoords.locationLabel;
     onUpdateAttendance({
       ...(todayRecord ?? {}),
       employeeId: employee.id,
@@ -460,41 +494,54 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       checkOut: todayRecord?.checkOut ?? '',
       note:
         todayRecord?.note ||
-        (isOutsideGeofence
-          ? `Absen mandiri (di luar radius ${matchedLabel || 'kantor'})`
-          : matchedLabel
-            ? `Absen mandiri di ${matchedLabel}`
-            : 'Absen mandiri via Portal'),
-      checkInPhotoDataUrl: selfieDataUrl || todayRecord?.checkInPhotoDataUrl,
-      checkInLat: gpsCoords?.lat ?? todayRecord?.checkInLat,
-      checkInLng: gpsCoords?.lng ?? todayRecord?.checkInLng,
-      checkInAccuracy: gpsCoords?.accuracy ?? todayRecord?.checkInAccuracy,
-      checkInDistanceM: gpsCoords?.distanceM ?? todayRecord?.checkInDistanceM,
-      checkInLocationLabel: matchedLabel ?? todayRecord?.checkInLocationLabel,
+        (matchedLabel
+          ? `Absen mandiri (GPS & Kamera) di ${matchedLabel}`
+          : 'Absen mandiri via Portal (GPS & Kamera)'),
+      checkInPhotoDataUrl: selfieDataUrl,
+      checkInLat: gpsCoords.lat,
+      checkInLng: gpsCoords.lng,
+      checkInAccuracy: gpsCoords.accuracy,
+      checkInDistanceM: gpsCoords.distanceM,
+      checkInLocationLabel: matchedLabel,
     });
-    setSelfieDataUrl('');
+    resetPresenceProof();
     setCheckMsg(`Check In berhasil dicatat pukul ${nowTime}.`);
   };
 
   const handleCheckOut = () => {
+    if (!validatePresenceProof() || !gpsCoords) return;
     const nowTime = getNowHHMM();
-    const matchedLabel = gpsCoords?.locationLabel;
+    const matchedLabel = gpsCoords.locationLabel;
+    const hasExistingCheckIn = Boolean(todayRecord?.checkIn);
+    const hasExistingCheckInProof =
+      hasAttendancePhoto(todayRecord?.checkInPhotoDataUrl) &&
+      hasAttendanceGps(todayRecord?.checkInLat, todayRecord?.checkInLng);
     onUpdateAttendance({
       ...(todayRecord ?? {}),
       employeeId: employee.id,
       date: todayISO,
       status: todayRecord?.status ?? 'Hadir',
-      checkIn: todayRecord?.checkIn || nowTime,
+      checkIn: hasExistingCheckIn ? todayRecord!.checkIn : nowTime,
       checkOut: nowTime,
-      note: todayRecord?.note ?? 'Absen mandiri via Portal',
-      checkOutPhotoDataUrl: selfieDataUrl || todayRecord?.checkOutPhotoDataUrl,
-      checkOutLat: gpsCoords?.lat ?? todayRecord?.checkOutLat,
-      checkOutLng: gpsCoords?.lng ?? todayRecord?.checkOutLng,
-      checkOutAccuracy: gpsCoords?.accuracy ?? todayRecord?.checkOutAccuracy,
-      checkOutDistanceM: gpsCoords?.distanceM ?? todayRecord?.checkOutDistanceM,
-      checkOutLocationLabel: matchedLabel ?? todayRecord?.checkOutLocationLabel,
+      note: todayRecord?.note ?? 'Absen mandiri via Portal (GPS & Kamera)',
+      ...(hasExistingCheckInProof
+        ? {}
+        : {
+            checkInPhotoDataUrl: selfieDataUrl,
+            checkInLat: gpsCoords.lat,
+            checkInLng: gpsCoords.lng,
+            checkInAccuracy: gpsCoords.accuracy,
+            checkInDistanceM: gpsCoords.distanceM,
+            checkInLocationLabel: matchedLabel,
+          }),
+      checkOutPhotoDataUrl: selfieDataUrl,
+      checkOutLat: gpsCoords.lat,
+      checkOutLng: gpsCoords.lng,
+      checkOutAccuracy: gpsCoords.accuracy,
+      checkOutDistanceM: gpsCoords.distanceM,
+      checkOutLocationLabel: matchedLabel,
     });
-    setSelfieDataUrl('');
+    resetPresenceProof();
     setCheckMsg(`Check Out berhasil dicatat pukul ${nowTime}.`);
   };
 
@@ -578,7 +625,11 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
             </label>
             <select
               value={employee.id}
-              onChange={(e) => onSelectEmployee(e.target.value)}
+              onChange={(e) => {
+                resetPresenceProof();
+                setCheckMsg('');
+                onSelectEmployee(e.target.value);
+              }}
               className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
             >
               {activeEmployees.map((emp) => (
@@ -662,45 +713,73 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
             </div>
           </div>
 
-          <div className="mt-3 space-y-2 rounded-lg border border-slate-100 bg-slate-50/70 p-3 text-xs">
+          <div className="mt-3 space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={selfieInputRef}
-                type="file"
-                accept="image/*"
-                capture="user"
-                onChange={handleSelfieChange}
-                className="hidden"
-              />
               <button
                 type="button"
-                onClick={() => selfieInputRef.current?.click()}
+                onClick={() => {
+                  setCheckError('');
+                  setCameraOpen(true);
+                }}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 <Camera className="h-3.5 w-3.5 text-[#163A6C]" />
-                {selfieDataUrl ? 'Ganti Selfie' : 'Foto Selfie'}
+                {hasLiveSelfie ? 'Foto Ulang Kamera' : 'Buka Kamera'}
               </button>
               <button
                 type="button"
-                onClick={handleCaptureGps}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                disabled={gpsBusy}
+                onClick={() => void handleCaptureGps()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
               >
                 <MapPin className="h-3.5 w-3.5 text-[#163A6C]" />
-                Ambil GPS
+                {gpsBusy ? 'Mencari GPS...' : hasLiveGps ? 'Perbarui GPS' : 'Ambil GPS'}
               </button>
             </div>
 
+            <div className="grid grid-cols-1 gap-1 pt-0.5 text-[11px] sm:grid-cols-2">
+              <div
+                className={`flex items-center gap-1.5 font-medium ${
+                  hasLiveSelfie ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                <CheckCircle2
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    hasLiveSelfie ? 'text-emerald-600' : 'text-slate-300'
+                  }`}
+                />
+                <span>Kamera langsung {hasLiveSelfie ? 'siap' : 'wajib'}</span>
+              </div>
+              <div
+                className={`flex items-center gap-1.5 font-medium ${
+                  hasLiveGps && !geofenceBlocked ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                <CheckCircle2
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    hasLiveGps && !geofenceBlocked ? 'text-emerald-600' : 'text-slate-300'
+                  }`}
+                />
+                <span>
+                  Lokasi GPS {hasLiveGps ? (isOutsideGeofence ? 'di luar radius' : 'siap') : 'wajib'}
+                </span>
+              </div>
+            </div>
+
             {isSafeImageDataUrl(selfieDataUrl) && (
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex items-center gap-2 border-t border-slate-200/70 pt-2">
                 <img
                   src={selfieDataUrl}
-                  alt="Preview selfie"
+                  alt="Preview kamera langsung"
                   className="h-12 w-12 rounded-lg border border-slate-200 object-cover"
                 />
-                <span className="text-[11px] font-medium text-emerald-700">Foto siap dikirim</span>
+                <span className="text-[11px] font-medium text-emerald-700">
+                  Foto kamera siap dikirim
+                </span>
                 <button
                   type="button"
                   onClick={() => setSelfieDataUrl('')}
+                  title="Hapus foto"
                   className="ml-auto text-slate-400 hover:text-rose-600 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -708,10 +787,18 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
               </div>
             )}
 
-            {gpsStatus && (
+            {gpsError && (
+              <p className="text-[11px] font-medium text-rose-600">{gpsError}</p>
+            )}
+
+            {!gpsError && gpsStatus && (
               <p
                 className={`text-[11px] font-medium ${
-                  isOutsideGeofence ? 'text-rose-600' : 'text-emerald-700'
+                  isOutsideGeofence || (geofenceSettings.enabled && allowedLocations.length === 0)
+                    ? 'text-rose-600'
+                    : hasLiveGps
+                      ? 'text-emerald-700'
+                      : 'text-slate-600'
                 }`}
               >
                 {gpsStatus}
@@ -726,7 +813,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                     : ''}
               </p>
             )}
-            {geofenceSettings.enabled && !gpsCoords && (
+            {geofenceSettings.enabled && !gpsCoords && !gpsError && (
               <p
                 className={`text-[10px] ${
                   allowedLocations.length === 0 ? 'font-medium text-amber-700' : 'text-slate-500'
@@ -741,24 +828,35 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
+          <p className="mt-2 text-[10px] text-slate-500">
+            Absensi hadir wajib menggunakan foto kamera langsung &amp; GPS aktif.
+          </p>
+
+          <div className="mt-2.5 grid grid-cols-2 gap-2.5">
             <button
               type="button"
+              disabled={!canSubmitPresence}
               onClick={handleCheckIn}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
             >
               <LogIn className="h-4 w-4" />
               Check In
             </button>
             <button
               type="button"
+              disabled={!canSubmitPresence}
               onClick={handleCheckOut}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#163A6C] px-3 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#163A6C] px-3 text-xs font-bold text-white hover:bg-[#0F2A50] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
               Check Out
             </button>
           </div>
+          {checkError && (
+            <p className="mt-2 text-center text-[11px] font-semibold text-rose-600">
+              {checkError}
+            </p>
+          )}
           {checkMsg && (
             <p className="mt-2 text-center text-[11px] font-semibold text-emerald-700">
               {checkMsg}
@@ -1530,6 +1628,18 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
           </div>
         </div>
       )}
+      <LiveCameraCaptureModal
+        open={cameraOpen}
+        title="Foto Selfie Absensi"
+        defaultFacingMode="user"
+        onClose={() => setCameraOpen(false)}
+        onCapture={(dataUrl) => {
+          setSelfieDataUrl(dataUrl);
+          setCheckError('');
+          setCheckMsg('');
+          setCameraOpen(false);
+        }}
+      />
     </div>
   );
 };

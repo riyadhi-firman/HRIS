@@ -1,6 +1,6 @@
 {
   "name": "KelolaKerja - Struktur Perusahaan, Jadwal Kerja, Cuti & Absensi",
   "description": "Aplikasi web manajemen struktur perusahaan, divisi, karyawan, jadwal kerja bulanan bergaya matriks spreadsheet, pengajuan cuti terintegrasi, dan rekap absensi harian.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

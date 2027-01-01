@@ -19,7 +19,6 @@ import {
   Settings,
   Trash2,
   Upload,
-  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -63,16 +62,22 @@ import {
   findNearestGeofenceLocation,
   formatDistanceMeters,
   formatDurationShort,
+  getAllowedGeofenceLocations,
   getCurrentTimeHHMM,
   getGeofenceLocations,
+  hasAttendanceGps,
+  hasAttendancePhoto,
+  hasVerifiedCheckInProof,
   isSafeImageDataUrl,
   isShiftBadgeCode,
   normalizeHexColor,
+  requestBrowserGps,
   resolveAllShiftBadges,
   resolveShiftBadge,
   resolveShiftHours,
   shiftCodeToDefaultAttendance,
 } from '../utils/attendance';
+import { LiveCameraCaptureModal } from './LiveCameraCaptureModal';
 
 interface AttendanceViewProps {
   divisions: Division[];
@@ -113,7 +118,6 @@ import {
   DEFAULT_WORK_HOURS,
   normalizeDateInput,
   normalizeStatusInput,
-  normalizeTimeInput,
   TOLERANCE_STORAGE_KEY,
   WORK_HOUR_ROWS,
 } from '../modules/hr/attendanceHelpers';
@@ -168,6 +172,27 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const importInputRef = useRef<HTMLInputElement>(null);
   const [correctionFilter, setCorrectionFilter] = useState<'all' | RequestApprovalStatus>('all');
   const [workHourModalOpen, setWorkHourModalOpen] = useState(false);
+
+  // Live GPS + Camera verification modal state (mandatory for Hadir / Terlambat)
+  const [liveCaptureTarget, setLiveCaptureTarget] = useState<{
+    empId: string;
+    mode: 'checkIn' | 'checkOut';
+  } | null>(null);
+  const [liveCameraOpen, setLiveCameraOpen] = useState(false);
+  const [liveSelfieDataUrl, setLiveSelfieDataUrl] = useState('');
+  const [liveGpsCoords, setLiveGpsCoords] = useState<{
+    lat: number;
+    lng: number;
+    accuracy: number;
+    distanceM?: number;
+    locationLabel?: string;
+    locationRadiusM?: number;
+    insideGeofence?: boolean;
+  } | null>(null);
+  const [liveGpsBusy, setLiveGpsBusy] = useState(false);
+  const [liveGpsStatus, setLiveGpsStatus] = useState('');
+  const [liveGpsError, setLiveGpsError] = useState('');
+  const [liveCaptureError, setLiveCaptureError] = useState('');
   const shiftBadges = useMemo(
     () => resolveAllShiftBadges(workHourSettings),
     [workHourSettings],
@@ -357,25 +382,154 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     });
   }, [orderedEmployees, monthDays, attendance, monthSchedule, lateTolerance, workHourSettings]);
 
-  const handleMarkAllUnrecordedPresent = () => {
-    if (!onBulkUpdateAttendance) return;
-    const records: AttendanceRecord[] = [];
-    for (const emp of orderedEmployees) {
-      if (dayAttendance[emp.id]) continue;
-      const schedCode = monthSchedule[emp.id]?.[String(dayNum)] ?? '';
-      const def = shiftCodeToDefaultAttendance(schedCode, workHourSettings);
-      records.push({
-        employeeId: emp.id,
+  const openLiveCaptureModal = (empId: string, mode: 'checkIn' | 'checkOut') => {
+    setLiveCaptureTarget({ empId, mode });
+    setLiveSelfieDataUrl('');
+    setLiveGpsCoords(null);
+    setLiveGpsBusy(false);
+    setLiveGpsStatus('');
+    setLiveGpsError('');
+    setLiveCaptureError('');
+    setLiveCameraOpen(false);
+  };
+
+  const closeLiveCaptureModal = () => {
+    setLiveCaptureTarget(null);
+    setLiveCameraOpen(false);
+    setLiveSelfieDataUrl('');
+    setLiveGpsCoords(null);
+    setLiveGpsBusy(false);
+    setLiveGpsStatus('');
+    setLiveGpsError('');
+    setLiveCaptureError('');
+  };
+
+  const handleCaptureLiveGps = async () => {
+    if (!liveCaptureTarget) return;
+    setLiveGpsBusy(true);
+    setLiveGpsError('');
+    setLiveCaptureError('');
+    setLiveGpsStatus('Mengambil lokasi GPS...');
+    const res = await requestBrowserGps();
+    setLiveGpsBusy(false);
+    if (!res.ok) {
+      setLiveGpsCoords(null);
+      setLiveGpsStatus('');
+      setLiveGpsError(res.error);
+      return;
+    }
+    const { lat, lng, accuracy } = res;
+    const allowedLocs = getAllowedGeofenceLocations(geofenceSettings, liveCaptureTarget.empId);
+    const match = geofenceSettings.enabled
+      ? findNearestGeofenceLocation(lat, lng, geofenceSettings, liveCaptureTarget.empId)
+      : null;
+    setLiveGpsCoords({
+      lat,
+      lng,
+      accuracy,
+      distanceM: match?.distanceM,
+      locationLabel: match?.location.label,
+      locationRadiusM: match?.location.radiusMeters,
+      insideGeofence: geofenceSettings.enabled ? Boolean(match?.inside) : undefined,
+    });
+    setLiveGpsStatus(
+      match
+        ? `GPS aktif · ${formatDistanceMeters(match.distanceM)} dari ${match.location.label} (±${accuracy} m)`
+        : geofenceSettings.enabled && allowedLocs.length === 0
+          ? 'Belum ada lokasi kantor yang ditetapkan untuk karyawan ini.'
+          : `GPS aktif (${lat}, ${lng}) · akurasi ±${accuracy} m`,
+    );
+  };
+
+  const handleConfirmLiveCapture = () => {
+    if (!liveCaptureTarget || !canEdit) return;
+    const { empId, mode } = liveCaptureTarget;
+    if (!hasAttendancePhoto(liveSelfieDataUrl)) {
+      setLiveCaptureError('Wajib ambil foto kamera langsung terlebih dahulu.');
+      return;
+    }
+    if (!liveGpsCoords || !hasAttendanceGps(liveGpsCoords.lat, liveGpsCoords.lng)) {
+      setLiveCaptureError('Wajib ambil lokasi GPS terlebih dahulu.');
+      return;
+    }
+    const allowedLocs = getAllowedGeofenceLocations(geofenceSettings, empId);
+    if (geofenceSettings.enabled) {
+      if (allowedLocs.length === 0) {
+        setLiveCaptureError('Belum ada lokasi kantor yang diizinkan untuk karyawan ini.');
+        return;
+      }
+      const match = findNearestGeofenceLocation(
+        liveGpsCoords.lat,
+        liveGpsCoords.lng,
+        geofenceSettings,
+        empId,
+      );
+      if (!match?.inside) {
+        setLiveCaptureError('Lokasi berada di luar radius kantor yang diizinkan.');
+        return;
+      }
+    }
+
+    const nowTime = getCurrentTimeHHMM();
+    const existing = dayAttendance[empId];
+    const schedCode = (monthSchedule[empId]?.[String(dayNum)] ?? '') as ShiftCode;
+    const matchedLabel = liveGpsCoords.locationLabel;
+
+    if (mode === 'checkIn') {
+      const lm = computeLateMinutes(nowTime, schedCode, lateTolerance, workHourSettings);
+      onUpdateAttendance({
+        ...(existing ?? {}),
+        employeeId: empId,
         date: selectedDate,
-        ...def,
+        status: lm > 0 ? 'Terlambat' : 'Hadir',
+        checkIn: nowTime,
+        checkOut: existing?.checkOut ?? '',
+        note:
+          existing?.note ||
+          (matchedLabel
+            ? `Absen GPS & Kamera di ${matchedLabel}`
+            : 'Absen GPS & Kamera'),
+        checkInPhotoDataUrl: liveSelfieDataUrl,
+        checkInLat: liveGpsCoords.lat,
+        checkInLng: liveGpsCoords.lng,
+        checkInAccuracy: liveGpsCoords.accuracy,
+        checkInDistanceM: liveGpsCoords.distanceM,
+        checkInLocationLabel: matchedLabel,
+      });
+    } else {
+      const hasExistingInProof = existing ? hasVerifiedCheckInProof(existing) : false;
+      onUpdateAttendance({
+        ...(existing ?? {}),
+        employeeId: empId,
+        date: selectedDate,
+        status: existing?.status === 'Terlambat' ? 'Terlambat' : 'Hadir',
+        checkIn: existing?.checkIn || nowTime,
+        checkOut: nowTime,
+        note:
+          existing?.note ||
+          (matchedLabel
+            ? `Absen GPS & Kamera di ${matchedLabel}`
+            : 'Absen GPS & Kamera'),
+        ...(hasExistingInProof
+          ? {}
+          : {
+              checkInPhotoDataUrl: liveSelfieDataUrl,
+              checkInLat: liveGpsCoords.lat,
+              checkInLng: liveGpsCoords.lng,
+              checkInAccuracy: liveGpsCoords.accuracy,
+              checkInDistanceM: liveGpsCoords.distanceM,
+              checkInLocationLabel: matchedLabel,
+            }),
+        checkOutPhotoDataUrl: liveSelfieDataUrl,
+        checkOutLat: liveGpsCoords.lat,
+        checkOutLng: liveGpsCoords.lng,
+        checkOutAccuracy: liveGpsCoords.accuracy,
+        checkOutDistanceM: liveGpsCoords.distanceM,
+        checkOutLocationLabel: matchedLabel,
       });
     }
-    if (records.length === 0) return;
-    onBulkUpdateAttendance(
-      selectedDate,
-      records,
-      `Tandai otomatis ${records.length} karyawan yang belum tercatat (${selectedDate})`,
-    );
+
+    closeLiveCaptureModal();
   };
 
   const handleShiftMonth = (delta: number) => {
@@ -528,6 +682,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
       const records: AttendanceRecord[] = [];
       let skipped = 0;
+      let skippedPresence = 0;
 
       for (const row of rows) {
         const normalized: Record<string, unknown> = {};
@@ -546,24 +701,28 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           skipped += 1;
           continue;
         }
-        const checkIn = normalizeTimeInput(normalized.jammasuk ?? normalized.checkin ?? normalized.masuk);
-        const checkOut = normalizeTimeInput(
-          normalized.jampulang ?? normalized.checkout ?? normalized.pulang,
-        );
+        // Hadir & Terlambat require live GPS + Camera verification and cannot be imported via Excel/CSV
+        if (statusVal === 'Hadir' || statusVal === 'Terlambat') {
+          skipped += 1;
+          skippedPresence += 1;
+          continue;
+        }
         const note = String(normalized.catatan ?? normalized.note ?? normalized.keterangan ?? '').trim();
         records.push({
           employeeId: emp.id,
           date: dateISO,
           status: statusVal,
-          checkIn,
-          checkOut,
+          checkIn: '',
+          checkOut: '',
           note: note || 'Import Excel/CSV',
         });
       }
 
       if (records.length === 0) {
         setImportError(
-          'Tidak ada baris valid yang cocok. Pastikan ada kolom NIK/NAMA dan STATUS (Hadir/Terlambat/Sakit/Izin/Cuti/Alpha/Libur).',
+          skippedPresence > 0
+            ? `${skippedPresence} baris Hadir/Terlambat dilewati karena absensi hadir wajib menggunakan GPS & kamera langsung. Import Excel hanya untuk status Sakit, Izin, Cuti, Alpha, atau Libur.`
+            : 'Tidak ada baris valid yang cocok. Pastikan ada kolom NIK/NAMA dan STATUS (Sakit/Izin/Cuti/Alpha/Libur).',
         );
         return;
       }
@@ -581,10 +740,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         NIK: e.nik || '',
         NAMA: e.name,
         TANGGAL: selectedDate,
-        STATUS: 'Hadir',
-        'JAM MASUK': '08:00',
-        'JAM PULANG': '17:00',
-        CATATAN: '',
+        STATUS: 'Izin',
+        CATATAN: 'Keterangan (Hadir/Terlambat wajib GPS & Kamera)',
       }));
     const ws = XLSX.utils.json_to_sheet(
       sample.length > 0
@@ -594,10 +751,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               NIK: 'EMP-001',
               NAMA: 'Nama Karyawan',
               TANGGAL: selectedDate,
-              STATUS: 'Hadir',
-              'JAM MASUK': '08:00',
-              'JAM PULANG': '17:00',
-              CATATAN: '',
+              STATUS: 'Izin',
+              CATATAN: 'Keterangan (Hadir/Terlambat wajib GPS & Kamera)',
             },
           ],
     );
@@ -606,29 +761,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     XLSX.writeFile(wb, `template-import-absensi-${selectedDate}.xlsx`);
   };
 
-  const handleUseCurrentLocationForGeo = (locId: string) => {
-    if (!navigator.geolocation) {
-      setGeoMessage('Browser tidak mendukung geolokasi.');
-      return;
-    }
+  const handleUseCurrentLocationForGeo = async (locId: string) => {
     setGeoBusyLocId(locId);
     setGeoMessage('Mengambil koordinat GPS...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        setGeoDraftLocations((prev) =>
-          prev.map((loc) => (loc.id === locId ? { ...loc, lat, lng } : loc)),
-        );
-        setGeoBusyLocId(null);
-        setGeoMessage('Koordinat lokasi saat ini berhasil diambil.');
-      },
-      () => {
-        setGeoBusyLocId(null);
-        setGeoMessage('Gagal mengambil lokasi. Pastikan izin GPS diaktifkan.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
+    const res = await requestBrowserGps();
+    setGeoBusyLocId(null);
+    if (!res.ok) {
+      setGeoMessage(res.error);
+      return;
+    }
+    setGeoDraftLocations((prev) =>
+      prev.map((loc) => (loc.id === locId ? { ...loc, lat: res.lat, lng: res.lng } : loc)),
     );
+    setGeoMessage(`Koordinat lokasi saat ini berhasil diambil (±${res.accuracy} m).`);
   };
 
   const handleAddGeoLocation = () => {
@@ -880,24 +1025,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   })()}
                 </button>
               )}
-              {onBulkUpdateAttendance && dailySummary.Belum > 0 && (
-                <button
-                  type="button"
-                  onClick={handleMarkAllUnrecordedPresent}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
-                >
-                  <UserCheck className="h-3.5 w-3.5" />
-                  Tandai Kosong ({dailySummary.Belum})
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => onSyncFromSchedule(selectedDate)}
+                title="Sinkronkan status Libur, Cuti, Sakit, Izin dari jadwal (Hadir tetap wajib GPS & Kamera)"
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3.5 text-xs font-semibold text-white hover:bg-[#0F2A50] whitespace-nowrap cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Isi Sesuai Jadwal
+                Sinkron Libur/Cuti
               </button>
 
               {onClearDate && Object.keys(dayAttendance).length > 0 && (
@@ -1151,6 +1286,17 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </label>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs text-[#163A6C]">
+            <Camera className="h-4 w-4 shrink-0" />
+            <MapPin className="h-4 w-4 shrink-0" />
+            <span>
+              <strong>Wajib GPS &amp; Kamera Langsung:</strong> Status <strong>Hadir</strong> &amp;{' '}
+              <strong>Terlambat</strong> hanya bisa dicatat melalui verifikasi foto kamera langsung
+              dan lokasi GPS aktif. Status Libur, Cuti, Sakit, Izin, dan Alpha tetap dapat dicatat
+              langsung.
+            </span>
+          </div>
+
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <div className="roster-scroll overflow-x-auto">
               <table className="w-full min-w-[960px] border-collapse text-left text-sm">
@@ -1207,35 +1353,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                         });
                       };
 
-                      const handleCheckInChange = (timeVal: string) => {
-                        if (!canEdit) return;
-                        const lm = computeLateMinutes(timeVal, schedCode, lateTolerance, workHourSettings);
-                        let nextStatus: AttendanceStatus = rec.status;
-                        if (timeVal) {
-                          if (lm > 0) {
-                            nextStatus = 'Terlambat';
-                          } else if (
-                            !isRecorded ||
-                            rec.status === 'Terlambat' ||
-                            rec.status === 'Alpha'
-                          ) {
-                            nextStatus = 'Hadir';
-                          }
-                        }
-                        patch({ checkIn: timeVal, status: nextStatus });
-                      };
-
-                      const handleStampNow = (field: 'checkIn' | 'checkOut') => {
-                        const now = getCurrentTimeHHMM();
-                        if (field === 'checkIn') {
-                          handleCheckInChange(now);
-                        } else {
-                          patch({
-                            checkOut: now,
-                            status: isRecorded ? rec.status : 'Hadir',
-                          });
-                        }
-                      };
+                      const hasInProof = isRecorded && hasVerifiedCheckInProof(rec);
 
                       return (
                         <tr key={emp.id} className="hover:bg-slate-50/70">
@@ -1285,6 +1403,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                               onChange={(e) => {
                                 const nextStatus = e.target.value as AttendanceStatus;
                                 if (!nextStatus) return;
+                                if (
+                                  (nextStatus === 'Hadir' || nextStatus === 'Terlambat') &&
+                                  !hasInProof
+                                ) {
+                                  openLiveCaptureModal(emp.id, 'checkIn');
+                                  return;
+                                }
                                 const isOffLike =
                                   nextStatus === 'Libur' ||
                                   nextStatus === 'Cuti' ||
@@ -1293,12 +1418,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                                   nextStatus === 'Alpha';
                                 patch({
                                   status: nextStatus,
-                                  checkIn: isOffLike
-                                    ? ''
-                                    : rec.checkIn || (shiftMeta?.start ?? '08:00'),
-                                  checkOut: isOffLike
-                                    ? ''
-                                    : rec.checkOut || (shiftMeta?.end ?? '17:00'),
+                                  checkIn: isOffLike ? '' : rec.checkIn,
+                                  checkOut: isOffLike ? '' : rec.checkOut,
                                 });
                               }}
                               className={`h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs focus:border-[#163A6C] focus:outline-none disabled:opacity-60 cursor-pointer ${
@@ -1306,30 +1427,30 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                               }`}
                             >
                               <option value="">— Pilih —</option>
-                              {STATUS_OPTIONS.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
+                              {STATUS_OPTIONS.map((st) => {
+                                const isPresence = st === 'Hadir' || st === 'Terlambat';
+                                const lockedWithoutProof = isPresence && !hasInProof;
+                                return (
+                                  <option key={st} value={st} disabled={lockedWithoutProof}>
+                                    {lockedWithoutProof ? `${st} (Wajib GPS & Kamera)` : st}
+                                  </option>
+                                );
+                              })}
                             </select>
                           </td>
                           <td className="px-3 py-2">
                             <div className="flex items-center gap-1">
-                              <input
-                                type="time"
-                                disabled={!canEdit}
-                                value={isRecorded ? rec.checkIn : ''}
-                                onChange={(e) => handleCheckInChange(e.target.value)}
-                                className="h-8 w-full rounded-lg border border-slate-200 px-2 font-mono text-xs tabular-nums focus:border-[#163A6C] focus:outline-none disabled:opacity-60"
-                              />
+                              <span className="inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono text-xs tabular-nums text-slate-700">
+                                {isRecorded && rec.checkIn ? rec.checkIn : '--:--'}
+                              </span>
                               {canEdit && (
                                 <button
                                   type="button"
-                                  onClick={() => handleStampNow('checkIn')}
-                                  title="Catat jam masuk sekarang"
-                                  className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+                                  onClick={() => openLiveCaptureModal(emp.id, 'checkIn')}
+                                  title="Check In menggunakan GPS & Kamera langsung"
+                                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
                                 >
-                                  <Clock className="h-3.5 w-3.5" />
+                                  <Camera className="h-3.5 w-3.5" />
                                 </button>
                               )}
                             </div>
@@ -1341,21 +1462,17 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           </td>
                           <td className="px-3 py-2">
                             <div className="flex items-center gap-1">
-                              <input
-                                type="time"
-                                disabled={!canEdit}
-                                value={isRecorded ? rec.checkOut : ''}
-                                onChange={(e) => patch({ checkOut: e.target.value })}
-                                className="h-8 w-full rounded-lg border border-slate-200 px-2 font-mono text-xs tabular-nums focus:border-[#163A6C] focus:outline-none disabled:opacity-60"
-                              />
+                              <span className="inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono text-xs tabular-nums text-slate-700">
+                                {isRecorded && rec.checkOut ? rec.checkOut : '--:--'}
+                              </span>
                               {canEdit && (
                                 <button
                                   type="button"
-                                  onClick={() => handleStampNow('checkOut')}
-                                  title="Catat jam pulang sekarang"
-                                  className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 hover:bg-blue-50 hover:text-[#163A6C] cursor-pointer"
+                                  onClick={() => openLiveCaptureModal(emp.id, 'checkOut')}
+                                  title="Check Out menggunakan GPS & Kamera langsung"
+                                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 text-[10px] font-bold text-[#163A6C] hover:bg-blue-100 cursor-pointer"
                                 >
-                                  <Clock className="h-3.5 w-3.5" />
+                                  <Camera className="h-3.5 w-3.5" />
                                 </button>
                               )}
                             </div>
@@ -1366,13 +1483,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           <td className="px-3 py-2 text-center">
                             {(() => {
                               const hasPhoto =
-                                isSafeImageDataUrl(rec.checkInPhotoDataUrl) ||
-                                isSafeImageDataUrl(rec.checkOutPhotoDataUrl);
+                                hasAttendancePhoto(rec.checkInPhotoDataUrl) ||
+                                hasAttendancePhoto(rec.checkOutPhotoDataUrl);
                               const hasGps =
-                                (typeof rec.checkInLat === 'number' &&
-                                  typeof rec.checkInLng === 'number') ||
-                                (typeof rec.checkOutLat === 'number' &&
-                                  typeof rec.checkOutLng === 'number');
+                                hasAttendanceGps(rec.checkInLat, rec.checkInLng) ||
+                                hasAttendanceGps(rec.checkOutLat, rec.checkOutLng);
                               if (!hasPhoto && !hasGps) {
                                 return <span className="text-[11px] text-slate-300">—</span>;
                               }
@@ -2579,6 +2694,162 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Mandatory Live GPS + Camera Capture Modal */}
+      {liveCaptureTarget && (() => {
+        const targetEmp = employeeMap.get(liveCaptureTarget.empId);
+        const allowedLocs = getAllowedGeofenceLocations(geofenceSettings, liveCaptureTarget.empId);
+        const hasPhotoReady = hasAttendancePhoto(liveSelfieDataUrl);
+        const hasGpsReady =
+          liveGpsCoords !== null && hasAttendanceGps(liveGpsCoords.lat, liveGpsCoords.lng);
+        const outsideGeo =
+          geofenceSettings.enabled &&
+          liveGpsCoords !== null &&
+          liveGpsCoords.insideGeofence === false;
+        const geoBlocked = geofenceSettings.enabled && (allowedLocs.length === 0 || outsideGeo);
+        const ready = hasPhotoReady && hasGpsReady && !geoBlocked;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+            onClick={closeLiveCaptureModal}
+          >
+            <div
+              className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
+                <div className="flex items-center gap-2">
+                  <Camera className="h-4 w-4" />
+                  <h3 className="text-sm font-bold">
+                    {liveCaptureTarget.mode === 'checkIn'
+                      ? 'Check In GPS & Kamera'
+                      : 'Check Out GPS & Kamera'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeLiveCaptureModal}
+                  className="rounded p-1 hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-3 p-5 text-xs">
+                <div>
+                  <p className="font-bold text-slate-900">{targetEmp?.name ?? '-'}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {formatDisplayDateID(selectedDate)} · Waktu akan dicatat otomatis saat disimpan
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLiveCaptureError('');
+                      setLiveCameraOpen(true);
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4 text-[#163A6C]" />
+                    {hasPhotoReady ? 'Foto Ulang Kamera' : 'Buka Kamera'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={liveGpsBusy}
+                    onClick={() => void handleCaptureLiveGps()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                  >
+                    <MapPin className="h-4 w-4 text-[#163A6C]" />
+                    {liveGpsBusy ? 'Mencari GPS...' : hasGpsReady ? 'Perbarui GPS' : 'Ambil GPS'}
+                  </button>
+                </div>
+
+                {isSafeImageDataUrl(liveSelfieDataUrl) && (
+                  <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5">
+                    <img
+                      src={liveSelfieDataUrl}
+                      alt="Foto kamera langsung"
+                      className="h-14 w-14 rounded-lg border border-slate-200 object-cover"
+                    />
+                    <span className="font-semibold text-emerald-700">Foto kamera siap</span>
+                    <button
+                      type="button"
+                      onClick={() => setLiveSelfieDataUrl('')}
+                      className="ml-auto text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+
+                {liveGpsError && (
+                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700">
+                    {liveGpsError}
+                  </p>
+                )}
+
+                {!liveGpsError && liveGpsStatus && (
+                  <p
+                    className={`rounded-lg border px-3 py-2 text-[11px] font-medium ${
+                      outsideGeo || (geofenceSettings.enabled && allowedLocs.length === 0)
+                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                        : hasGpsReady
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200 bg-slate-50 text-slate-600'
+                    }`}
+                  >
+                    {liveGpsStatus}
+                    {outsideGeo
+                      ? ' (di luar radius kantor)'
+                      : liveGpsCoords?.insideGeofence
+                        ? ' (dalam radius)'
+                        : ''}
+                  </p>
+                )}
+
+                {liveCaptureError && (
+                  <p className="text-[11px] font-semibold text-rose-600">{liveCaptureError}</p>
+                )}
+
+                <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={closeLiveCaptureModal}
+                    className="h-9 rounded-lg border border-slate-200 px-3 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={handleConfirmLiveCapture}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
+                  >
+                    <Check className="h-4 w-4" />
+                    {liveCaptureTarget.mode === 'checkIn'
+                      ? 'Simpan Check In'
+                      : 'Simpan Check Out'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      <LiveCameraCaptureModal
+        open={liveCameraOpen}
+        title="Foto Kamera Langsung Absensi"
+        defaultFacingMode="user"
+        onClose={() => setLiveCameraOpen(false)}
+        onCapture={(dataUrl) => {
+          setLiveSelfieDataUrl(dataUrl);
+          setLiveCaptureError('');
+          setLiveCameraOpen(false);
+        }}
+      />
     </div>
   );
 };

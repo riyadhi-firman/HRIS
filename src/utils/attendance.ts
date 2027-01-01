@@ -477,6 +477,108 @@ export function isSafeImageDataUrl(url?: string): boolean {
   return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url);
 }
 
+export function hasAttendancePhoto(url?: string): boolean {
+  return isSafeImageDataUrl(url);
+}
+
+export function hasAttendanceGps(lat?: number, lng?: number): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  );
+}
+
+export function hasVerifiedCheckInProof(record: {
+  checkInPhotoDataUrl?: string;
+  checkInLat?: number;
+  checkInLng?: number;
+}): boolean {
+  return (
+    hasAttendancePhoto(record.checkInPhotoDataUrl) &&
+    hasAttendanceGps(record.checkInLat, record.checkInLng)
+  );
+}
+
+export function hasVerifiedCheckOutProof(record: {
+  checkOutPhotoDataUrl?: string;
+  checkOutLat?: number;
+  checkOutLng?: number;
+}): boolean {
+  return (
+    hasAttendancePhoto(record.checkOutPhotoDataUrl) &&
+    hasAttendanceGps(record.checkOutLat, record.checkOutLng)
+  );
+}
+
+export type BrowserGpsResult =
+  | {
+      ok: true;
+      lat: number;
+      lng: number;
+      accuracy: number;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+function getGeolocationErrorMessage(err: GeolocationPositionError): string {
+  switch (err.code) {
+    case 1:
+      return 'Izin GPS ditolak. Aktifkan izin lokasi di browser/perangkat Anda lalu coba lagi.';
+    case 2:
+      return 'Sinyal GPS tidak tersedia. Pastikan layanan lokasi perangkat aktif.';
+    case 3:
+      return 'Waktu tunggu GPS habis. Coba lagi di area dengan sinyal lebih baik.';
+    default:
+      return 'Gagal mengambil lokasi GPS. Pastikan izin lokasi aktif.';
+  }
+}
+
+export function requestBrowserGps(): Promise<BrowserGpsResult> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      resolve({ ok: false, error: 'Browser ini tidak mendukung geolokasi GPS.' });
+      return;
+    }
+    if (!window.isSecureContext && window.location.hostname !== 'localhost') {
+      resolve({ ok: false, error: 'Akses GPS membutuhkan koneksi aman (HTTPS).' });
+      return;
+    }
+
+    const onSuccess = (pos: GeolocationPosition) => {
+      resolve({
+        ok: true,
+        lat: Number(pos.coords.latitude.toFixed(6)),
+        lng: Number(pos.coords.longitude.toFixed(6)),
+        accuracy: Math.round(pos.coords.accuracy || 0),
+      });
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (err) => {
+        // Fallback to network/standard accuracy when high accuracy times out or is unavailable
+        if (err.code === 2 || err.code === 3) {
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            (fallbackErr) =>
+              resolve({ ok: false, error: getGeolocationErrorMessage(fallbackErr) }),
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+          );
+          return;
+        }
+        resolve({ ok: false, error: getGeolocationErrorMessage(err) });
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+    );
+  });
+}
+
 export function buildOpenStreetMapUrl(lat: number, lng: number): string {
   const safeLat = Number(lat).toFixed(6);
   const safeLng = Number(lng).toFixed(6);

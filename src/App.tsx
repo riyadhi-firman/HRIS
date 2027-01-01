@@ -93,7 +93,11 @@ import {
   formatMonthKey,
   getMonthDays,
 } from './utils/date';
-import { shiftCodeToDefaultAttendance } from './utils/attendance';
+import {
+  hasVerifiedCheckInProof,
+  hasVerifiedCheckOutProof,
+  shiftCodeToDefaultAttendance,
+} from './utils/attendance';
 import { getDivisionSubtreeIds } from './utils/division';
 import {
   applyStockDeltaWithMovements,
@@ -2440,6 +2444,18 @@ export default function App() {
 
   // Attendance handlers
   const handleUpdateAttendance = (record: AttendanceRecord) => {
+    const existing = state.attendance[record.date]?.[record.employeeId];
+    const isPresence = record.status === 'Hadir' || record.status === 'Terlambat';
+    if (isPresence && !hasVerifiedCheckInProof(record)) {
+      showToast('Absensi Hadir/Terlambat wajib menggunakan GPS & kamera langsung.');
+      return;
+    }
+    const isSettingNewCheckOut =
+      Boolean(record.checkOut) && record.checkOut !== (existing?.checkOut ?? '');
+    if (isSettingNewCheckOut && !hasVerifiedCheckOutProof(record)) {
+      showToast('Check Out wajib menggunakan GPS & kamera langsung.');
+      return;
+    }
     setState((prev) => {
       const dateMap = { ...(prev.attendance[record.date] ?? {}) };
       dateMap[record.employeeId] = record;
@@ -2456,6 +2472,7 @@ export default function App() {
   const handleSyncAttendanceFromSchedule = (dateISO: string) => {
     const [y, m, d] = dateISO.split('-').map(Number);
     const mk = formatMonthKey(y, m - 1);
+    let syncedCount = 0;
     setState((prev) => {
       const monthSched = prev.schedules[mk] ?? {};
       const nextDateMap: Record<string, AttendanceRecord> = {
@@ -2468,15 +2485,23 @@ export default function App() {
         }
         const code = (monthSched[emp.id]?.[String(d)] ?? '') as ShiftCode;
         const def = shiftCodeToDefaultAttendance(code, prev.workHourSettings);
-
+        // Never auto-fill Hadir/Terlambat without live GPS + Camera verification
+        if (def.status === 'Hadir' || def.status === 'Terlambat') {
+          continue;
+        }
+        const existing = nextDateMap[emp.id];
+        if (existing && (existing.status === 'Hadir' || existing.status === 'Terlambat')) {
+          continue;
+        }
         nextDateMap[emp.id] = {
           employeeId: emp.id,
           date: dateISO,
           status: def.status,
-          checkIn: def.checkIn,
-          checkOut: def.checkOut,
-          note: nextDateMap[emp.id]?.note ?? def.note,
+          checkIn: '',
+          checkOut: '',
+          note: existing?.note ?? def.note,
         };
+        syncedCount += 1;
       }
       return {
         ...prev,
@@ -2487,12 +2512,16 @@ export default function App() {
         auditLogs: appendAudit(
           prev,
           'Absensi',
-          'Isi Absensi dari Jadwal',
-          `Sinkronisasi absensi tanggal ${dateISO}`,
+          'Sinkron Libur/Cuti dari Jadwal',
+          `Sinkronisasi status non-hadir tanggal ${dateISO} (${syncedCount} entri)`,
         ),
       };
     });
-    showToast(`Absensi tanggal ${dateISO} diisi otomatis sesuai jadwal.`);
+    showToast(
+      syncedCount > 0
+        ? `${syncedCount} status Libur/Cuti/Sakit/Izin tanggal ${dateISO} disinkronkan. Kehadiran wajib via GPS & Kamera.`
+        : `Tidak ada jadwal Libur/Cuti/Sakit/Izin baru pada ${dateISO}. Kehadiran wajib via GPS & Kamera.`,
+    );
   };
 
   const handleSyncAttendanceMonth = (year: number, monthIndex: number) => {
@@ -2514,10 +2543,15 @@ export default function App() {
           if (currentDay[emp.id]) continue;
           const code = (monthSched[emp.id]?.[String(dayMeta.day)] ?? '') as ShiftCode;
           const def = shiftCodeToDefaultAttendance(code, prev.workHourSettings);
+          // Never auto-fill Hadir/Terlambat without live GPS + Camera verification
+          if (def.status === 'Hadir' || def.status === 'Terlambat') continue;
           currentDay[emp.id] = {
             employeeId: emp.id,
             date: dayMeta.dateISO,
-            ...def,
+            status: def.status,
+            checkIn: '',
+            checkOut: '',
+            note: def.note,
           };
           changed = true;
           filledCount += 1;
@@ -2534,16 +2568,16 @@ export default function App() {
             ? appendAudit(
                 prev,
                 'Absensi',
-                'Isi Absensi 1 Bulan',
-                `Bulan ${mk}: ${filledCount} entri kosong diisi sesuai jadwal`,
+                'Sinkron Libur/Cuti 1 Bulan',
+                `Bulan ${mk}: ${filledCount} entri non-hadir diisi sesuai jadwal`,
               )
             : prev.auditLogs,
       };
     });
     showToast(
       filledCount > 0
-        ? `${filledCount} entri absensi bulan ${mk} diisi otomatis.`
-        : `Seluruh tanggal bulan ${mk} sudah tercatat.`,
+        ? `${filledCount} entri Libur/Cuti/Sakit/Izin bulan ${mk} diisi. Kehadiran wajib via GPS & Kamera.`
+        : `Tidak ada jadwal Libur/Cuti/Sakit/Izin kosong pada bulan ${mk}.`,
     );
   };
 
@@ -2553,9 +2587,17 @@ export default function App() {
     summary: string,
   ) => {
     if (records.length === 0) return;
+    const allowedRecords = records.filter((r) =>
+      r.status === 'Hadir' || r.status === 'Terlambat' ? hasVerifiedCheckInProof(r) : true,
+    );
+    const skippedCount = records.length - allowedRecords.length;
+    if (allowedRecords.length === 0) {
+      showToast('Absensi Hadir/Terlambat wajib menggunakan GPS & kamera langsung.');
+      return;
+    }
     setState((prev) => {
       const nextDay = { ...(prev.attendance[dateISO] ?? {}) };
-      for (const r of records) {
+      for (const r of allowedRecords) {
         nextDay[r.employeeId] = r;
       }
       return {
@@ -2567,7 +2609,11 @@ export default function App() {
         auditLogs: appendAudit(prev, 'Absensi', 'Isi Absensi Massal', summary),
       };
     });
-    showToast(`${records.length} data absensi berhasil disimpan.`);
+    showToast(
+      skippedCount > 0
+        ? `${allowedRecords.length} data disimpan; ${skippedCount} data Hadir/Terlambat dilewati (wajib GPS & Kamera).`
+        : `${allowedRecords.length} data absensi berhasil disimpan.`,
+    );
   };
 
   const handleClearAttendanceDate = (dateISO: string) => {
@@ -2706,9 +2752,17 @@ export default function App() {
       showToast('Akses ditolak: Anda tidak memiliki izin mengimpor absensi.');
       return;
     }
+    const allowedRecords = records.filter((rec) =>
+      rec.status === 'Hadir' || rec.status === 'Terlambat' ? hasVerifiedCheckInProof(rec) : true,
+    );
+    const skippedCount = records.length - allowedRecords.length;
+    if (allowedRecords.length === 0) {
+      showToast('Import ditolak: Hadir/Terlambat wajib menggunakan GPS & kamera langsung.');
+      return;
+    }
     setState((prev) => {
       const nextAttendance = { ...prev.attendance };
-      for (const rec of records) {
+      for (const rec of allowedRecords) {
         const dayBucket = { ...(nextAttendance[rec.date] ?? {}) };
         dayBucket[rec.employeeId] = {
           ...(dayBucket[rec.employeeId] ?? {}),
@@ -2722,7 +2776,11 @@ export default function App() {
         auditLogs: appendAudit(prev, 'Absensi', 'Import Absensi Excel/CSV', summary),
       };
     });
-    showToast(`${records.length} data absensi berhasil diimpor.`);
+    showToast(
+      skippedCount > 0
+        ? `${allowedRecords.length} data diimpor; ${skippedCount} baris Hadir/Terlambat dilewati (wajib GPS & Kamera).`
+        : `${allowedRecords.length} data absensi berhasil diimpor.`,
+    );
   };
 
   const handleAddAttendanceCorrection = (
@@ -2766,6 +2824,18 @@ export default function App() {
     }
     const current = state.attendanceCorrections.find((c) => c.id === id);
     if (!current) return;
+    if (
+      status === 'Disetujui' &&
+      (current.requestedStatus === 'Hadir' || current.requestedStatus === 'Terlambat')
+    ) {
+      const existingAtt = state.attendance[current.date]?.[current.employeeId];
+      if (!existingAtt || !hasVerifiedCheckInProof(existingAtt)) {
+        showToast(
+          'Tidak dapat menyetujui koreksi Hadir/Terlambat tanpa bukti GPS & kamera langsung.',
+        );
+        return;
+      }
+    }
     const wf = getEmployeeWorkflow('koreksi_absensi', current.employeeId);
     const actorName = currentUser?.displayName || accessProfile.role;
     const res = advanceApprovalSteps({
@@ -2804,16 +2874,20 @@ export default function App() {
       if (res.finalStatus === 'Disetujui') {
         const dayBucket = { ...(prev.attendance[target.date] ?? {}) };
         const existing = dayBucket[target.employeeId];
-        dayBucket[target.employeeId] = {
-          ...(existing ?? {}),
-          employeeId: target.employeeId,
-          date: target.date,
-          status: target.requestedStatus,
-          checkIn: target.requestedCheckIn,
-          checkOut: target.requestedCheckOut,
-          note: `Koreksi disetujui: ${target.reason}`,
-        };
-        nextAttendance = { ...prev.attendance, [target.date]: dayBucket };
+        const isPresence =
+          target.requestedStatus === 'Hadir' || target.requestedStatus === 'Terlambat';
+        if (!isPresence || (existing && hasVerifiedCheckInProof(existing))) {
+          dayBucket[target.employeeId] = {
+            ...(existing ?? {}),
+            employeeId: target.employeeId,
+            date: target.date,
+            status: target.requestedStatus,
+            checkIn: isPresence ? existing?.checkIn || target.requestedCheckIn : '',
+            checkOut: isPresence ? existing?.checkOut || '' : '',
+            note: `Koreksi disetujui: ${target.reason}`,
+          };
+          nextAttendance = { ...prev.attendance, [target.date]: dayBucket };
+        }
       }
       const auditAction =
         res.finalStatus === 'Menunggu'
