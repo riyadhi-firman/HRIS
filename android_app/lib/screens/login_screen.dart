@@ -135,11 +135,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Center(child: Text('NetKerja', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: NK.navy))),
+                Center(child: Text('NetKerja', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: NK.navy))),
                 Center(
                   child: Text(
                     _setupMode ? 'Buat Akun Admin Pertama' : 'Masuk ke NetKerja',
-                    style: const TextStyle(fontSize: 13, color: NK.textSecondary),
+                    style: TextStyle(fontSize: 13, color: NK.textSecondary),
                   ),
                 ),
                 const SizedBox(height: 28),
@@ -148,7 +148,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(color: NK.dangerBg, borderRadius: BorderRadius.circular(10), border: Border.all(color: NK.danger.withValues(alpha: 0.3))),
-                    child: Text(_error!, style: const TextStyle(fontSize: 12, color: NK.danger)),
+                    child: Text(_error!, style: TextStyle(fontSize: 12, color: NK.danger)),
                   ),
                 if (_setupMode)
                   Padding(
@@ -204,7 +204,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ],
                 const SizedBox(height: 16),
-                const Center(
+                Center(
                   child: Text('Server: office.mmd.net.id', style: TextStyle(fontSize: 11, color: NK.textSecondary)),
                 ),
               ],

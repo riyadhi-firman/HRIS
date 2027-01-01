@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/api.dart';
+import 'core/background.dart';
 import 'core/repo.dart';
 import 'core/sync.dart';
 import 'core/theme.dart';
@@ -19,7 +20,11 @@ void main() async {
   ));
   await Api.loadSession();
   await Repo.I.boot();
-  if (Api.isLoggedIn) await SyncQueue.init();
+  await Notifier.init();
+  if (Api.isLoggedIn) {
+    await SyncQueue.init();
+    await BackgroundScheduler.start();
+  }
   runApp(const NetKerjaApp());
 }
 
@@ -34,9 +39,24 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
   bool _loggedIn = Api.isLoggedIn;
   ThemeMode _mode = ThemeMode.light;
 
+  @override
+  void initState() {
+    super.initState();
+    NK.dark = _mode == ThemeMode.dark;
+  }
+
+  void _toggleTheme() {
+    setState(() {
+      _mode = _mode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+      NK.dark = _mode == ThemeMode.dark;
+      // rebuild penuh: token NK adalah getter statis, jadi perlu setState di root
+    });
+  }
+
   Future<void> _afterLogin() async {
     await Repo.I.boot();
     await SyncQueue.init();
+    await BackgroundScheduler.start();
     await Repo.I.refresh();
     if (mounted) setState(() => _loggedIn = true);
   }
@@ -52,10 +72,11 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
       home: _loggedIn
           ? MainShell(
               onLogout: () async {
+                await BackgroundScheduler.stop();
                 await Api.logout();
                 setState(() => _loggedIn = false);
               },
-              onToggleTheme: () => setState(() => _mode = _mode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light),
+              onToggleTheme: _toggleTheme,
             )
           : LoginScreen(onLogin: _afterLogin),
     );
@@ -74,7 +95,7 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _index = 0;
 
-  static const _localVersionCode = 3;
+  static const _localVersionCode = 4;
 
   @override
   void initState() {

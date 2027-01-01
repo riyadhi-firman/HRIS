@@ -65,7 +65,7 @@ class MoreScreen extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(color: NK.navyContainer, borderRadius: BorderRadius.circular(8)),
-                          child: const Icon(Icons.grid_view_rounded, size: 16, color: NK.navy),
+                          child: Icon(Icons.grid_view_rounded, size: 16, color: NK.navy),
                         ),
                         Text(it.$1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis),
                       ],
@@ -168,11 +168,11 @@ class MoreScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                    Text(sub, style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                    Text(sub, style: TextStyle(fontSize: 12, color: NK.textSecondary)),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right, color: NK.textSecondary),
+              Icon(Icons.chevron_right, color: NK.textSecondary),
             ],
           ),
         ),
@@ -210,7 +210,7 @@ class ReportsPage extends StatelessWidget {
                   Row(
                     children: [
                       const Expanded(child: Text('Tren Absensi & Disiplin', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700))),
-                      const StatusBadge(label: 'Terdisiplin: NOC (96)', fg: NK.success, bg: NK.successBg),
+                      StatusBadge(label: 'Terdisiplin: NOC (96)', fg: NK.success, bg: NK.successBg),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -233,7 +233,7 @@ class ReportsPage extends StatelessWidget {
                                 const months = ['Okt', 'Nov', 'Des', 'Jan'];
                                 final i = v.toInt();
                                 return Text(i >= 0 && i < months.length ? months[i] : '',
-                                    style: const TextStyle(fontSize: 10, color: NK.textSecondary));
+                                    style: TextStyle(fontSize: 10, color: NK.textSecondary));
                               },
                             ),
                           ),
@@ -282,7 +282,7 @@ class ReportsPage extends StatelessWidget {
                                 const d = ['NOC', 'TECH', 'OPS', 'SALES'];
                                 final i = v.toInt();
                                 return Text(i >= 0 && i < d.length ? d[i] : '',
-                                    style: const TextStyle(fontSize: 10, color: NK.textSecondary));
+                                    style: TextStyle(fontSize: 10, color: NK.textSecondary));
                               },
                             ),
                           ),
@@ -341,7 +341,7 @@ class ReportsPage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(fontSize: 11, color: NK.textSecondary)),
+            Text(label, style: TextStyle(fontSize: 11, color: NK.textSecondary)),
             Text(value, style: mono(20, w: FontWeight.w700, c: color)),
           ],
         ),

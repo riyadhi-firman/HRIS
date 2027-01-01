@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Express, Request, Response, NextFunction } from 'express';
+import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import Database from 'better-sqlite3';
+
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.resolve(process.cwd(), 'data', 'uploads');
 
 const PBKDF2_ITERATIONS = 100000;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -285,6 +287,31 @@ export function registerApi(app: Express) {
     res.json({ ok: true });
   });
 
+  // ---- Daftar akun di server (dipakai web untuk menampilkan akun Android) ----
+  app.get('/api/users', requireAuth, (req, res) => {
+    const actor = (req as AuthedReq).user!;
+    if (actor.role !== 'Admin') {
+      res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat melihat daftar akun.' });
+      return;
+    }
+    const rows = db.prepare('SELECT id, username, display_name, role, employee_id, status, created_at, last_login_at FROM users ORDER BY created_at').all() as Array<{
+      id: string; username: string; display_name: string; role: string; employee_id: string; status: string; created_at: string; last_login_at: string | null;
+    }>;
+    res.json({
+      ok: true,
+      users: rows.map((r) => ({
+        id: r.id,
+        username: r.username,
+        displayName: r.display_name,
+        role: r.role,
+        employeeId: r.employee_id,
+        status: r.status,
+        createdAt: r.created_at,
+        lastLoginAt: r.last_login_at,
+      })),
+    });
+  });
+
   // ---- Kelola akun (admin) agar akun web bisa dipakai login Android ----
   app.post('/api/users', requireAuth, (req, res) => {
     const actor = (req as AuthedReq).user!;
@@ -394,16 +421,21 @@ export function registerApi(app: Express) {
   });
 
   app.put('/api/state', requireAuth, (req, res) => {
-    const state = req.body?.state;
-    if (!state || typeof state !== 'object' || Array.isArray(state)) {
-      res.status(400).json({ ok: false, error: 'Body harus { state: {...} }.' });
+    // Terima { state: {...} } (penuh) atau { patch: {...} } (hanya field berubah).
+    const patch = (req.body?.patch ?? req.body?.state) as Record<string, unknown> | undefined;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      res.status(400).json({ ok: false, error: 'Body harus { patch: {...} } atau { state: {...} }.' });
+      return;
+    }
+    const keys = Object.keys(patch).filter(isStateCollection);
+    if (keys.length === 0) {
+      res.status(400).json({ ok: false, error: 'Tidak ada field state yang valid.' });
       return;
     }
     const ts = nowIso();
     const tx = db.transaction(() => {
-      for (const key of Object.keys(state as Record<string, unknown>)) {
-        if (!isStateCollection(key)) continue;
-        const val = (state as Record<string, unknown>)[key];
+      for (const key of keys) {
+        const val = patch[key];
         db.prepare('DELETE FROM collections WHERE name = ?').run(key);
         if (Array.isArray(val)) {
           const ins = db.prepare(
@@ -425,10 +457,36 @@ export function registerApi(app: Express) {
       }
     });
     tx();
-    res.json({ ok: true, updatedAt: ts });
+    res.json({ ok: true, updatedAt: ts, keys: keys.length });
   });
 
   // ---- Absensi idempotent dengan client_uuid ----
+  // ---- Upload file (foto bukti / selfie) ----
+  app.post('/api/uploads', requireAuth, (req, res) => {
+    const { dataUrl, name } = req.body ?? {};
+    if (typeof dataUrl !== 'string') {
+      res.status(400).json({ ok: false, error: 'dataUrl wajib string.' });
+      return;
+    }
+    const m = /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/.exec(dataUrl);
+    if (!m) {
+      res.status(400).json({ ok: false, error: 'Format data URL tidak didukung (png/jpeg/webp).' });
+      return;
+    }
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 4 * 1024 * 1024) {
+      res.status(413).json({ ok: false, error: 'Ukuran gambar melebihi 4 MB.' });
+      return;
+    }
+    const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+    const safeName = `${crypto.randomUUID()}.${ext}`;
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    fs.writeFileSync(path.join(UPLOAD_DIR, safeName), buf);
+    res.status(201).json({ ok: true, path: `/uploads/${safeName}`, bytes: buf.length, name: String(name || '').slice(0, 120) });
+  });
+
+  app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: true }));
+
   app.post('/api/attendance', requireAuth, (req, res) => {
     const user = (req as AuthedReq).user!;
     const b = req.body ?? {};

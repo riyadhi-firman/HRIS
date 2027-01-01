@@ -168,7 +168,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   children: [
                     Text(time, style: mono(32, w: FontWeight.w700, c: NK.navy)),
                     const SizedBox(height: 4),
-                    const Text('WIB · Shift Pagi 08:00–17:00', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+                    Text('WIB · Shift Pagi 08:00–17:00', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
                     const SizedBox(height: 10),
                     StatusBadge(
                       label: checkedIn ? (checkedOut ? 'Selesai Absen' : 'Sudah Check-in') : 'Belum Absen',
@@ -212,7 +212,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                                 : _error != null
                                     ? Padding(
                                         padding: const EdgeInsets.all(12),
-                                        child: Text('Lokasi tidak tersedia: $_error', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: NK.danger)),
+                                        child: Text('Lokasi tidak tersedia: $_error', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: NK.danger)),
                                       )
                                     : const SizedBox.shrink(),
                           ),
@@ -221,7 +221,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     ),
                     if (_mockDetected) ...[
                       const SizedBox(height: 8),
-                      const Text('Lokasi palsu (mock GPS) terdeteksi — absensi diblokir.', style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600)),
+                      Text('Lokasi palsu (mock GPS) terdeteksi — absensi diblokir.', style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600)),
                     ],
                     if (_pos != null) ...[
                       const SizedBox(height: 8),
@@ -269,8 +269,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             const Text('Riwayat Terakhir', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             if (Repo.I.attendance.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text('Belum ada riwayat absensi.', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
               )
             else

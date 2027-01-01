@@ -84,6 +84,20 @@ export async function apiFetchState(): Promise<{ state: Partial<AppState>; updat
 
 let saveTimer: number | null = null;
 let lastSavedAt = 0;
+let lastSnapshot: AppState | null = null;
+
+function changedKeys(prev: AppState | null, next: AppState): string[] {
+  if (!prev) return Object.keys(next);
+  const keys: string[] = [];
+  for (const k of Object.keys(next) as Array<keyof AppState>) {
+    if (JSON.stringify(prev[k]) !== JSON.stringify(next[k])) keys.push(k as string);
+  }
+  return keys;
+}
+
+export function resetApiStateSnapshot(): void {
+  lastSnapshot = null;
+}
 
 export function apiSaveStateDebounced(state: AppState): void {
   if (!isApiEnabled()) return;
@@ -91,13 +105,23 @@ export function apiSaveStateDebounced(state: AppState): void {
   saveTimer = window.setTimeout(() => {
     saveTimer = null;
     if (!isApiEnabled()) return;
+    const keys = changedKeys(lastSnapshot, state);
+    if (keys.length === 0) return;
+    const patch: Record<string, unknown> = {};
+    for (const k of keys) {
+      patch[k] = (state as unknown as Record<string, unknown>)[k];
+    }
     lastSavedAt = Date.now();
     void request('/api/state', {
       method: 'PUT',
-      body: JSON.stringify({ state }),
-    }).catch(() => {
-      // offline -> localStorage tetap jadi sumber sementara
-    });
+      body: JSON.stringify({ patch }),
+    })
+      .then(() => {
+        lastSnapshot = state;
+      })
+      .catch(() => {
+        // offline -> localStorage tetap jadi sumber sementara; snapshot tidak di-update agar dicoba lagi
+      });
   }, 1500);
 }
 

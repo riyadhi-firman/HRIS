@@ -63,7 +63,7 @@ class HomeScreen extends StatelessWidget {
           width: double.infinity,
           color: NK.warningBg,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Text('$n data tertunda · menunggu sinkron', style: const TextStyle(fontSize: 12, color: NK.warning, fontWeight: FontWeight.w600)),
+          child: Text('$n data tertunda · menunggu sinkron', style: TextStyle(fontSize: 12, color: NK.warning, fontWeight: FontWeight.w600)),
         );
       },
     );
@@ -74,7 +74,7 @@ class HomeScreen extends StatelessWidget {
       width: double.infinity,
       color: NK.dangerBg,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Text('Gagal memuat: $msg', style: const TextStyle(fontSize: 12, color: NK.danger)),
+      child: Text('Gagal memuat: $msg', style: TextStyle(fontSize: 12, color: NK.danger)),
     );
   }
 
@@ -86,7 +86,7 @@ class HomeScreen extends StatelessWidget {
         left: 16,
         right: 16,
       ),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: NK.navy,
         borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
       ),
@@ -103,7 +103,7 @@ class HomeScreen extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(color: NK.navyContainer, borderRadius: BorderRadius.circular(8)),
                   child: Text(Api.role ?? 'Karyawan',
-                      style: const TextStyle(color: NK.navy, fontSize: 11, fontWeight: FontWeight.w700)),
+                      style: TextStyle(color: NK.navy, fontSize: 11, fontWeight: FontWeight.w700)),
                 ),
               ],
             ),
@@ -140,7 +140,7 @@ class HomeScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(e.key, style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                  Text(e.key, style: TextStyle(fontSize: 12, color: NK.textSecondary)),
                   Text(e.value, style: mono(22, w: FontWeight.w700, c: e.key == 'Kritis P1' && p1 > 0 ? NK.danger : NK.navy)),
                 ],
               ),
@@ -217,7 +217,7 @@ class HomeScreen extends StatelessWidget {
                         getTitlesWidget: (v, m) {
                           final i = v.toInt();
                           final d = now.subtract(Duration(days: 5 - i));
-                          return Text('${d.day}', style: const TextStyle(fontSize: 10, color: NK.textSecondary));
+                          return Text('${d.day}', style: TextStyle(fontSize: 10, color: NK.textSecondary));
                         },
                       ),
                     ),
@@ -255,7 +255,7 @@ class HomeScreen extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(color: NK.infoBg, borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.campaign_outlined, color: NK.info),
+              child: Icon(Icons.campaign_outlined, color: NK.info),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -266,7 +266,7 @@ class HomeScreen extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     list.isEmpty ? 'Belum ada pengumuman.' : list.first,
-                    style: const TextStyle(fontSize: 12, color: NK.textSecondary),
+                    style: TextStyle(fontSize: 12, color: NK.textSecondary),
                   ),
                 ],
               ),

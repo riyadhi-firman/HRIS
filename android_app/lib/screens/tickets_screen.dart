@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../core/background.dart';
 import '../core/repo.dart';
 import '../core/theme.dart';
 
@@ -11,6 +13,26 @@ class TicketsScreen extends StatefulWidget {
 
 class _TicketsScreenState extends State<TicketsScreen> {
   bool _pmMode = false;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    // Polling 30 dtk sebagai pengganti FCM: refresh tiket lalu notifikasi lokal P1/P2 baru.
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) async {
+      if (!mounted) return;
+      try {
+        final fresh = await Repo.I.refreshQuiet();
+        await Notifier.checkHighPriorityTickets(fresh);
+      } catch (_) {}
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -52,8 +74,8 @@ class _TicketsScreenState extends State<TicketsScreen> {
                 if (_pmMode)
                   _pmCard()
                 else if (tickets.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Center(child: Text('Belum ada tiket.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
                   )
                 else
@@ -74,7 +96,7 @@ class _TicketsScreenState extends State<TicketsScreen> {
           children: [
             Text(value, style: mono(20, w: FontWeight.w700, c: color)),
             const SizedBox(height: 2),
-            Text(label, style: const TextStyle(fontSize: 11, color: NK.textSecondary)),
+            Text(label, style: TextStyle(fontSize: 11, color: NK.textSecondary)),
           ],
         ),
       ),
@@ -135,7 +157,7 @@ class _TicketsScreenState extends State<TicketsScreen> {
                       const SizedBox(height: 8),
                       Text((t['title'] ?? '-').toString(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
-                      Text('Status $status · Divisi ${t['divisionId'] ?? '-'}', style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                      Text('Status $status · Divisi ${t['divisionId'] ?? '-'}', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
                       const SizedBox(height: 12),
                       Row(
                         children: [
@@ -195,7 +217,7 @@ class _TicketsScreenState extends State<TicketsScreen> {
                         children: [
                           Text(it.$1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                           const SizedBox(height: 2),
-                          Text(it.$2, style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                          Text(it.$2, style: TextStyle(fontSize: 12, color: NK.textSecondary)),
                         ],
                       ),
                     ),

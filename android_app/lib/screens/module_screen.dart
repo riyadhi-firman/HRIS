@@ -82,6 +82,86 @@ class _ModuleScreenState extends State<ModuleScreen> {
     } catch (_) {}
   }
 
+  Future<void> _openDetail(Map<String, dynamic> it) async {
+    final def = widget.def;
+    if (def.detailFields == null || def.detailFields!.isEmpty) {
+      await _openForm(existing: it);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: NK.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) {
+        var status = (it['status'] ?? 'Menunggu').toString();
+        final reason = TextEditingController(text: (it['reason'] ?? '').toString());
+        return StatefulBuilder(
+          builder: (ctx, setSt) => Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom, left: 16, right: 16, top: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(_titleOf(it), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(_summary(it), style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+                const SizedBox(height: 16),
+                const Text('Status', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final o in def.detailFields!.firstWhere((f) => f.key == 'status', orElse: () => const ModuleField('status', '', 'select', ['Menunggu'])).options)
+                      ChoiceChip(
+                        label: Text(o),
+                        selected: status == o,
+                        onSelected: (_) => setSt(() => status = o),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: reason,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Alasan (wajib bila menolak)'),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () async {
+                      if (status == 'Ditolak' && reason.text.trim().isEmpty) {
+                        ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Alasan wajib diisi saat menolak.')));
+                        return;
+                      }
+                      final updated = Map<String, dynamic>.from(it)
+                        ..['status'] = status
+                        ..['reason'] = reason.text.trim()
+                        ..['updatedAt'] = DateTime.now().toIso8601String();
+                      final id = (updated['id'] ?? '').toString();
+                      setState(() => _items = [updated, ..._items.where((e) => e['id'] != id)]);
+                      await Repo.I.cacheCollection(def.collection, _items);
+                      await SyncQueue.enqueue('doc', {'collection': def.collection, 'id': id, 'doc': updated});
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                    child: const Text('Simpan Keputusan'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   String _titleOf(Map<String, dynamic> it) {
     for (final f in widget.def.fields) {
       final v = it[f.key];
@@ -142,9 +222,9 @@ class _ModuleScreenState extends State<ModuleScreen> {
                 const SizedBox(height: 80),
                 Icon(Icons.cloud_off_outlined, size: 48, color: NK.textSecondary),
                 const SizedBox(height: 12),
-                const Center(child: Text('Tidak dapat memuat data.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
+                Center(child: Text('Tidak dapat memuat data.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
                 const SizedBox(height: 4),
-                Center(child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: NK.textSecondary))),
+                Center(child: Text(_error!, textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: NK.textSecondary))),
                 const SizedBox(height: 12),
                 Center(
                   child: OutlinedButton(onPressed: _load, child: const Text('Coba Lagi')),
@@ -157,7 +237,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
               padding: const EdgeInsets.all(24),
               children: [
                 const SizedBox(height: 100),
-                const Center(child: Text('Belum ada data.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
+                Center(child: Text('Belum ada data.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
                 const SizedBox(height: 8),
                 Center(
                   child: FilledButton.icon(
@@ -184,7 +264,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
                   alignment: Alignment.centerRight,
                   padding: const EdgeInsets.only(right: 20),
                   decoration: BoxDecoration(color: NK.dangerBg, borderRadius: BorderRadius.circular(14)),
-                  child: const Icon(Icons.delete_outline, color: NK.danger),
+                  child: Icon(Icons.delete_outline, color: NK.danger),
                 ),
                 confirmDismiss: (_) async {
                   return await showDialog<bool>(
@@ -208,7 +288,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
                 child: Card(
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
-                    onTap: () => _openForm(existing: it),
+                    onTap: () => _openDetail(it),
                     child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Column(
@@ -224,7 +304,7 @@ class _ModuleScreenState extends State<ModuleScreen> {
                           ),
                           if (_summary(it).isNotEmpty) ...[
                             const SizedBox(height: 4),
-                            Text(_summary(it), style: const TextStyle(fontSize: 12, color: NK.textSecondary), maxLines: 2, overflow: TextOverflow.ellipsis),
+                            Text(_summary(it), style: TextStyle(fontSize: 12, color: NK.textSecondary), maxLines: 2, overflow: TextOverflow.ellipsis),
                           ],
                         ],
                       ),

@@ -60,6 +60,17 @@ class Repo extends ChangeNotifier {
     }
   }
 
+  /// Refresh tanpa mengubah status error UI; kembalikan daftar tiket terbaru.
+  Future<List<Map<String, dynamic>>> refreshQuiet() async {
+    if (!Api.isLoggedIn) return _tickets;
+    await SyncQueue.flush();
+    final tickets = await Api.collection('tickets');
+    _tickets = tickets;
+    notifyListeners();
+    await _cache(_k[1], _tickets);
+    return _tickets;
+  }
+
   Future<void> refresh() async {
     if (!Api.isLoggedIn) return;
     _error = null;

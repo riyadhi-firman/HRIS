@@ -138,6 +138,12 @@ class Api {
     await _put('/api/geofence', config);
   }
 
+  /// Upload gambar (data URL) ke server; kembalikan path relatif /uploads/....
+  static Future<String> uploadImage(String dataUrl, {String name = ''}) async {
+    final r = await _post('/api/uploads', {'dataUrl': dataUrl, 'name': name});
+    return r['path'] as String;
+  }
+
   static Future<void> changePassword(String currentPassword, String newPassword) async {
     await _post('/api/auth/password', {
       'currentPassword': currentPassword,

@@ -22,7 +22,11 @@ class SyncQueue {
     return File('${dir.path}/outbox.json');
   }
 
-  static Future<void> init() async {
+  static bool _inited = false;
+
+  static Future<void> init({bool fromBackground = false}) async {
+    if (_inited && !fromBackground) return;
+    _inited = true;
     try {
       final f = await _file();
       if (await f.exists()) {
@@ -33,6 +37,11 @@ class SyncQueue {
       }
     } catch (_) {}
     _emit();
+    if (fromBackground) {
+      // Task background tidak punya listener UI; anggap online dan langsung flush.
+      online = true;
+      return;
+    }
 
     final conn = Connectivity();
     _connSub = conn.onConnectivityChanged.listen((results) {

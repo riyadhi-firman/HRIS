@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../core/api.dart';
 import '../core/repo.dart';
 import '../core/spk_pdf.dart';
 import '../core/sync.dart';
@@ -77,8 +78,8 @@ class _TasksScreenState extends State<TasksScreen> {
                   onRefresh: () => Repo.I.refresh(),
                   child: items.isEmpty
                       ? ListView(
-                          children: const [
-                            SizedBox(height: 120),
+                          children: [
+                            const SizedBox(height: 120),
                             Center(child: Text('Belum ada tugas.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
                           ],
                         )
@@ -118,7 +119,7 @@ class _TasksScreenState extends State<TasksScreen> {
               children: [
                 StatusBadge(label: status, fg: fg, bg: bg),
                 const Spacer(),
-                Text((t['customerName'] ?? '-').toString(), style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                Text((t['customerName'] ?? '-').toString(), style: TextStyle(fontSize: 12, color: NK.textSecondary)),
               ],
             ),
             const SizedBox(height: 8),
@@ -129,7 +130,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 spacing: 6,
                 children: [
                   if (photos > 0) StatusBadge(label: '$photos foto', fg: NK.teal, bg: NK.tealBg),
-                  if (hasSig) const StatusBadge(label: 'TTD ada', fg: NK.success, bg: NK.successBg),
+                  if (hasSig) StatusBadge(label: 'TTD ada', fg: NK.success, bg: NK.successBg),
                 ],
               ),
             ],
@@ -214,7 +215,7 @@ class _TasksScreenState extends State<TasksScreen> {
                     IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
                   ],
                 ),
-                Text('${t['customerName'] ?? '-'} · SPK ${t['id']}', style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                Text('${t['customerName'] ?? '-'} · SPK ${t['id']}', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
                 const SizedBox(height: 16),
                 const Text('Status', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
@@ -250,18 +251,31 @@ class _TasksScreenState extends State<TasksScreen> {
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(10),
-                            child: Image.memory(
-                              base64Decode((photos[i]['dataUrl'] as String).split(',').last),
-                              width: 84,
-                              height: 84,
-                              fit: BoxFit.cover,
-                            ),
+                            child: (photos[i]['dataUrl'] ?? '').toString().isNotEmpty
+                                ? Image.memory(
+                                    base64Decode((photos[i]['dataUrl'] as String).split(',').last),
+                                    width: 84,
+                                    height: 84,
+                                    fit: BoxFit.cover,
+                                  )
+                                : Image.network(
+                                    '${Api.baseUrl}${photos[i]['path'] ?? ''}',
+                                    width: 84,
+                                    height: 84,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Container(
+                                      width: 84,
+                                      height: 84,
+                                      color: NK.navyContainer,
+                                      child: Icon(Icons.image_outlined, color: NK.navy),
+                                    ),
+                                  ),
                           ),
                           Positioned(
                             right: -6,
                             top: -6,
                             child: IconButton(
-                              icon: const Icon(Icons.cancel, size: 18, color: NK.danger),
+                              icon: Icon(Icons.cancel, size: 18, color: NK.danger),
                               onPressed: () => setSt(() => photos.removeAt(i)),
                             ),
                           ),
@@ -270,15 +284,25 @@ class _TasksScreenState extends State<TasksScreen> {
                     InkWell(
                       onTap: () async {
                         final picker = ImagePicker();
-                        final x = await picker.pickImage(source: ImageSource.camera, maxWidth: 1280, imageQuality: 78);
+                        // Kompres agresif: maks 900px, JPEG 65% (target < 150 KB).
+                        final x = await picker.pickImage(source: ImageSource.camera, maxWidth: 900, imageQuality: 65);
                         if (x == null) return;
                         final bytes = await x.readAsBytes();
+                        final dataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+                        String? remotePath;
+                        try {
+                          remotePath = await Api.uploadImage(dataUrl, name: 'bukti-tugas');
+                        } catch (_) {
+                          // offline: simpan base64 lokal, diunggah saat sync berikutnya
+                        }
                         setSt(() {
                           photos.add({
                             'id': 'ph_${DateTime.now().microsecondsSinceEpoch}',
                             'label': 'Proses',
                             'caption': '',
-                            'dataUrl': 'data:image/jpeg;base64,${base64Encode(bytes)}',
+                            if (remotePath != null) 'path': remotePath,
+                            // dataUrl hanya disimpan bila belum terunggah (hemat ukuran dokumen)
+                            if (remotePath == null) 'dataUrl': dataUrl,
                             'timestamp': DateTime.now().toIso8601String(),
                           });
                         });
@@ -291,7 +315,7 @@ class _TasksScreenState extends State<TasksScreen> {
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: NK.outline),
                         ),
-                        child: const Icon(Icons.add_a_photo_outlined, color: NK.navy),
+                        child: Icon(Icons.add_a_photo_outlined, color: NK.navy),
                       ),
                     ),
                   ],
@@ -378,7 +402,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text('Tersimpan sebagai ${t['status'] ?? '-'} · pending sync ${SyncQueue.pendingCount}',
-                    style: const TextStyle(fontSize: 11, color: NK.textSecondary)),
+                    style: TextStyle(fontSize: 11, color: NK.textSecondary)),
               ],
             ),
           ),
@@ -402,7 +426,7 @@ class _TasksScreenState extends State<TasksScreen> {
           children: [
             Expanded(
               child: dataUrl.isEmpty
-                  ? const Center(child: Text('Tap untuk TTD', style: TextStyle(fontSize: 11, color: NK.textSecondary)))
+                  ? Center(child: Text('Tap untuk TTD', style: TextStyle(fontSize: 11, color: NK.textSecondary)))
                   : Image.memory(
                       base64Decode(dataUrl.split(',').last),
                       fit: BoxFit.contain,
@@ -411,19 +435,19 @@ class _TasksScreenState extends State<TasksScreen> {
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 4),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: NK.navyContainer,
-                borderRadius: BorderRadius.vertical(bottom: Radius.circular(9)),
+                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(9)),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: NK.navy)),
+                  Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: NK.navy)),
                   if (onClear != null)
                     GestureDetector(
                       onTap: onClear,
-                      child: const Padding(
-                        padding: EdgeInsets.only(left: 6),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 6),
                         child: Icon(Icons.close, size: 12, color: NK.danger),
                       ),
                     ),
@@ -487,7 +511,7 @@ class _ScanPageState extends State<_ScanPage> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.inventory_2_outlined, color: NK.navy, size: 40),
+                            Icon(Icons.inventory_2_outlined, color: NK.navy, size: 40),
                             const SizedBox(height: 10),
                             const Text('Hasil Scan', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                             const SizedBox(height: 6),

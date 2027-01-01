@@ -59,7 +59,7 @@ class _SignaturePageState extends State<SignaturePage> {
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text('Tanda tangani di area putih di bawah.', style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+            child: Text('Tanda tangani di area putih di bawah.', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
           ),
           Expanded(
             child: Padding(

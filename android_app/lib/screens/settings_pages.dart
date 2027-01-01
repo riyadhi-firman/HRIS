@@ -197,7 +197,7 @@ class _GeofenceSettingsPageState extends State<GeofenceSettingsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Koordinat kantor dipakai untuk validasi radius absensi.', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+          Text('Koordinat kantor dipakai untuk validasi radius absensi.', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
           const SizedBox(height: 12),
           if (_message != null)
             Container(
@@ -255,7 +255,7 @@ class GuidePage extends StatelessWidget {
               children: [
                 Text(items[i].$1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text(items[i].$2, style: const TextStyle(fontSize: 12, color: NK.textSecondary, height: 1.45)),
+                Text(items[i].$2, style: TextStyle(fontSize: 12, color: NK.textSecondary, height: 1.45)),
               ],
             ),
           ),

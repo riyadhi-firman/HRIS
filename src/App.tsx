@@ -96,6 +96,7 @@ import {
   apiNeedsSetup,
   apiSaveStateDebounced,
   isApiEnabled,
+  resetApiStateSnapshot,
 } from './utils/api';
 import {
   enumerateDates,
@@ -407,9 +408,13 @@ export default function App() {
     void apiFetchState().then((res) => {
       if (cancelled) return;
       setServerHydrated(true);
-      if (!res || !res.state) return;
+      if (!res || !res.state) {
+        resetApiStateSnapshot();
+        return;
+      }
       const remote = res.state as Partial<AppState>;
       if (!Array.isArray(remote.employees) && !Array.isArray(remote.divisions)) return;
+      resetApiStateSnapshot();
       setState((prev) => ({
         ...prev,
         ...remote,

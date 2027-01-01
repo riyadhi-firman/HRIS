@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -137,6 +137,33 @@ export const RbacView: React.FC<RbacViewProps> = ({
   const [accSaving, setAccSaving] = useState(false);
   const [accSearch, setAccSearch] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Akun yang tersimpan di server backend (dipakai login aplikasi Android).
+  const [serverAccounts, setServerAccounts] = useState<
+    Array<{ id: string; username: string; displayName: string; role: string; status: string; lastLoginAt: string | null; createdAt: string }>
+  >([]);
+  const [serverAccountsError, setServerAccountsError] = useState('');
+  const [serverAccountsLoading, setServerAccountsLoading] = useState(false);
+  useEffect(() => {
+    if (tab !== 'accounts') return;
+    let token = '';
+    try {
+      token = window.localStorage.getItem('nk_api_token') ?? '';
+    } catch {
+      token = '';
+    }
+    if (!token) return;
+    setServerAccountsLoading(true);
+    setServerAccountsError('');
+    void fetch('/api/users', { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((body) => {
+        if (body && body.ok && Array.isArray(body.users)) setServerAccounts(body.users);
+        else setServerAccountsError((body && body.error) || 'Gagal memuat akun server.');
+      })
+      .catch(() => setServerAccountsError('Tidak dapat menghubungi server.'))
+      .finally(() => setServerAccountsLoading(false));
+  }, [tab, userAccounts]);
 
   const divMap = useMemo(() => {
     const m = new Map<string, Division>();
@@ -650,6 +677,53 @@ export const RbacView: React.FC<RbacViewProps> = ({
               </table>
             </div>
           </div>
+
+          {serverAccountsLoading || serverAccountsError || serverAccounts.length > 0 ? (
+            <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-800">Akun Server (Aplikasi Android)</h3>
+                <span className="text-[11px] text-slate-500">{serverAccounts.length} akun di database</span>
+              </div>
+              {serverAccountsError ? (
+                <p className="text-xs text-rose-600">{serverAccountsError}</p>
+              ) : serverAccounts.length === 0 ? (
+                <p className="text-xs text-slate-500">Belum ada akun di server. Akun lokal disinkronkan otomatis setelah login lewat API.</p>
+              ) : (
+                <div className="roster-scroll overflow-x-auto">
+                  <table className="w-full min-w-[560px] border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 text-left text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                        <th className="border-b border-slate-200 px-3 py-2">Username</th>
+                        <th className="border-b border-slate-200 px-3 py-2">Nama</th>
+                        <th className="w-24 border-b border-slate-200 px-3 py-2 text-center">Peran</th>
+                        <th className="w-20 border-b border-slate-200 px-3 py-2 text-center">Status</th>
+                        <th className="w-40 border-b border-slate-200 px-3 py-2">Login Terakhir</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {serverAccounts.map((a) => (
+                        <tr key={a.id}>
+                          <td className="px-3 py-2 font-mono font-semibold text-slate-800">@{a.username}</td>
+                          <td className="px-3 py-2 text-slate-700">{a.displayName}</td>
+                          <td className="px-3 py-2 text-center">
+                            <span className={`inline-flex rounded border px-2 py-0.5 text-[10px] font-bold ${ROLE_BADGE[(a.role as UserRole) ?? 'Karyawan'] ?? ROLE_BADGE.Karyawan}`}>
+                              {a.role}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <span className={`inline-flex rounded border px-2 py-0.5 text-[10px] font-bold ${a.status === 'Aktif' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-500'}`}>
+                              {a.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{a.lastLoginAt ? a.lastLoginAt.slice(0, 16).replace('T', ' ') : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
         </section>
       ) : tab === 'matrix' ? (
         /* Tab 1: Permission Matrix */
