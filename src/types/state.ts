@@ -20,6 +20,7 @@ import type {
   KpiEvaluation,
   LeaveRequest,
   OvertimeRequest,
+  PayrollPeriodArchive,
   PayrollSettings,
   ScheduleMap,
   ShiftRosterPreset,
@@ -104,6 +105,7 @@ export interface AppState {
   taskRoutinePresets: TaskRoutinePreset[];
   payrollSettings: PayrollSettings;
   salaryOverrides: Record<string, EmployeeSalaryOverride>;
+  payrollArchives?: Record<string, PayrollPeriodArchive>;
   auditLogs: AuditLogEntry[];
   rolePermissions: RolePermissionMatrix;
   userAccounts: UserAccount[];

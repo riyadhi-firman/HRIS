@@ -130,21 +130,36 @@ export function formatPayslipSummaryMessage(
   periodLabel: string,
   row: PayrollRow,
 ): { subject: string; body: string } {
+  const totalAllowance =
+    row.positionAllowance +
+    row.mealAllowance +
+    row.transportAllowance +
+    row.otherAllowance +
+    row.bonusThr +
+    row.reimbursement +
+    row.extraEarnings.reduce((s, i) => s + i.amount, 0);
   return {
-    subject: `[${companyName}] Slip Gaji ${periodLabel} — ${row.name}`,
+    subject: `[${companyName}] Slip Gaji ${periodLabel} (${row.slipNumber}) — ${row.name}`,
     body: [
       `Halo ${row.name},`,
       '',
-      `Berikut ringkasan estimasi slip gaji Anda di ${companyName} periode ${periodLabel}:`,
+      `Berikut ringkasan slip gaji Anda di ${companyName} periode ${periodLabel} (${row.slipNumber}):`,
       `• Kehadiran      : ${row.presentDays} hari (Telat: ${row.lateDays}, Alpha: ${row.alphaDays})`,
       `• Gaji Pokok     : ${formatRupiah(row.baseSalary)}`,
+      totalAllowance > 0 ? `• Tunjangan/Bonus: ${formatRupiah(totalAllowance)}` : '',
       `• Uang Lembur    : ${formatRupiah(row.overtimePay)} (${row.overtimeHours} jam)`,
-      `• Bonus Piket    : ${formatRupiah(row.holidayDutyPay)}`,
-      `• Total Potongan : -${formatRupiah(row.lateDeduction + row.alphaDeduction)}`,
+      row.holidayDutyPay > 0 ? `• Bonus Piket    : ${formatRupiah(row.holidayDutyPay)}` : '',
+      `• Total Kotor    : ${formatRupiah(row.grossPay)}`,
+      row.bpjsEmployeeTotal > 0 ? `• BPJS Karyawan  : -${formatRupiah(row.bpjsEmployeeTotal)}` : '',
+      row.pph21Amount > 0 ? `• PPh 21 (${row.pph21RatePct}%) : -${formatRupiah(row.pph21Amount)}` : '',
+      `• Total Potongan : -${formatRupiah(row.totalDeductions)}`,
       `• Gaji Bersih    : ${formatRupiah(row.netPay)}`,
+      row.bankAccountNumber ? `• Transfer ke    : ${row.bankName || 'Bank'} ${row.bankAccountNumber}` : '',
       '',
-      'Silakan cetak detail lengkap melalui Portal Karyawan. Terima kasih.',
-    ].join('\n'),
+      'Silakan unduh PDF slip gaji lengkap melalui Portal Karyawan. Terima kasih.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
   };
 }
 

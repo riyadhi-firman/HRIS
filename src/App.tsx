@@ -617,6 +617,12 @@ export default function App() {
     handleDeleteLifecyclePlan,
     handleUpdatePayrollSettings,
     handleUpdateSalaryOverride,
+    handleFinalizePayrollPeriod,
+    handleFinalizePayrollSlip,
+    handleMarkPayrollSlipPaid,
+    handleMarkAllPayrollPaid,
+    handleReopenPayrollSlip,
+    handleReopenPayrollPeriod,
   } = useHrExtraActions({ setState, appendAudit, showToast });
 
   const {
@@ -5814,6 +5820,7 @@ export default function App() {
                 attendanceCorrections={state.attendanceCorrections}
                 payrollSettings={state.payrollSettings}
                 salaryOverrides={state.salaryOverrides}
+                payrollArchives={state.payrollArchives}
                 overtimeRequests={state.overtimeRequests}
                 company={state.company}
                 onUpdateAttendance={handleUpdateAttendance}
@@ -6617,6 +6624,7 @@ export default function App() {
             {activePage === 'payroll' && (
               <PayrollView
                 companyName={state.company.name}
+                company={state.company}
                 divisions={state.divisions}
                 employees={state.employees}
                 attendance={state.attendance}
@@ -6624,6 +6632,7 @@ export default function App() {
                 settings={state.payrollSettings}
                 overrides={state.salaryOverrides}
                 overtimeRequests={state.overtimeRequests}
+                archives={state.payrollArchives}
                 onUpdateSettings={guardAction(
                   'payroll',
                   'edit',
@@ -6635,6 +6644,42 @@ export default function App() {
                   'edit',
                   handleUpdateSalaryOverride,
                   'mengubah tarif khusus karyawan',
+                )}
+                onFinalizePeriod={guardAction(
+                  'payroll',
+                  'edit',
+                  handleFinalizePayrollPeriod,
+                  'memfinalkan periode payroll',
+                )}
+                onFinalizeSlip={guardAction(
+                  'payroll',
+                  'edit',
+                  handleFinalizePayrollSlip,
+                  'memfinalkan slip gaji karyawan',
+                )}
+                onMarkSlipPaid={guardAction(
+                  'payroll',
+                  'edit',
+                  handleMarkPayrollSlipPaid,
+                  'menandai slip gaji dibayar',
+                )}
+                onMarkAllPaid={guardAction(
+                  'payroll',
+                  'edit',
+                  handleMarkAllPayrollPaid,
+                  'menandai seluruh slip dibayar',
+                )}
+                onReopenSlip={guardAction(
+                  'payroll',
+                  'edit',
+                  handleReopenPayrollSlip,
+                  'membuka kembali slip gaji karyawan',
+                )}
+                onReopenPeriod={guardAction(
+                  'payroll',
+                  'edit',
+                  handleReopenPayrollPeriod,
+                  'membuka kembali periode payroll',
                 )}
                 canEdit={canDo('payroll', 'edit')}
                 canExport={canDo('payroll', 'export')}
@@ -6751,6 +6796,18 @@ export default function App() {
                 canEdit={canDo('karyawan', 'edit')}
                 canDelete={canDo('karyawan', 'delete')}
                 canExport={canDo('karyawan', 'export')}
+                payrollSettings={state.payrollSettings}
+                salaryOverrides={state.salaryOverrides}
+                payrollArchives={state.payrollArchives}
+                company={state.company}
+                canEditPayroll={canDo('payroll', 'edit')}
+                canExportPayroll={canDo('payroll', 'export')}
+                onUpdateSalaryOverride={guardAction(
+                  'payroll',
+                  'edit',
+                  handleUpdateSalaryOverride,
+                  'mengubah gaji khusus karyawan',
+                )}
               />
             )}
 

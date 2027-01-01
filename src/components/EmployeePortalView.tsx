@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardEdit,
   Clock,
+  Download,
   LogIn,
   LogOut,
   MapPin,
@@ -36,6 +37,7 @@ import {
   LeaveRequest,
   LeaveType,
   OvertimeRequest,
+  PayrollPeriodArchive,
   PayrollSettings,
   ScheduleMap,
   ShiftCode,
@@ -68,7 +70,13 @@ import {
   resolveShiftBadge,
   resolveShiftHours,
 } from '../utils/attendance';
-import { computeMonthlyPayroll, formatRupiah } from '../utils/payroll';
+import {
+  computeMonthlyPayroll,
+  formatRupiah,
+  formatTerbilangRupiah,
+  getSlipStatus,
+} from '../utils/payroll';
+import { exportSinglePayslipPdf } from '../utils/payslipPdf';
 import { formatPayslipSummaryMessage } from '../utils/messaging';
 import { resolveGoogleMapsUrl } from '../utils/maps';
 import { QuickMessageModal, QuickMessagePayload } from './QuickMessageModal';
@@ -94,6 +102,7 @@ interface EmployeePortalViewProps {
   attendanceCorrections?: AttendanceCorrectionRequest[];
   payrollSettings?: PayrollSettings;
   salaryOverrides?: Record<string, EmployeeSalaryOverride>;
+  payrollArchives?: Record<string, PayrollPeriodArchive>;
   overtimeRequests?: OvertimeRequest[];
   company?: CompanyProfile;
   onUpdateAttendance: (record: AttendanceRecord) => void;
@@ -166,6 +175,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   attendanceCorrections = [],
   payrollSettings,
   salaryOverrides = {},
+  payrollArchives = {},
   overtimeRequests = [],
   company,
   onUpdateAttendance,
@@ -363,6 +373,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     .slice()
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.localeCompare(a.createdAt));
 
+  const activePayslipArchive = payrollArchives[payslipMonth];
   const myPayslip = useMemo(() => {
     if (!payrollSettings) return null;
     const rows = computeMonthlyPayroll(
@@ -374,8 +385,9 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       payrollSettings,
       salaryOverrides,
       overtimeRequests,
+      activePayslipArchive,
     );
-    return rows[0] ?? null;
+    return rows.find((r) => r.employeeId === employee.id) ?? rows[0] ?? null;
   }, [
     payrollSettings,
     payslipMonth,
@@ -385,7 +397,9 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     schedules,
     salaryOverrides,
     overtimeRequests,
+    activePayslipArchive,
   ]);
+  const myPayslipStatus = getSlipStatus(employee.id, activePayslipArchive);
 
   const allowedLocations = useMemo(
     () => getAllowedGeofenceLocations(geofenceSettings, employee.id),
@@ -1418,15 +1432,28 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
             <div className="flex items-center gap-2">
               <Receipt className="h-4 w-4" />
               <div>
-                <h3 className="text-sm font-bold">Slip Gaji Pribadi</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold">Slip Gaji Pribadi</h3>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                      myPayslipStatus === 'Dibayar'
+                        ? 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-300/40'
+                        : myPayslipStatus === 'Final'
+                          ? 'bg-sky-400/20 text-sky-100 ring-1 ring-sky-300/40'
+                          : 'bg-amber-400/20 text-amber-100 ring-1 ring-amber-300/40'
+                    }`}
+                  >
+                    {myPayslipStatus}
+                  </span>
+                </div>
                 <p className="text-[11px] text-blue-100">
-                  {company?.name || 'Perusahaan'} · Periode{' '}
+                  {company?.name || 'Perusahaan'} · {myPayslip.slipNumber} · Periode{' '}
                   {MONTH_NAMES_TITLE_ID[(Number(payslipMonth.split('-')[1]) || 1) - 1]}{' '}
                   {payslipMonth.split('-')[0]}
                 </p>
               </div>
             </div>
-            <div className="no-print flex items-center gap-2">
+            <div className="no-print flex flex-wrap items-center gap-2">
               <input
                 type="month"
                 value={payslipMonth}
@@ -1459,6 +1486,23 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() =>
+                  exportSinglePayslipPdf({
+                    row: myPayslip,
+                    company,
+                    monthKey: payslipMonth,
+                    status: myPayslipStatus,
+                    signatoryName: payrollSettings.payrollSignatoryName || company?.directorName,
+                    signatoryTitle: payrollSettings.payrollSignatoryTitle || 'HR & Finance',
+                  })
+                }
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-500 px-3 text-xs font-bold text-white hover:bg-sky-600 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Unduh PDF
+              </button>
+              <button
+                type="button"
                 onClick={() => window.print()}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-bold text-[#163A6C] hover:bg-blue-50 cursor-pointer"
               >
@@ -1470,26 +1514,46 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
 
           <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-3 text-xs">
             <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-              <p className="font-bold text-slate-900">Ringkasan Kehadiran</p>
+              <p className="font-bold text-slate-900">Ringkasan &amp; Info Pembayaran</p>
               <div className="flex justify-between text-slate-600">
-                <span>Hadir</span>
-                <span className="font-mono font-semibold">{myPayslip.presentDays} hari</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Terlambat</span>
-                <span className="font-mono font-semibold">{myPayslip.lateDays} hari</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Alpha</span>
-                <span className="font-mono font-semibold">{myPayslip.alphaDays} hari</span>
+                <span>Hadir / Telat / Alpha</span>
+                <span className="font-mono font-semibold">
+                  {myPayslip.presentDays}H · {myPayslip.lateDays}T · {myPayslip.alphaDays}A
+                </span>
               </div>
               <div className="flex justify-between text-slate-600">
                 <span>Jam Lembur</span>
                 <span className="font-mono font-semibold">{myPayslip.overtimeHours} jam</span>
               </div>
               <div className="flex justify-between text-slate-600">
-                <span>{resolvePiketBadge(workHourSettings).label} ({resolvePiketBadge(workHourSettings).symbol})</span>
+                <span>
+                  {resolvePiketBadge(workHourSettings).label} (
+                  {resolvePiketBadge(workHourSettings).symbol})
+                </span>
                 <span className="font-mono font-semibold">{myPayslip.holidayDutyDays} hari</span>
+              </div>
+              <div className="border-t border-slate-200 pt-1.5 space-y-1">
+                <div className="flex justify-between text-slate-600">
+                  <span>Tgl. Gajian</span>
+                  <span className="font-semibold text-slate-800">
+                    {formatDisplayDateID(myPayslip.payDate)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>PTKP / NPWP</span>
+                  <span className="font-mono text-slate-800">
+                    {myPayslip.ptkpStatus}
+                    {myPayslip.npwp ? ` · ${myPayslip.npwp}` : ''}
+                  </span>
+                </div>
+                {myPayslip.bankName && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>Transfer ke</span>
+                    <span className="font-mono text-slate-800">
+                      {myPayslip.bankName} {myPayslip.bankAccountNumber}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1499,46 +1563,156 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                 <span>Gaji Pokok</span>
                 <span className="font-mono font-semibold">{formatRupiah(myPayslip.baseSalary)}</span>
               </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Uang Lembur</span>
-                <span className="font-mono font-semibold">{formatRupiah(myPayslip.overtimePay)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Bonus Piket Libur</span>
-                <span className="font-mono font-semibold">
-                  {formatRupiah(myPayslip.holidayDutyPay)}
-                </span>
-              </div>
+              {myPayslip.positionAllowance > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Tunj. Jabatan</span>
+                  <span className="font-mono font-semibold">
+                    {formatRupiah(myPayslip.positionAllowance)}
+                  </span>
+                </div>
+              )}
+              {myPayslip.mealAllowance > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Tunj. Makan</span>
+                  <span className="font-mono font-semibold">
+                    {formatRupiah(myPayslip.mealAllowance)}
+                  </span>
+                </div>
+              )}
+              {myPayslip.transportAllowance > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Tunj. Transport</span>
+                  <span className="font-mono font-semibold">
+                    {formatRupiah(myPayslip.transportAllowance)}
+                  </span>
+                </div>
+              )}
+              {myPayslip.otherAllowance > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Tunj. Lainnya</span>
+                  <span className="font-mono font-semibold">
+                    {formatRupiah(myPayslip.otherAllowance)}
+                  </span>
+                </div>
+              )}
+              {myPayslip.overtimePay > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Uang Lembur</span>
+                  <span className="font-mono font-semibold">
+                    {formatRupiah(myPayslip.overtimePay)}
+                  </span>
+                </div>
+              )}
+              {myPayslip.holidayDutyPay > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Bonus Piket Libur</span>
+                  <span className="font-mono font-semibold">
+                    {formatRupiah(myPayslip.holidayDutyPay)}
+                  </span>
+                </div>
+              )}
+              {myPayslip.bonusThr > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Bonus / THR</span>
+                  <span className="font-mono font-semibold">{formatRupiah(myPayslip.bonusThr)}</span>
+                </div>
+              )}
+              {myPayslip.reimbursement > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Reimbursement</span>
+                  <span className="font-mono font-semibold">
+                    {formatRupiah(myPayslip.reimbursement)}
+                  </span>
+                </div>
+              )}
+              {myPayslip.extraEarnings.map((it) => (
+                <div key={it.id} className="flex justify-between text-slate-600">
+                  <span>{it.label}</span>
+                  <span className="font-mono font-semibold">{formatRupiah(it.amount)}</span>
+                </div>
+              ))}
               <div className="border-t border-slate-100 pt-1.5 flex justify-between font-bold text-emerald-700">
-                <span>Total Kotor</span>
-                <span className="font-mono">
-                  {formatRupiah(
-                    myPayslip.baseSalary + myPayslip.overtimePay + myPayslip.holidayDutyPay,
-                  )}
-                </span>
+                <span>Total Kotor (Bruto)</span>
+                <span className="font-mono">{formatRupiah(myPayslip.grossPay)}</span>
               </div>
             </div>
 
             <div className="flex flex-col justify-between space-y-2 rounded-lg border border-slate-200 bg-white p-3.5">
               <div className="space-y-1.5">
                 <p className="font-bold text-slate-900">Potongan</p>
-                <div className="flex justify-between text-slate-600">
-                  <span>Pot. Terlambat</span>
-                  <span className="font-mono font-semibold text-rose-600">
-                    -{formatRupiah(myPayslip.lateDeduction)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Pot. Alpha</span>
-                  <span className="font-mono font-semibold text-rose-600">
-                    -{formatRupiah(myPayslip.alphaDeduction)}
-                  </span>
+                {myPayslip.lateDeduction > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>Pot. Terlambat</span>
+                    <span className="font-mono font-semibold text-rose-600">
+                      -{formatRupiah(myPayslip.lateDeduction)}
+                    </span>
+                  </div>
+                )}
+                {myPayslip.alphaDeduction > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>Pot. Alpha</span>
+                    <span className="font-mono font-semibold text-rose-600">
+                      -{formatRupiah(myPayslip.alphaDeduction)}
+                    </span>
+                  </div>
+                )}
+                {myPayslip.bpjsEmployeeTotal > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>BPJS (Kes + JHT + JP)</span>
+                    <span className="font-mono font-semibold text-rose-600">
+                      -{formatRupiah(myPayslip.bpjsEmployeeTotal)}
+                    </span>
+                  </div>
+                )}
+                {myPayslip.pph21Amount > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>PPh 21 ({myPayslip.pph21RatePct}%)</span>
+                    <span className="font-mono font-semibold text-rose-600">
+                      -{formatRupiah(myPayslip.pph21Amount)}
+                    </span>
+                  </div>
+                )}
+                {myPayslip.cashAdvanceDeduction > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>Pot. Kasbon</span>
+                    <span className="font-mono font-semibold text-rose-600">
+                      -{formatRupiah(myPayslip.cashAdvanceDeduction)}
+                    </span>
+                  </div>
+                )}
+                {myPayslip.otherDeduction > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>Pot. Lainnya</span>
+                    <span className="font-mono font-semibold text-rose-600">
+                      -{formatRupiah(myPayslip.otherDeduction)}
+                    </span>
+                  </div>
+                )}
+                {myPayslip.extraDeductions.map((it) => (
+                  <div key={it.id} className="flex justify-between text-slate-600">
+                    <span>{it.label}</span>
+                    <span className="font-mono font-semibold text-rose-600">
+                      -{formatRupiah(it.amount)}
+                    </span>
+                  </div>
+                ))}
+                {myPayslip.totalDeductions === 0 && (
+                  <p className="text-[11px] text-slate-400">Tidak ada potongan.</p>
+                )}
+                <div className="border-t border-slate-100 pt-1 flex justify-between font-bold text-rose-700">
+                  <span>Total Potongan</span>
+                  <span className="font-mono">-{formatRupiah(myPayslip.totalDeductions)}</span>
                 </div>
               </div>
               <div className="rounded-lg bg-[#163A6C]/5 p-3 text-right">
-                <p className="text-[10px] font-bold uppercase text-slate-500">Gaji Bersih (Net)</p>
+                <p className="text-[10px] font-bold uppercase text-slate-500">
+                  Gaji Bersih (Take Home Pay)
+                </p>
                 <p className="font-mono text-lg font-extrabold text-[#163A6C]">
                   {formatRupiah(myPayslip.netPay)}
+                </p>
+                <p className="mt-0.5 text-[10px] italic text-slate-500">
+                  {formatTerbilangRupiah(myPayslip.netPay)}
                 </p>
               </div>
             </div>

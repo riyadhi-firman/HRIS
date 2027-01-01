@@ -6,15 +6,26 @@ import {
   Trash2,
   Download,
   RotateCcw,
+  Wallet,
   X,
 } from 'lucide-react';
-import { Division, Employee, LeaveRequest } from '../types';
+import {
+  CompanyProfile,
+  Division,
+  Employee,
+  EmployeeSalaryOverride,
+  LeaveRequest,
+  PayrollPeriodArchive,
+  PayrollSettings,
+} from '../types';
 import { downloadCSV } from '../utils/date';
 import {
   formatDivisionOptionLabel,
   getDivisionSubtreeIds,
   getTreeOrderedDivisions,
 } from '../utils/division';
+import { formatRupiah } from '../utils/payroll';
+import { EmployeeSalaryModal } from './EmployeeSalaryModal';
 
 interface EmployeesViewProps {
   divisions: Division[];
@@ -28,6 +39,16 @@ interface EmployeesViewProps {
   canEdit?: boolean;
   canDelete?: boolean;
   canExport?: boolean;
+  payrollSettings?: PayrollSettings;
+  salaryOverrides?: Record<string, EmployeeSalaryOverride>;
+  payrollArchives?: Record<string, PayrollPeriodArchive>;
+  company?: CompanyProfile;
+  canEditPayroll?: boolean;
+  canExportPayroll?: boolean;
+  onUpdateSalaryOverride?: (
+    employeeId: string,
+    override: EmployeeSalaryOverride | null,
+  ) => void;
 }
 
 export const EmployeesView: React.FC<EmployeesViewProps> = ({
@@ -42,7 +63,15 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
   canEdit = true,
   canDelete = true,
   canExport = true,
+  payrollSettings,
+  salaryOverrides = {},
+  payrollArchives,
+  company,
+  canEditPayroll = false,
+  canExportPayroll = false,
+  onUpdateSalaryOverride,
 }) => {
+  const [salaryTarget, setSalaryTarget] = useState<Employee | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Aktif' | 'Nonaktif'>('all');
@@ -286,14 +315,20 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                 <th className="px-4 py-3">Jabatan</th>
                 <th className="px-3 py-3">Pola Shift</th>
                 <th className="w-28 px-3 py-3 text-right">Sisa Cuti</th>
+                {payrollSettings && (
+                  <th className="w-36 px-3 py-3 text-right">Gaji Pokok</th>
+                )}
                 <th className="w-24 px-3 py-3">Status</th>
-                <th className="w-28 px-3 py-3 text-right">Aksi</th>
+                <th className="w-36 px-3 py-3 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">
+                  <td
+                    colSpan={payrollSettings ? 10 : 9}
+                    className="px-4 py-12 text-center text-sm text-slate-500"
+                  >
                     {employees.length === 0
                       ? 'Belum ada data karyawan. Klik "Tambah Karyawan" untuk mulai mengisi data.'
                       : 'Tidak ada karyawan yang cocok dengan filter.'}
@@ -336,6 +371,21 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                         <span className="font-semibold">{rem}</span>
                         <span className="text-slate-400"> / {emp.annualLeaveQuota}</span>
                       </td>
+                      {payrollSettings && (
+                        <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-slate-800">
+                          <span className="font-semibold">
+                            {formatRupiah(
+                              salaryOverrides[emp.id]?.baseSalary ??
+                                payrollSettings.defaultBaseSalary,
+                            )}
+                          </span>
+                          {salaryOverrides[emp.id] && (
+                            <span className="block font-sans text-[9px] font-bold uppercase text-indigo-600">
+                              Kustom
+                            </span>
+                          )}
+                        </td>
+                      )}
                       <td className="px-3 py-2.5 text-xs font-semibold">
                         <span
                           className={
@@ -347,6 +397,17 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                       </td>
                       <td className="px-3 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {payrollSettings && onUpdateSalaryOverride && (canEditPayroll || canExportPayroll) && (
+                            <button
+                              type="button"
+                              onClick={() => setSalaryTarget(emp)}
+                              title={`Atur gaji & riwayat slip ${emp.name}`}
+                              aria-label={`Atur gaji ${emp.name}`}
+                              className="rounded-lg p-1.5 text-[#163A6C] hover:bg-blue-50 cursor-pointer"
+                            >
+                              <Wallet className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           {canEdit && (
                             <button
                               type="button"
@@ -574,6 +635,32 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {payrollSettings && onUpdateSalaryOverride && (
+        <EmployeeSalaryModal
+          open={Boolean(salaryTarget)}
+          target={
+            salaryTarget
+              ? {
+                  employeeId: salaryTarget.id,
+                  nik: salaryTarget.nik || '-',
+                  name: salaryTarget.name,
+                  position: salaryTarget.position,
+                  divisionName: divisionMap.get(salaryTarget.divisionId)?.name ?? 'Tanpa Divisi',
+                }
+              : null
+          }
+          settings={payrollSettings}
+          existingOverride={salaryTarget ? salaryOverrides[salaryTarget.id] : undefined}
+          archives={payrollArchives}
+          company={company}
+          readOnly={!canEditPayroll}
+          readOnlyReason="Anda hanya memiliki akses lihat gaji. Hubungi Admin/HR untuk mengubah komponen gaji."
+          canExport={canExportPayroll}
+          onClose={() => setSalaryTarget(null)}
+          onSave={onUpdateSalaryOverride}
+        />
       )}
     </div>
   );

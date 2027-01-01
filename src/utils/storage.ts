@@ -254,6 +254,10 @@ export function loadAppState(): AppState {
         parsed.salaryOverrides && typeof parsed.salaryOverrides === 'object'
           ? parsed.salaryOverrides
           : {},
+      payrollArchives:
+        parsed.payrollArchives && typeof parsed.payrollArchives === 'object'
+          ? parsed.payrollArchives
+          : {},
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       rolePermissions: mergeRolePermissions(parsed.rolePermissions),
       userAccounts: Array.isArray(parsed.userAccounts) ? parsed.userAccounts : [],
@@ -382,6 +386,10 @@ export function parseBackupFile(text: string): AppState | null {
       salaryOverrides:
         parsed.salaryOverrides && typeof parsed.salaryOverrides === 'object'
           ? parsed.salaryOverrides
+          : {},
+      payrollArchives:
+        parsed.payrollArchives && typeof parsed.payrollArchives === 'object'
+          ? parsed.payrollArchives
           : {},
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       rolePermissions: mergeRolePermissions(parsed.rolePermissions),

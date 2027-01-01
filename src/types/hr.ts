@@ -191,6 +191,24 @@ export type ScheduleMap = Record<string, Record<string, Record<string, ShiftCode
  */
 export type AttendanceMap = Record<string, Record<string, AttendanceRecord>>;
 
+export type PtkpStatus =
+  | 'TK/0'
+  | 'TK/1'
+  | 'TK/2'
+  | 'TK/3'
+  | 'K/0'
+  | 'K/1'
+  | 'K/2'
+  | 'K/3';
+
+export type PayrollStatus = 'Draft' | 'Final' | 'Dibayar';
+
+export interface PayrollLineItem {
+  id: string;
+  label: string;
+  amount: number;
+}
+
 export interface PayrollSettings {
   defaultBaseSalary: number;
   dailyWorkHours: number;
@@ -198,12 +216,143 @@ export interface PayrollSettings {
   holidayDutyBonus: number;
   latePenaltyPerDay: number;
   alphaPenaltyPerDay: number;
+  // Tunjangan default
+  defaultPositionAllowance?: number;
+  defaultMealAllowance?: number;
+  defaultTransportAllowance?: number;
+  // Jadwal & pengesahan slip
+  payDayOfMonth?: number;
+  payrollSignatoryName?: string;
+  payrollSignatoryTitle?: string;
+  // BPJS Kesehatan
+  bpjsKesEnabled?: boolean;
+  bpjsKesEmployeePct?: number;
+  bpjsKesCompanyPct?: number;
+  bpjsKesCap?: number;
+  // BPJS Ketenagakerjaan
+  bpjsTkEnabled?: boolean;
+  jhtEmployeePct?: number;
+  jhtCompanyPct?: number;
+  jpEmployeePct?: number;
+  jpCompanyPct?: number;
+  jpCap?: number;
+  jkkCompanyPct?: number;
+  jkmCompanyPct?: number;
+  // PPh 21
+  pph21Enabled?: boolean;
+  pph21Mode?: 'TER' | 'FLAT';
+  pph21FlatPct?: number;
 }
 
 export interface EmployeeSalaryOverride {
   baseSalary?: number;
   overtimeHourlyRate?: number;
   holidayDutyBonus?: number;
+  latePenaltyPerDay?: number;
+  alphaPenaltyPerDay?: number;
+  // Tunjangan tetap & variabel
+  positionAllowance?: number;
+  mealAllowance?: number;
+  transportAllowance?: number;
+  otherAllowance?: number;
+  bonusThr?: number;
+  reimbursement?: number;
+  // Potongan tambahan
+  cashAdvanceDeduction?: number;
+  otherDeduction?: number;
+  extraEarnings?: PayrollLineItem[];
+  extraDeductions?: PayrollLineItem[];
+  // Pajak & BPJS per karyawan
+  bpjsKesEnabled?: boolean;
+  bpjsTkEnabled?: boolean;
+  pph21Enabled?: boolean;
+  ptkpStatus?: PtkpStatus;
+  npwp?: string;
+  // Info rekening pembayaran
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountHolder?: string;
+}
+
+export interface PayrollRowSnapshot {
+  employeeId: string;
+  nik: string;
+  name: string;
+  position: string;
+  divisionName: string;
+  slipNumber: string;
+  payDate: string;
+  presentDays: number;
+  lateDays: number;
+  sickDays: number;
+  permitDays: number;
+  leaveDays: number;
+  alphaDays: number;
+  holidayDutyDays: number;
+  totalWorkHours: number;
+  overtimeHours: number;
+  approvedOvertimeHours: number;
+  // Pendapatan
+  baseSalary: number;
+  overtimeRate: number;
+  overtimePay: number;
+  holidayDutyBonusRate: number;
+  holidayDutyPay: number;
+  positionAllowance: number;
+  mealAllowance: number;
+  transportAllowance: number;
+  otherAllowance: number;
+  bonusThr: number;
+  reimbursement: number;
+  extraEarnings: PayrollLineItem[];
+  grossPay: number;
+  // Potongan
+  lateDeduction: number;
+  alphaDeduction: number;
+  bpjsKesEmployee: number;
+  jhtEmployee: number;
+  jpEmployee: number;
+  bpjsEmployeeTotal: number;
+  pph21RatePct: number;
+  pph21Amount: number;
+  cashAdvanceDeduction: number;
+  otherDeduction: number;
+  extraDeductions: PayrollLineItem[];
+  totalDeductions: number;
+  netPay: number;
+  // Iuran perusahaan (informational)
+  bpjsKesCompany: number;
+  jhtCompany: number;
+  jpCompany: number;
+  jkkCompany: number;
+  jkmCompany: number;
+  bpjsCompanyTotal: number;
+  // Identitas pajak & bank
+  ptkpStatus: PtkpStatus;
+  npwp: string;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountHolder: string;
+  hasOverride: boolean;
+}
+
+export interface PayrollSlipSnapshot {
+  employeeId: string;
+  slipNumber: string;
+  payDate: string;
+  status: PayrollStatus;
+  paidAt?: string;
+  row: PayrollRowSnapshot;
+}
+
+export interface PayrollPeriodArchive {
+  monthKey: string; // YYYY-MM
+  status: PayrollStatus;
+  payDate: string;
+  finalizedAt?: string;
+  paidAt?: string;
+  note?: string;
+  slips: Record<string, PayrollSlipSnapshot>;
 }
 
 export interface OvertimeRequest {
