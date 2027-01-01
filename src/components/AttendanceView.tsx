@@ -9,6 +9,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  FileDown,
   FileSpreadsheet,
   MapPin,
   Plus,
@@ -78,6 +79,17 @@ import {
   shiftCodeToDefaultAttendance,
 } from '../utils/attendance';
 import { LiveCameraCaptureModal } from './LiveCameraCaptureModal';
+import { GeofenceMiniMap } from './GeofenceMiniMap';
+import {
+  exportAttendanceDailyPdf,
+  exportAttendanceMatrixPdf,
+  exportAttendanceMonthlyRecapPdf,
+} from '../utils/pdfExport';
+import {
+  exportAttendanceDailyExcel,
+  exportAttendanceMatrixExcel,
+  exportAttendanceMonthlyRecapExcel,
+} from '../utils/attendanceExcel';
 
 interface AttendanceViewProps {
   divisions: Division[];
@@ -108,6 +120,7 @@ interface AttendanceViewProps {
   canApprove?: boolean;
   canDelete?: boolean;
   canExport?: boolean;
+  companyName?: string;
 }
 
 import {
@@ -147,6 +160,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   canApprove = true,
   canDelete = true,
   canExport = true,
+  companyName = 'NetKerja',
 }) => {
   const [subTab, setSubTab] = useState<SubTab>('harian');
   const [searchQuery, setSearchQuery] = useState('');
@@ -631,26 +645,91 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   };
 
   const handleExportRecapXLSX = () => {
-    const data = monthlyRecap.map(({ emp, counts, totalWorkMinutes, totalLateMinutes, pct }, i) => ({
-      NO: i + 1,
-      NIK: emp.nik || '',
-      NAMA: emp.name,
-      DIVISI: divisionMap.get(emp.divisionId)?.name ?? '',
-      HADIR: counts.Hadir,
-      TERLAMBAT: counts.Terlambat,
-      SAKIT: counts.Sakit,
-      IZIN: counts.Izin,
-      CUTI: counts.Cuti,
-      ALPHA: counts.Alpha,
-      LIBUR: counts.Libur,
-      'TOTAL JAM KERJA': Math.round((totalWorkMinutes / 60) * 100) / 100,
-      'TOTAL TELAT (MENIT)': totalLateMinutes,
-      '% KEHADIRAN': pct === null ? '-' : `${pct}%`,
-    }));
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Absensi');
-    XLSX.writeFile(wb, `rekap-absensi-${monthKey}.xlsx`);
+    void exportAttendanceMonthlyRecapExcel({
+      companyName,
+      year,
+      monthIndex,
+      monthDays,
+      divisionLabel: activeDivisionLabel,
+      lateTolerance,
+      divisionMap,
+      attendance,
+      holidayMap,
+      rows: monthlyRecap,
+    });
+  };
+
+  const handleExportDailyXLSX = () => {
+    void exportAttendanceDailyExcel({
+      companyName,
+      dateISO: selectedDate,
+      divisionLabel: activeDivisionLabel,
+      lateTolerance,
+      employees: filteredDailyEmployees,
+      divisionMap,
+      dayAttendance,
+      monthSchedule,
+      workHourSettings,
+      holidayName: holidayMap.get(selectedDate),
+    });
+  };
+
+  const handleExportMatrixXLSX = () => {
+    void exportAttendanceMatrixExcel({
+      companyName,
+      year,
+      monthIndex,
+      monthDays,
+      divisionLabel: activeDivisionLabel,
+      attendance,
+      holidayMap,
+      rows: monthlyRecap,
+    });
+  };
+
+  const activeDivisionLabel =
+    divisionFilter === 'all'
+      ? 'Semua Divisi'
+      : (divisionMap.get(divisionFilter)?.name ?? 'Semua Divisi');
+
+  const handleExportDailyPdf = () => {
+    exportAttendanceDailyPdf({
+      companyName,
+      dateISO: selectedDate,
+      divisionLabel: activeDivisionLabel,
+      lateTolerance,
+      employees: filteredDailyEmployees,
+      divisionMap,
+      dayAttendance,
+      monthSchedule,
+      workHourSettings,
+      holidayName: holidayMap.get(selectedDate),
+    });
+  };
+
+  const handleExportMonthlyRecapPdf = () => {
+    exportAttendanceMonthlyRecapPdf({
+      companyName,
+      year,
+      monthIndex,
+      divisionLabel: activeDivisionLabel,
+      lateTolerance,
+      divisionMap,
+      rows: monthlyRecap,
+    });
+  };
+
+  const handleExportMatrixPdf = () => {
+    exportAttendanceMatrixPdf({
+      companyName,
+      year,
+      monthIndex,
+      monthDays,
+      divisionLabel: activeDivisionLabel,
+      attendance,
+      holidayMap,
+      rows: monthlyRecap,
+    });
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1069,6 +1148,28 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               )}
             </>
           )}
+          {subTab === 'harian' && canExport && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportDailyXLSX}
+                title="Unduh rekap absensi harian dalam format Excel (.xlsx)"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Export Excel
+              </button>
+              <button
+                type="button"
+                onClick={handleExportDailyPdf}
+                title="Unduh rekap absensi harian dalam format PDF"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap cursor-pointer"
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                Export PDF
+              </button>
+            </>
+          )}
 
           {subTab === 'matriks' && (
             <>
@@ -1108,14 +1209,34 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 )
               )}
               {canExport && (
-                <button
-                  type="button"
-                  onClick={handleExportMatrixCSV}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Export CSV
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleExportMatrixXLSX}
+                    title="Unduh matriks absensi bulanan dalam format Excel (.xlsx)"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    Export Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportMatrixPdf}
+                    title="Unduh matriks absensi bulanan dalam format PDF"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap cursor-pointer"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                    Export PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportMatrixCSV}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export CSV
+                  </button>
+                </>
               )}
             </>
           )}
@@ -1128,10 +1249,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5" />
-                Cetak / PDF
+                Cetak
               </button>
               {canExport && (
                 <>
+                  <button
+                    type="button"
+                    onClick={handleExportMonthlyRecapPdf}
+                    title="Unduh rekap absensi bulanan dalam format PDF"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap cursor-pointer"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                    Export PDF
+                  </button>
                   <button
                     type="button"
                     onClick={handleExportRecapXLSX}
@@ -1880,10 +2010,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           onClick={() => setProofModalEmpId(null)}
         >
           <div
-            className="w-full max-w-2xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
               <div>
                 <h3 className="text-sm font-bold">Bukti Selfie & GPS Absensi</h3>
                 <p className="text-[11px] text-blue-100">
@@ -1898,7 +2028,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 sm:grid-cols-2">
               {(['checkIn', 'checkOut'] as const).map((kind) => {
                 const isIn = kind === 'checkIn';
                 const label = isIn ? 'Check In (Masuk)' : 'Check Out (Pulang)';
@@ -1951,7 +2081,20 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       </div>
                     )}
                     {hasCoords ? (
-                      <div className="space-y-1.5 text-xs">
+                      <div className="space-y-2 text-xs">
+                        <GeofenceMiniMap
+                          geofenceSettings={geofenceSettings}
+                          employeeId={proofEmp.id}
+                          userCoords={{
+                            lat,
+                            lng,
+                            accuracy: isIn
+                              ? proofRecord.checkInAccuracy
+                              : proofRecord.checkOutAccuracy,
+                          }}
+                          heightClass="h-36"
+                          userLabel={isIn ? 'Check In' : 'Check Out'}
+                        />
                         <p className="font-mono text-[11px] text-slate-600">
                           {lat.toFixed(6)}, {lng.toFixed(6)}
                         </p>
@@ -2702,10 +2845,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         const hasPhotoReady = hasAttendancePhoto(liveSelfieDataUrl);
         const hasGpsReady =
           liveGpsCoords !== null && hasAttendanceGps(liveGpsCoords.lat, liveGpsCoords.lng);
+        const liveMatch =
+          hasGpsReady && liveGpsCoords && geofenceSettings.enabled
+            ? findNearestGeofenceLocation(
+                liveGpsCoords.lat,
+                liveGpsCoords.lng,
+                geofenceSettings,
+                liveCaptureTarget.empId,
+              )
+            : null;
         const outsideGeo =
           geofenceSettings.enabled &&
-          liveGpsCoords !== null &&
-          liveGpsCoords.insideGeofence === false;
+          hasGpsReady &&
+          (liveMatch ? !liveMatch.inside : allowedLocs.length > 0);
         const geoBlocked = geofenceSettings.enabled && (allowedLocs.length === 0 || outsideGeo);
         const ready = hasPhotoReady && hasGpsReady && !geoBlocked;
 
@@ -2715,10 +2867,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             onClick={closeLiveCaptureModal}
           >
             <div
-              className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+              className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
+              <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-[#163A6C] px-5 py-3 text-white">
                 <div className="flex items-center gap-2">
                   <Camera className="h-4 w-4" />
                   <h3 className="text-sm font-bold">
@@ -2735,7 +2887,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="space-y-3 p-5 text-xs">
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-xs">
                 <div>
                   <p className="font-bold text-slate-900">{targetEmp?.name ?? '-'}</p>
                   <p className="text-[11px] text-slate-500">
@@ -2765,6 +2917,22 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                     {liveGpsBusy ? 'Mencari GPS...' : hasGpsReady ? 'Perbarui GPS' : 'Ambil GPS'}
                   </button>
                 </div>
+
+                <GeofenceMiniMap
+                  geofenceSettings={geofenceSettings}
+                  employeeId={liveCaptureTarget.empId}
+                  userCoords={
+                    hasGpsReady && liveGpsCoords
+                      ? {
+                          lat: liveGpsCoords.lat,
+                          lng: liveGpsCoords.lng,
+                          accuracy: liveGpsCoords.accuracy,
+                        }
+                      : null
+                  }
+                  heightClass="h-48"
+                  userLabel={targetEmp?.name ?? 'Posisi Karyawan'}
+                />
 
                 {isSafeImageDataUrl(liveSelfieDataUrl) && (
                   <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5">
@@ -2803,7 +2971,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                     {liveGpsStatus}
                     {outsideGeo
                       ? ' (di luar radius kantor)'
-                      : liveGpsCoords?.insideGeofence
+                      : liveMatch?.inside
                         ? ' (dalam radius)'
                         : ''}
                   </p>

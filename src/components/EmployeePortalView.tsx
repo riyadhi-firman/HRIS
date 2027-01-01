@@ -73,6 +73,7 @@ import { formatPayslipSummaryMessage } from '../utils/messaging';
 import { resolveGoogleMapsUrl } from '../utils/maps';
 import { QuickMessageModal, QuickMessagePayload } from './QuickMessageModal';
 import { LiveCameraCaptureModal } from './LiveCameraCaptureModal';
+import { GeofenceMiniMap } from './GeofenceMiniMap';
 
 interface EmployeePortalViewProps {
   employees: Employee[];
@@ -429,10 +430,19 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
 
   const hasLiveSelfie = hasAttendancePhoto(selfieDataUrl);
   const hasLiveGps = gpsCoords !== null && hasAttendanceGps(gpsCoords.lat, gpsCoords.lng);
+  const liveGeoMatch = useMemo(() => {
+    if (!hasLiveGps || !gpsCoords || !geofenceSettings.enabled) return null;
+    return findNearestGeofenceLocation(
+      gpsCoords.lat,
+      gpsCoords.lng,
+      geofenceSettings,
+      employee.id,
+    );
+  }, [hasLiveGps, gpsCoords, geofenceSettings, employee.id]);
   const isOutsideGeofence =
     geofenceSettings.enabled &&
-    gpsCoords !== null &&
-    gpsCoords.insideGeofence === false;
+    hasLiveGps &&
+    (liveGeoMatch ? !liveGeoMatch.inside : allowedLocations.length > 0);
   const geofenceBlocked =
     geofenceSettings.enabled &&
     (allowedLocations.length === 0 || isOutsideGeofence);
@@ -807,11 +817,28 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                     ? ''
                     : allowedLocations.length > 1
                       ? ` (di luar semua radius kantor Anda)`
-                      : ` (di luar radius ${gpsCoords?.locationRadiusM ?? geofenceSettings.radiusMeters} m)`
-                  : gpsCoords?.insideGeofence
+                      : ` (di luar radius ${liveGeoMatch?.location.radiusMeters ?? gpsCoords?.locationRadiusM ?? geofenceSettings.radiusMeters} m)`
+                  : liveGeoMatch?.inside
                     ? ' (dalam radius)'
                     : ''}
               </p>
+            )}
+            {(geofenceSettings.enabled || hasLiveGps) && (
+              <GeofenceMiniMap
+                geofenceSettings={geofenceSettings}
+                employeeId={employee.id}
+                userCoords={
+                  hasLiveGps && gpsCoords
+                    ? {
+                        lat: gpsCoords.lat,
+                        lng: gpsCoords.lng,
+                        accuracy: gpsCoords.accuracy,
+                      }
+                    : null
+                }
+                heightClass="h-44"
+                userLabel="Posisi Anda"
+              />
             )}
             {geofenceSettings.enabled && !gpsCoords && !gpsError && (
               <p

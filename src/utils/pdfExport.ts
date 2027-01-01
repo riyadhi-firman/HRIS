@@ -1,6 +1,9 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { CellInput, RowInput } from 'jspdf-autotable';
 import {
+  AttendanceMap,
+  AttendanceRecord,
+  AttendanceStatus,
   Division,
   Employee,
   Holiday,
@@ -22,9 +25,15 @@ import {
   MONTH_NAMES_TITLE_ID,
 } from './date';
 import {
+  ATTENDANCE_SHORT_CODE,
   ShiftBadgeCode,
   ShiftBadgeMeta,
+  computeLateMinutes,
+  computeWorkDurationMinutes,
+  formatDurationShort,
   getShiftDisplayName,
+  hasAttendanceGps,
+  hasAttendancePhoto,
   isPiketCode,
   isShiftBadgeCode,
   resolveAllShiftBadges,
@@ -1095,6 +1104,692 @@ export function exportCustomerMonthlySlaPmPdf(params: {
   doc.save(
     `laporan-sla-pm-${sanitizeFilenamePart(customerName)}-${monthKey}.pdf`,
   );
+}
+
+const ATTENDANCE_STATUS_RGB: Record<
+  AttendanceStatus,
+  { bg: [number, number, number]; fg: [number, number, number] }
+> = {
+  Hadir: { bg: [236, 253, 245], fg: [4, 120, 87] },
+  Terlambat: { bg: [255, 251, 235], fg: [180, 83, 9] },
+  Sakit: { bg: [245, 243, 255], fg: [109, 40, 217] },
+  Izin: { bg: [240, 253, 250], fg: [15, 118, 110] },
+  Cuti: { bg: [255, 247, 237], fg: [194, 65, 12] },
+  Alpha: { bg: [255, 241, 242], fg: [190, 18, 60] },
+  Libur: { bg: [241, 245, 249], fg: [71, 85, 105] },
+};
+
+const ATTENDANCE_MATRIX_RGB: Record<
+  AttendanceStatus,
+  { bg: [number, number, number]; fg: [number, number, number] }
+> = {
+  Hadir: { bg: [16, 185, 129], fg: WHITE },
+  Terlambat: { bg: [245, 158, 11], fg: WHITE },
+  Sakit: { bg: [124, 58, 237], fg: WHITE },
+  Izin: { bg: [13, 148, 136], fg: WHITE },
+  Cuti: { bg: [234, 88, 12], fg: WHITE },
+  Alpha: { bg: [225, 29, 72], fg: WHITE },
+  Libur: { bg: [226, 232, 240], fg: [71, 85, 105] },
+};
+
+function drawAttendancePdfHeader(
+  doc: jsPDF,
+  title: string,
+  subtitle: string,
+  companyName: string,
+  metaRight?: string,
+): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 10;
+
+  doc.setFillColor(...NAVY);
+  doc.rect(0, 0, pageWidth, 21, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12.5);
+  doc.setTextColor(...WHITE);
+  doc.text(title, marginX, 9.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(219, 234, 254);
+  doc.text(`${companyName || 'NetKerja'}  ·  ${subtitle}`, marginX, 15.5);
+
+  doc.setFontSize(7.5);
+  doc.text(
+    metaRight || `Dicetak ${formatPrintTimestamp()}`,
+    pageWidth - marginX,
+    9.5,
+    { align: 'right' },
+  );
+  doc.text(`Dicetak ${formatPrintTimestamp()}`, pageWidth - marginX, 15.5, {
+    align: 'right',
+  });
+
+  return 26;
+}
+
+function drawPdfPageFooters(doc: jsPDF, label: string, marginX = 10): void {
+  const pageCount = doc.getNumberOfPages();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  for (let i = 1; i <= pageCount; i += 1) {
+    doc.setPage(i);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, pageHeight - 10.5, pageWidth - marginX, pageHeight - 10.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...MUTED);
+    doc.text(label, marginX, pageHeight - 6.5);
+    doc.text(`Halaman ${i} / ${pageCount}`, pageWidth - marginX, pageHeight - 6.5, {
+      align: 'right',
+    });
+  }
+}
+
+export interface ExportAttendanceDailyPdfParams {
+  companyName: string;
+  dateISO: string;
+  divisionLabel: string;
+  lateTolerance: number;
+  employees: Employee[];
+  divisionMap: Map<string, Division>;
+  dayAttendance: Record<string, AttendanceRecord>;
+  monthSchedule: Record<string, Record<string, ShiftCode>>;
+  workHourSettings?: WorkHourSettings;
+  holidayName?: string;
+}
+
+export function exportAttendanceDailyPdf({
+  companyName,
+  dateISO,
+  divisionLabel,
+  lateTolerance,
+  employees,
+  divisionMap,
+  dayAttendance,
+  monthSchedule,
+  workHourSettings,
+  holidayName,
+}: ExportAttendanceDailyPdfParams): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const marginX = 10;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const dayNum = Number(dateISO.split('-')[2]) || 1;
+  const shiftBadges = resolveAllShiftBadges(workHourSettings);
+
+  const subtitle = [
+    `Tanggal: ${formatDisplayDateID(dateISO)}`,
+    `Divisi: ${divisionLabel}`,
+    holidayName ? `Libur: ${holidayName}` : '',
+  ]
+    .filter(Boolean)
+    .join('  ·  ');
+
+  let cursorY = drawAttendancePdfHeader(
+    doc,
+    'REKAP ABSENSI HARIAN',
+    subtitle,
+    companyName,
+    `Toleransi Telat: ${lateTolerance} menit`,
+  );
+
+  const counts: Record<AttendanceStatus | 'Belum', number> = {
+    Hadir: 0,
+    Terlambat: 0,
+    Sakit: 0,
+    Izin: 0,
+    Cuti: 0,
+    Alpha: 0,
+    Libur: 0,
+    Belum: 0,
+  };
+  employees.forEach((emp) => {
+    const rec = dayAttendance[emp.id];
+    if (!rec) counts.Belum += 1;
+    else counts[rec.status] += 1;
+  });
+
+  const kpis: Array<{ label: string; value: number; color: [number, number, number] }> = [
+    { label: 'Total', value: employees.length, color: NAVY },
+    { label: 'Hadir', value: counts.Hadir, color: [4, 120, 87] },
+    { label: 'Terlambat', value: counts.Terlambat, color: [180, 83, 9] },
+    { label: 'Sakit', value: counts.Sakit, color: [109, 40, 217] },
+    { label: 'Izin', value: counts.Izin, color: [15, 118, 110] },
+    { label: 'Cuti', value: counts.Cuti, color: [194, 65, 12] },
+    { label: 'Alpha', value: counts.Alpha, color: [190, 18, 60] },
+    { label: 'Libur', value: counts.Libur, color: [71, 85, 105] },
+    { label: 'Belum', value: counts.Belum, color: MUTED },
+  ];
+  const gap = 2;
+  const cardW = (pageWidth - marginX * 2 - gap * (kpis.length - 1)) / kpis.length;
+  kpis.forEach((kpi, idx) => {
+    const x = marginX + idx * (cardW + gap);
+    doc.setFillColor(...SLATE_BG);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(x, cursorY, cardW, 12, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...MUTED);
+    doc.text(kpi.label.toUpperCase(), x + cardW / 2, cursorY + 4.3, { align: 'center' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(...kpi.color);
+    doc.text(String(kpi.value), x + cardW / 2, cursorY + 9.6, { align: 'center' });
+  });
+  cursorY += 16;
+
+  const body: RowInput[] =
+    employees.length === 0
+      ? [[{ content: 'Tidak ada data karyawan sesuai filter.', colSpan: 12, styles: { halign: 'center', textColor: MUTED } }]]
+      : employees.map((emp, idx) => {
+          const schedCode = (monthSchedule[emp.id]?.[String(dayNum)] ?? '') as ShiftCode;
+          const badge = isShiftBadgeCode(schedCode) ? shiftBadges[schedCode] : null;
+          const shiftText = badge
+            ? badge.label
+            : schedCode === 'L'
+              ? 'Libur'
+              : schedCode === 'C'
+                ? 'Cuti'
+                : schedCode === 'S'
+                  ? 'Sakit'
+                  : schedCode === 'I'
+                    ? 'Izin'
+                    : 'Reguler';
+          const rec = dayAttendance[emp.id];
+          const isPresence = rec && (rec.status === 'Hadir' || rec.status === 'Terlambat');
+          const lateMin = isPresence
+            ? computeLateMinutes(rec.checkIn, schedCode, lateTolerance, workHourSettings)
+            : 0;
+          const workMin = isPresence
+            ? computeWorkDurationMinutes(rec.checkIn, rec.checkOut)
+            : 0;
+          const hasPhoto =
+            rec &&
+            (hasAttendancePhoto(rec.checkInPhotoDataUrl) ||
+              hasAttendancePhoto(rec.checkOutPhotoDataUrl));
+          const hasGps =
+            rec &&
+            (hasAttendanceGps(rec.checkInLat, rec.checkInLng) ||
+              hasAttendanceGps(rec.checkOutLat, rec.checkOutLng));
+          const proofText =
+            hasPhoto && hasGps
+              ? 'Foto+GPS'
+              : hasPhoto
+                ? 'Foto'
+                : hasGps
+                  ? 'GPS'
+                  : '-';
+          const statusStyle = rec ? ATTENDANCE_STATUS_RGB[rec.status] : null;
+
+          return [
+            { content: String(idx + 1), styles: { halign: 'center' } },
+            emp.nik || '-',
+            emp.name,
+            divisionMap.get(emp.divisionId)?.name ?? '-',
+            { content: shiftText, styles: { halign: 'center' } },
+            {
+              content: rec ? rec.status : 'Belum',
+              styles: {
+                halign: 'center',
+                fontStyle: rec ? 'bold' : 'normal',
+                fillColor: statusStyle ? statusStyle.bg : undefined,
+                textColor: statusStyle ? statusStyle.fg : MUTED,
+              },
+            },
+            { content: rec?.checkIn || '-', styles: { halign: 'center', font: 'courier' } },
+            { content: rec?.checkOut || '-', styles: { halign: 'center', font: 'courier' } },
+            { content: workMin > 0 ? formatDurationShort(workMin) : '-', styles: { halign: 'center' } },
+            {
+              content: lateMin > 0 ? `+${lateMin} mnt` : '-',
+              styles: {
+                halign: 'center',
+                textColor: lateMin > 0 ? [180, 83, 9] : MUTED,
+                fontStyle: lateMin > 0 ? 'bold' : 'normal',
+              },
+            },
+            { content: proofText, styles: { halign: 'center' } },
+            rec?.note || '-',
+          ];
+        });
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: marginX, right: marginX, bottom: 14 },
+    head: [
+      [
+        'No',
+        'NIK',
+        'Nama Karyawan',
+        'Divisi',
+        'Jadwal',
+        'Status',
+        'Masuk',
+        'Pulang',
+        'Durasi',
+        'Telat',
+        'Bukti',
+        'Catatan',
+      ],
+    ],
+    body,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.2,
+      cellPadding: 2,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+      valign: 'middle',
+      overflow: 'linebreak',
+    },
+    headStyles: {
+      fillColor: NAVY,
+      textColor: WHITE,
+      fontSize: 7.2,
+      fontStyle: 'bold',
+      halign: 'center',
+      cellPadding: 2.3,
+    },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 9 },
+      1: { cellWidth: 20 },
+      2: { cellWidth: 42 },
+      3: { cellWidth: 32 },
+      4: { cellWidth: 20 },
+      5: { cellWidth: 21 },
+      6: { cellWidth: 16 },
+      7: { cellWidth: 16 },
+      8: { cellWidth: 16 },
+      9: { cellWidth: 17 },
+      10: { cellWidth: 18 },
+      11: { cellWidth: 'auto' },
+    },
+  });
+
+  drawPdfPageFooters(
+    doc,
+    `${companyName || 'NetKerja'} · Rekap Absensi Harian (${formatDisplayDateID(dateISO)})`,
+    marginX,
+  );
+  doc.save(`rekap-absensi-harian-${dateISO}.pdf`);
+}
+
+export interface AttendanceMonthlyRecapRow {
+  emp: Employee;
+  counts: Record<AttendanceStatus, number>;
+  totalWorkMinutes: number;
+  totalLateMinutes: number;
+  pct: number | null;
+}
+
+export interface ExportAttendanceMonthlyRecapPdfParams {
+  companyName: string;
+  year: number;
+  monthIndex: number;
+  divisionLabel: string;
+  lateTolerance: number;
+  divisionMap: Map<string, Division>;
+  rows: AttendanceMonthlyRecapRow[];
+}
+
+export function exportAttendanceMonthlyRecapPdf({
+  companyName,
+  year,
+  monthIndex,
+  divisionLabel,
+  lateTolerance,
+  divisionMap,
+  rows,
+}: ExportAttendanceMonthlyRecapPdfParams): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const marginX = 10;
+  const monthLabel = `${MONTH_NAMES_TITLE_ID[monthIndex]} ${year}`;
+  const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+  const startY = drawAttendancePdfHeader(
+    doc,
+    `REKAP ABSENSI BULANAN — ${monthLabel.toUpperCase()}`,
+    `Divisi: ${divisionLabel}  ·  ${rows.length} karyawan`,
+    companyName,
+    `Toleransi Telat: ${lateTolerance} menit`,
+  );
+
+  const totals = {
+    Hadir: 0,
+    Terlambat: 0,
+    Sakit: 0,
+    Izin: 0,
+    Cuti: 0,
+    Alpha: 0,
+    Libur: 0,
+    workMin: 0,
+    lateMin: 0,
+  };
+
+  const body: RowInput[] =
+    rows.length === 0
+      ? [[{ content: 'Tidak ada data absensi pada periode ini.', colSpan: 14, styles: { halign: 'center', textColor: MUTED } }]]
+      : rows.map(({ emp, counts, totalWorkMinutes, totalLateMinutes, pct }, idx) => {
+          totals.Hadir += counts.Hadir;
+          totals.Terlambat += counts.Terlambat;
+          totals.Sakit += counts.Sakit;
+          totals.Izin += counts.Izin;
+          totals.Cuti += counts.Cuti;
+          totals.Alpha += counts.Alpha;
+          totals.Libur += counts.Libur;
+          totals.workMin += totalWorkMinutes;
+          totals.lateMin += totalLateMinutes;
+
+          return [
+            { content: String(idx + 1), styles: { halign: 'center' } },
+            emp.nik || '-',
+            emp.name,
+            divisionMap.get(emp.divisionId)?.name ?? '-',
+            { content: String(counts.Hadir), styles: { halign: 'center', fontStyle: counts.Hadir > 0 ? 'bold' : 'normal', textColor: counts.Hadir > 0 ? [4, 120, 87] : MUTED } },
+            { content: String(counts.Terlambat), styles: { halign: 'center', textColor: counts.Terlambat > 0 ? [180, 83, 9] : MUTED } },
+            { content: String(counts.Sakit), styles: { halign: 'center', textColor: counts.Sakit > 0 ? [109, 40, 217] : MUTED } },
+            { content: String(counts.Izin), styles: { halign: 'center', textColor: counts.Izin > 0 ? [15, 118, 110] : MUTED } },
+            { content: String(counts.Cuti), styles: { halign: 'center', textColor: counts.Cuti > 0 ? [194, 65, 12] : MUTED } },
+            { content: String(counts.Alpha), styles: { halign: 'center', fontStyle: counts.Alpha > 0 ? 'bold' : 'normal', textColor: counts.Alpha > 0 ? [190, 18, 60] : MUTED } },
+            { content: String(counts.Libur), styles: { halign: 'center', textColor: [71, 85, 105] } },
+            { content: formatDurationShort(totalWorkMinutes), styles: { halign: 'right' } },
+            { content: totalLateMinutes > 0 ? `${totalLateMinutes} mnt` : '-', styles: { halign: 'right', textColor: totalLateMinutes > 0 ? [180, 83, 9] : MUTED } },
+            {
+              content: pct === null ? '-' : `${pct}%`,
+              styles: {
+                halign: 'right',
+                fontStyle: 'bold',
+                textColor: pct === null ? MUTED : pct >= 90 ? [4, 120, 87] : pct >= 75 ? [180, 83, 9] : [190, 18, 60],
+              },
+            },
+          ];
+        });
+
+  const totalLogged = totals.Hadir + totals.Terlambat + totals.Alpha;
+  const avgPct =
+    totalLogged > 0
+      ? `${Math.round(((totals.Hadir + totals.Terlambat) / totalLogged) * 100)}%`
+      : '-';
+
+  autoTable(doc, {
+    startY,
+    margin: { left: marginX, right: marginX, bottom: 14 },
+    head: [
+      [
+        'No',
+        'NIK',
+        'Nama Karyawan',
+        'Divisi',
+        'Hadir',
+        'Telat',
+        'Sakit',
+        'Izin',
+        'Cuti',
+        'Alpha',
+        'Libur',
+        'Total Jam',
+        'Total Telat',
+        '% Hadir',
+      ],
+    ],
+    body,
+    foot:
+      rows.length > 0
+        ? [
+            [
+              { content: 'TOTAL', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: String(totals.Hadir), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.Terlambat), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.Sakit), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.Izin), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.Cuti), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.Alpha), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: String(totals.Libur), styles: { halign: 'center', fontStyle: 'bold' } },
+              { content: formatDurationShort(totals.workMin), styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: totals.lateMin > 0 ? `${totals.lateMin} mnt` : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+              { content: avgPct, styles: { halign: 'right', fontStyle: 'bold' } },
+            ],
+          ]
+        : undefined,
+    theme: 'grid',
+    styles: {
+      fontSize: 7.6,
+      cellPadding: 2.3,
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+      textColor: BLACK,
+      valign: 'middle',
+    },
+    headStyles: {
+      fillColor: NAVY,
+      textColor: WHITE,
+      fontSize: 7.5,
+      fontStyle: 'bold',
+      halign: 'center',
+      cellPadding: 2.5,
+    },
+    footStyles: {
+      fillColor: [241, 245, 249],
+      textColor: NAVY,
+      fontSize: 7.6,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.3,
+    },
+    alternateRowStyles: { fillColor: [250, 251, 253] },
+    columnStyles: {
+      0: { cellWidth: 10 },
+      1: { cellWidth: 24 },
+      2: { cellWidth: 'auto' },
+      3: { cellWidth: 42 },
+      4: { cellWidth: 14 },
+      5: { cellWidth: 14 },
+      6: { cellWidth: 14 },
+      7: { cellWidth: 14 },
+      8: { cellWidth: 14 },
+      9: { cellWidth: 14 },
+      10: { cellWidth: 14 },
+      11: { cellWidth: 22 },
+      12: { cellWidth: 22 },
+      13: { cellWidth: 18 },
+    },
+  });
+
+  const afterY = getDocMeta(doc).finalY + 5;
+  if (afterY < doc.internal.pageSize.getHeight() - 16) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7);
+    doc.setTextColor(...MUTED);
+    doc.text(
+      'Catatan: Persentase kehadiran dihitung dari (Hadir + Terlambat) ÷ (Hadir + Terlambat + Alpha).',
+      marginX,
+      afterY,
+    );
+  }
+
+  drawPdfPageFooters(
+    doc,
+    `${companyName || 'NetKerja'} · Rekap Absensi Bulanan (${monthLabel})`,
+    marginX,
+  );
+  doc.save(`rekap-absensi-bulanan-${monthKey}.pdf`);
+}
+
+export interface ExportAttendanceMatrixPdfParams {
+  companyName: string;
+  year: number;
+  monthIndex: number;
+  monthDays: DayMeta[];
+  divisionLabel: string;
+  attendance: AttendanceMap;
+  holidayMap: Map<string, string>;
+  rows: AttendanceMonthlyRecapRow[];
+}
+
+export function exportAttendanceMatrixPdf({
+  companyName,
+  year,
+  monthIndex,
+  monthDays,
+  divisionLabel,
+  attendance,
+  holidayMap,
+  rows,
+}: ExportAttendanceMatrixPdfParams): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const marginX = 8;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const monthLabel = `${MONTH_NAMES_TITLE_ID[monthIndex]} ${year}`;
+  const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+  const startY = drawAttendancePdfHeader(
+    doc,
+    `MATRIKS ABSENSI — ${monthLabel.toUpperCase()}`,
+    `Divisi: ${divisionLabel}  ·  ${rows.length} karyawan`,
+    companyName,
+    `${monthDays.length} hari`,
+  );
+
+  const headRow: CellInput[] = [
+    { content: 'No', styles: { halign: 'center' } },
+    { content: 'Nama', styles: { halign: 'left' } },
+    ...monthDays.map((d) => {
+      const isOff = d.isWeekend || holidayMap.has(d.dateISO);
+      return {
+        content: String(d.day),
+        styles: {
+          halign: 'center' as const,
+          fillColor: isOff ? RED_HEADER : NAVY,
+          textColor: WHITE,
+          cellPadding: { top: 2, right: 0.4, bottom: 2, left: 0.4 },
+        },
+      };
+    }),
+    'H',
+    'T',
+    'S',
+    'I',
+    'C',
+    'A',
+    'L',
+    '%',
+  ];
+
+  const body: RowInput[] =
+    rows.length === 0
+      ? [[{ content: 'Tidak ada data karyawan sesuai filter.', colSpan: monthDays.length + 10, styles: { halign: 'center', textColor: MUTED } }]]
+      : rows.map(({ emp, counts, pct }, idx) => {
+          const dayCells: CellInput[] = monthDays.map((d) => {
+            const rec = attendance[d.dateISO]?.[emp.id];
+            if (!rec) {
+              const isOff = d.isWeekend || holidayMap.has(d.dateISO);
+              return {
+                content: '',
+                styles: {
+                  halign: 'center' as const,
+                  fillColor: isOff ? ([254, 242, 242] as [number, number, number]) : WHITE,
+                },
+              };
+            }
+            const tone = ATTENDANCE_MATRIX_RGB[rec.status];
+            return {
+              content: ATTENDANCE_SHORT_CODE[rec.status],
+              styles: {
+                halign: 'center' as const,
+                fontStyle: 'bold' as const,
+                fillColor: tone.bg,
+                textColor: tone.fg,
+              },
+            };
+          });
+          return [
+            { content: String(idx + 1), styles: { halign: 'center' } },
+            emp.name,
+            ...dayCells,
+            { content: String(counts.Hadir), styles: { halign: 'center' } },
+            { content: String(counts.Terlambat), styles: { halign: 'center' } },
+            { content: String(counts.Sakit), styles: { halign: 'center' } },
+            { content: String(counts.Izin), styles: { halign: 'center' } },
+            { content: String(counts.Cuti), styles: { halign: 'center' } },
+            { content: String(counts.Alpha), styles: { halign: 'center' } },
+            { content: String(counts.Libur), styles: { halign: 'center' } },
+            { content: pct === null ? '-' : `${pct}%`, styles: { halign: 'right', fontStyle: 'bold' } },
+          ];
+        });
+
+  const fixedCols = 7 + 36 + 7 * 5.8 + 9;
+  const dayColW = Math.max(4.6, (pageWidth - marginX * 2 - fixedCols) / monthDays.length);
+  const columnStyles: Record<number, { cellWidth: number }> = {
+    0: { cellWidth: 7 },
+    1: { cellWidth: 36 },
+  };
+  monthDays.forEach((_, i) => {
+    columnStyles[i + 2] = { cellWidth: dayColW };
+  });
+  for (let i = 0; i < 7; i += 1) {
+    columnStyles[monthDays.length + 2 + i] = { cellWidth: 5.8 };
+  }
+  columnStyles[monthDays.length + 9] = { cellWidth: 9 };
+
+  autoTable(doc, {
+    startY,
+    margin: { left: marginX, right: marginX, bottom: 14 },
+    head: [headRow],
+    body,
+    theme: 'grid',
+    styles: {
+      fontSize: 6.2,
+      cellPadding: { top: 1.5, right: 0.4, bottom: 1.5, left: 0.4 },
+      lineColor: [226, 232, 240],
+      lineWidth: 0.18,
+      textColor: BLACK,
+      valign: 'middle',
+    },
+    headStyles: {
+      fillColor: NAVY,
+      textColor: WHITE,
+      fontSize: 6.2,
+      fontStyle: 'bold',
+      halign: 'center',
+    },
+    columnStyles,
+  });
+
+  const legendY = getDocMeta(doc).finalY + 5;
+  if (legendY < doc.internal.pageSize.getHeight() - 15) {
+    const items: Array<{ label: string; status: AttendanceStatus }> = [
+      { label: 'H = Hadir', status: 'Hadir' },
+      { label: 'T = Terlambat', status: 'Terlambat' },
+      { label: 'S = Sakit', status: 'Sakit' },
+      { label: 'I = Izin', status: 'Izin' },
+      { label: 'C = Cuti', status: 'Cuti' },
+      { label: 'A = Alpha', status: 'Alpha' },
+      { label: 'L = Libur', status: 'Libur' },
+    ];
+    let lx = marginX;
+    items.forEach((it) => {
+      const tone = ATTENDANCE_MATRIX_RGB[it.status];
+      doc.setFillColor(...tone.bg);
+      doc.rect(lx, legendY - 2.6, 3.2, 3.2, 'F');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.8);
+      doc.setTextColor(...BLACK);
+      doc.text(it.label, lx + 4.3, legendY);
+      lx += 24;
+    });
+  }
+
+  drawPdfPageFooters(
+    doc,
+    `${companyName || 'NetKerja'} · Matriks Absensi (${monthLabel})`,
+    marginX,
+  );
+  doc.save(`matriks-absensi-${monthKey}.pdf`);
 }
 
 

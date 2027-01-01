@@ -94,6 +94,9 @@ import {
   getMonthDays,
 } from './utils/date';
 import {
+  findNearestGeofenceLocation,
+  formatDistanceMeters,
+  getAllowedGeofenceLocations,
   hasVerifiedCheckInProof,
   hasVerifiedCheckOutProof,
   shiftCodeToDefaultAttendance,
@@ -2450,11 +2453,71 @@ export default function App() {
       showToast('Absensi Hadir/Terlambat wajib menggunakan GPS & kamera langsung.');
       return;
     }
+    const isNewCheckIn =
+      isPresence &&
+      (!existing ||
+        !(existing.status === 'Hadir' || existing.status === 'Terlambat') ||
+        record.checkIn !== existing.checkIn ||
+        record.checkInLat !== existing.checkInLat ||
+        record.checkInLng !== existing.checkInLng ||
+        record.checkInPhotoDataUrl !== existing.checkInPhotoDataUrl);
+    if (
+      isNewCheckIn &&
+      state.geofenceSettings.enabled &&
+      typeof record.checkInLat === 'number' &&
+      typeof record.checkInLng === 'number'
+    ) {
+      const allowed = getAllowedGeofenceLocations(state.geofenceSettings, record.employeeId);
+      if (allowed.length === 0) {
+        showToast('Absensi ditolak: belum ada lokasi kantor yang diizinkan untuk karyawan ini.');
+        return;
+      }
+      const match = findNearestGeofenceLocation(
+        record.checkInLat,
+        record.checkInLng,
+        state.geofenceSettings,
+        record.employeeId,
+      );
+      if (!match?.inside) {
+        showToast(
+          match
+            ? `Check In ditolak: lokasi berjarak ${formatDistanceMeters(match.distanceM)} dari ${match.location.label} (maks. ${Math.max(20, Number(match.location.radiusMeters) || 200)} m).`
+            : 'Check In ditolak: lokasi berada di luar radius kantor yang diizinkan.',
+        );
+        return;
+      }
+    }
     const isSettingNewCheckOut =
       Boolean(record.checkOut) && record.checkOut !== (existing?.checkOut ?? '');
     if (isSettingNewCheckOut && !hasVerifiedCheckOutProof(record)) {
       showToast('Check Out wajib menggunakan GPS & kamera langsung.');
       return;
+    }
+    if (
+      isSettingNewCheckOut &&
+      state.geofenceSettings.enabled &&
+      typeof record.checkOutLat === 'number' &&
+      typeof record.checkOutLng === 'number'
+    ) {
+      const allowed = getAllowedGeofenceLocations(state.geofenceSettings, record.employeeId);
+      if (allowed.length === 0) {
+        showToast('Check Out ditolak: belum ada lokasi kantor yang diizinkan untuk karyawan ini.');
+        return;
+      }
+      const match = findNearestGeofenceLocation(
+        record.checkOutLat,
+        record.checkOutLng,
+        state.geofenceSettings,
+        record.employeeId,
+      );
+      if (!match?.inside) {
+        showToast(
+          match
+            ? `Check Out ditolak: lokasi berjarak ${formatDistanceMeters(match.distanceM)} dari ${match.location.label} (maks. ${Math.max(20, Number(match.location.radiusMeters) || 200)} m).`
+            : 'Check Out ditolak: lokasi berada di luar radius kantor yang diizinkan.',
+        );
+        return;
+      }
     }
     setState((prev) => {
       const dateMap = { ...(prev.attendance[record.date] ?? {}) };
@@ -6758,6 +6821,7 @@ export default function App() {
                 canApprove={canDo('absensi', 'approve')}
                 canDelete={canDo('absensi', 'delete')}
                 canExport={canDo('absensi', 'export')}
+                companyName={state.company.name}
               />
             )}
 
