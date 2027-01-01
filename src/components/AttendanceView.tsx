@@ -66,8 +66,10 @@ import {
   getCurrentTimeHHMM,
   getGeofenceLocations,
   isSafeImageDataUrl,
+  isShiftBadgeCode,
   normalizeHexColor,
-  resolvePiketBadge,
+  resolveAllShiftBadges,
+  resolveShiftBadge,
   resolveShiftHours,
   shiftCodeToDefaultAttendance,
 } from '../utils/attendance';
@@ -166,15 +168,24 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const importInputRef = useRef<HTMLInputElement>(null);
   const [correctionFilter, setCorrectionFilter] = useState<'all' | RequestApprovalStatus>('all');
   const [workHourModalOpen, setWorkHourModalOpen] = useState(false);
-  const piketBadge = useMemo(() => resolvePiketBadge(workHourSettings), [workHourSettings]);
-  const [workHourDraft, setWorkHourDraft] = useState<WorkHourSettings>(() => ({
-    ...workHourSettings,
-    reguler: { ...workHourSettings.reguler },
-    shift1: { ...workHourSettings.shift1 },
-    shift2: { ...workHourSettings.shift2 },
-    shift3: { ...workHourSettings.shift3 },
-    piket: { ...workHourSettings.piket },
-  }));
+  const shiftBadges = useMemo(
+    () => resolveAllShiftBadges(workHourSettings),
+    [workHourSettings],
+  );
+  const buildWorkHourDraft = (src: WorkHourSettings): WorkHourSettings => ({
+    lateToleranceMinutes: src.lateToleranceMinutes,
+    reguler: { ...src.reguler },
+    shift1: { ...src.shift1 },
+    shift2: { ...src.shift2 },
+    shift3: { ...src.shift3 },
+    piket: { ...src.piket },
+    piket1: { ...(src.piket1 ?? DEFAULT_WORK_HOURS.piket1!) },
+    piket2: { ...(src.piket2 ?? DEFAULT_WORK_HOURS.piket2!) },
+    piket3: { ...(src.piket3 ?? DEFAULT_WORK_HOURS.piket3!) },
+  });
+  const [workHourDraft, setWorkHourDraft] = useState<WorkHourSettings>(() =>
+    buildWorkHourDraft(workHourSettings),
+  );
   const [lateTolerance, setLateTolerance] = useState<number>(() => {
     if (Number.isFinite(workHourSettings.lateToleranceMinutes)) {
       return Math.max(0, Math.min(120, workHourSettings.lateToleranceMinutes));
@@ -196,14 +207,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     if (Number.isFinite(workHourSettings.lateToleranceMinutes)) {
       setLateTolerance(Math.max(0, Math.min(120, workHourSettings.lateToleranceMinutes)));
     }
-    setWorkHourDraft({
-      lateToleranceMinutes: workHourSettings.lateToleranceMinutes,
-      reguler: { ...workHourSettings.reguler },
-      shift1: { ...workHourSettings.shift1 },
-      shift2: { ...workHourSettings.shift2 },
-      shift3: { ...workHourSettings.shift3 },
-      piket: { ...workHourSettings.piket },
-    });
+    setWorkHourDraft(buildWorkHourDraft(workHourSettings));
   }, [workHourSettings]);
 
   useEffect(() => {
@@ -839,14 +843,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setWorkHourDraft({
-                      lateToleranceMinutes: workHourSettings.lateToleranceMinutes,
-                      reguler: { ...workHourSettings.reguler },
-                      shift1: { ...workHourSettings.shift1 },
-                      shift2: { ...workHourSettings.shift2 },
-                      shift3: { ...workHourSettings.shift3 },
-                      piket: { ...workHourSettings.piket },
-                    });
+                    setWorkHourDraft(buildWorkHourDraft(workHourSettings));
                     setWorkHourModalOpen(true);
                   }}
                   title="Pengaturan Nama & Jam Kerja per Shift"
@@ -1252,29 +1249,34 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                             </p>
                           </td>
                           <td className="px-3 py-2 text-center">
-                            <span
-                              title={shiftMeta?.label ?? schedCode}
-                              style={
-                                schedCode === 'M'
-                                  ? { backgroundColor: piketBadge.bgColor, color: piketBadge.textColor }
-                                  : undefined
-                              }
-                              className={`inline-flex h-6 min-w-8 items-center justify-center rounded px-1 font-mono text-[11px] font-bold ${
-                                schedCode === 'L'
-                                  ? 'bg-[#F03E3E] text-white'
-                                  : schedCode === 'M'
-                                    ? ''
-                                    : schedCode === 'C'
-                                      ? 'bg-amber-500 text-white'
-                                      : schedCode === 'S'
-                                        ? 'bg-violet-600 text-white'
-                                        : schedCode === 'I'
-                                          ? 'bg-teal-600 text-white'
-                                          : 'border border-slate-200 bg-slate-50 text-slate-700'
-                              }`}
-                            >
-                              {schedCode === 'M' ? piketBadge.symbol : (schedCode || 'Reg')}
-                            </span>
+                            {(() => {
+                              const badge = isShiftBadgeCode(schedCode) ? shiftBadges[schedCode] : null;
+                              return (
+                                <span
+                                  title={shiftMeta?.label ?? schedCode}
+                                  style={
+                                    badge
+                                      ? { backgroundColor: badge.bgColor, color: badge.textColor }
+                                      : undefined
+                                  }
+                                  className={`inline-flex h-6 min-w-8 items-center justify-center rounded px-1 font-mono text-[11px] font-bold ${
+                                    schedCode === 'L'
+                                      ? 'bg-[#F03E3E] text-white'
+                                      : badge
+                                        ? ''
+                                        : schedCode === 'C'
+                                          ? 'bg-amber-500 text-white'
+                                          : schedCode === 'S'
+                                            ? 'bg-violet-600 text-white'
+                                            : schedCode === 'I'
+                                              ? 'bg-teal-600 text-white'
+                                              : 'border border-slate-200 bg-slate-50 text-slate-700'
+                                  }`}
+                                >
+                                  {badge ? badge.symbol : (schedCode || 'Reg')}
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="px-3 py-2">
                             <select
@@ -2372,7 +2374,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
               <div className="space-y-2.5">
                 {WORK_HOUR_ROWS.map((row) => {
-                  const slot: WorkHourSlot = workHourDraft[row.key];
+                  const slot: WorkHourSlot = workHourDraft[row.key] ?? DEFAULT_WORK_HOURS[row.key]!;
                   const durMin = computeWorkDurationMinutes(slot.start, slot.end);
                   const isOvernight =
                     slot.start && slot.end && slot.end <= slot.start;
@@ -2442,52 +2444,70 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           {isOvernight ? ' · +1h' : ''}
                         </span>
                       </div>
-                      {row.key === 'piket' && (
-                        <div className="flex w-full flex-wrap items-center gap-3 border-t border-slate-200/80 pt-2">
-                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
-                            <span>Simbol</span>
-                            <input
-                              type="text"
-                              maxLength={4}
-                              disabled={!canEdit}
-                              value={slot.symbol ?? 'M'}
-                              onChange={(e) =>
-                                setWorkHourDraft((prev) => ({
-                                  ...prev,
-                                  piket: { ...prev.piket, symbol: e.target.value },
-                                }))
-                              }
-                              aria-label="Simbol tanda piket"
-                              className="h-7 w-16 rounded-md border border-slate-200 bg-white px-2 text-center font-mono text-xs font-bold text-slate-900 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
-                            />
-                          </label>
-                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
-                            <span>Warna</span>
-                            <input
-                              type="color"
-                              disabled={!canEdit}
-                              value={normalizeHexColor(slot.color)}
-                              onChange={(e) =>
-                                setWorkHourDraft((prev) => ({
-                                  ...prev,
-                                  piket: { ...prev.piket, color: e.target.value.toUpperCase() },
-                                }))
-                              }
-                              aria-label="Warna tanda piket"
-                              className="h-7 w-10 cursor-pointer rounded-md border border-slate-200 bg-white p-0.5 disabled:opacity-50"
-                            />
-                          </label>
-                          <span
-                            className="inline-flex h-6 min-w-8 items-center justify-center rounded px-1.5 font-mono text-[11px] font-bold"
-                            style={{
-                              backgroundColor: resolvePiketBadge(workHourDraft).bgColor,
-                              color: resolvePiketBadge(workHourDraft).textColor,
-                            }}
-                          >
-                            {resolvePiketBadge(workHourDraft).symbol}
-                          </span>
-                        </div>
-                      )}
+                      {row.key !== 'reguler' && (() => {
+                        const badgeCode =
+                          row.key === 'shift1'
+                            ? '1'
+                            : row.key === 'shift2'
+                              ? '2'
+                              : row.key === 'shift3'
+                                ? '3'
+                                : row.key === 'piket1'
+                                  ? 'M1'
+                                  : row.key === 'piket2'
+                                    ? 'M2'
+                                    : row.key === 'piket3'
+                                      ? 'M3'
+                                      : 'M';
+                        const preview = resolveShiftBadge(badgeCode, workHourDraft);
+                        return (
+                          <div className="flex w-full flex-wrap items-center gap-3 border-t border-slate-200/80 pt-2">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                              <span>Simbol</span>
+                              <input
+                                type="text"
+                                maxLength={4}
+                                disabled={!canEdit}
+                                value={slot.symbol ?? badgeCode}
+                                onChange={(e) =>
+                                  setWorkHourDraft((prev) => ({
+                                    ...prev,
+                                    [row.key]: { ...prev[row.key], symbol: e.target.value },
+                                  }))
+                                }
+                                aria-label={`Simbol ${row.label}`}
+                                className="h-7 w-16 rounded-md border border-slate-200 bg-white px-2 text-center font-mono text-xs font-bold text-slate-900 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                              <span>Warna</span>
+                              <input
+                                type="color"
+                                disabled={!canEdit}
+                                value={normalizeHexColor(slot.color, preview.bgColor)}
+                                onChange={(e) =>
+                                  setWorkHourDraft((prev) => ({
+                                    ...prev,
+                                    [row.key]: { ...prev[row.key], color: e.target.value.toUpperCase() },
+                                  }))
+                                }
+                                aria-label={`Warna ${row.label}`}
+                                className="h-7 w-10 cursor-pointer rounded-md border border-slate-200 bg-white p-0.5 disabled:opacity-50"
+                              />
+                            </label>
+                            <span
+                              className="inline-flex h-6 min-w-8 items-center justify-center rounded px-1.5 font-mono text-[11px] font-bold"
+                              style={{
+                                backgroundColor: preview.bgColor,
+                                color: preview.textColor,
+                              }}
+                            >
+                              {preview.symbol}
+                            </span>
+                            <span className="text-[11px] text-slate-500">{preview.label}</span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}

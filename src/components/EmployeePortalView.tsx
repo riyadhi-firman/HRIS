@@ -61,7 +61,9 @@ import {
   getAllowedGeofenceLocations,
   getShiftDisplayName,
   isSafeImageDataUrl,
+  isShiftBadgeCode,
   resolvePiketBadge,
+  resolveShiftBadge,
   resolveShiftHours,
 } from '../utils/attendance';
 import { computeMonthlyPayroll, formatRupiah } from '../utils/payroll';
@@ -109,7 +111,10 @@ const SHIFT_LABEL: Record<ShiftCode, { text: string; tone: string }> = {
   '2': { text: 'Shift 2', tone: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
   '3': { text: 'Shift 3', tone: 'bg-violet-50 text-violet-800 border-violet-200' },
   L: { text: 'Libur', tone: 'bg-rose-50 text-rose-700 border-rose-200' },
-  M: { text: 'Piket', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  M: { text: 'Piket', tone: 'bg-blue-600 text-white border-blue-600' },
+  M1: { text: 'Piket Shift 1', tone: 'bg-sky-600 text-white border-sky-600' },
+  M2: { text: 'Piket Shift 2', tone: 'bg-orange-600 text-white border-orange-600' },
+  M3: { text: 'Piket Shift 3', tone: 'bg-indigo-700 text-white border-indigo-700' },
   C: { text: 'Cuti', tone: 'bg-amber-50 text-amber-800 border-amber-200' },
   S: { text: 'Sakit', tone: 'bg-orange-50 text-orange-800 border-orange-200' },
   I: { text: 'Izin', tone: 'bg-slate-200 text-slate-700 border-slate-300' },
@@ -771,6 +776,9 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
             {upcoming7Days.map((d) => {
               const meta = SHIFT_LABEL[d.code];
+              const badge = isShiftBadgeCode(d.code)
+                ? resolveShiftBadge(d.code, workHourSettings)
+                : null;
               const displayName = getShiftDisplayName(d.code, workHourSettings);
               const shiftHours = resolveShiftHours(d.code, workHourSettings);
               const isToday = d.iso === todayISO;
@@ -790,19 +798,19 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                   </span>
                   <span
                     style={
-                      d.code === 'M'
+                      badge
                         ? {
-                            backgroundColor: resolvePiketBadge(workHourSettings).bgColor,
-                            color: resolvePiketBadge(workHourSettings).textColor,
-                            borderColor: resolvePiketBadge(workHourSettings).bgColor,
+                            backgroundColor: badge.bgColor,
+                            color: badge.textColor,
+                            borderColor: badge.bgColor,
                           }
                         : undefined
                     }
                     className={`mt-1.5 max-w-full truncate rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                      d.code === 'M' ? '' : meta.tone
+                      badge ? '' : meta.tone
                     }`}
                   >
-                    {displayName}
+                    {badge ? `${badge.symbol} · ${displayName}` : displayName}
                   </span>
                   {d.holidayName && (
                     <span className="mt-1 line-clamp-1 text-[9px] font-semibold text-rose-600">

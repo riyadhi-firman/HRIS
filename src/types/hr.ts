@@ -8,11 +8,14 @@ import type { ApprovalStepRecord, RequestApprovalStatus, UserRole } from './core
  * '3' = Shift 3 (Malam)
  * 'L' = Libur
  * 'M' = Masuk / Piket Hari Libur
+ * 'M1' = Piket Shift 1 (Pagi)
+ * 'M2' = Piket Shift 2 (Siang)
+ * 'M3' = Piket Shift 3 (Malam)
  * 'C' = Cuti (auto-synced from approved LeaveRequest)
  * 'S' = Sakit
  * 'I' = Izin
  */
-export type ShiftCode = '' | '1' | '2' | '3' | 'L' | 'M' | 'C' | 'S' | 'I';
+export type ShiftCode = '' | '1' | '2' | '3' | 'L' | 'M' | 'M1' | 'M2' | 'M3' | 'C' | 'S' | 'I';
 
 export type LeaveType = 'Cuti Tahunan' | 'Sakit' | 'Izin Khusus' | 'Cuti Penting';
 export type LeaveStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
@@ -155,6 +158,9 @@ export interface WorkHourSettings {
   shift2: WorkHourSlot;
   shift3: WorkHourSlot;
   piket: WorkHourSlot;
+  piket1?: WorkHourSlot;
+  piket2?: WorkHourSlot;
+  piket3?: WorkHourSlot;
 }
 
 export interface AttendanceCorrectionRequest {

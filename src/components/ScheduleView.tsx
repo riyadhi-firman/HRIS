@@ -23,7 +23,14 @@ import {
   ShiftRosterPreset,
   WorkHourSettings,
 } from '../types';
-import { getShiftDisplayName, resolvePiketBadge, resolveShiftHours } from '../utils/attendance';
+import {
+  getShiftDisplayName,
+  isPiketCode,
+  isShiftBadgeCode,
+  resolveAllShiftBadges,
+  resolvePiketBadge,
+  resolveShiftHours,
+} from '../utils/attendance';
 import { exportScheduleMatrixPdf } from '../utils/pdfExport';
 import { BatchScheduleCellUpdate, NocRosterModal } from './NocRosterModal';
 import {
@@ -70,10 +77,13 @@ const SHIFT_OPTIONS: Array<{
 }> = [
   { code: '', label: 'Reg', desc: 'Masuk Reguler (kosong)', swatchClass: 'bg-white border border-slate-400 text-slate-700' },
   { code: 'L', label: 'L', desc: 'Libur', swatchClass: 'bg-[#F03E3E] text-white' },
-  { code: 'M', label: 'M', desc: 'Masuk / Piket Libur', swatchClass: 'bg-[#4A86E8] text-white' },
-  { code: '1', label: '1', desc: 'Shift 1 (Pagi)', swatchClass: 'bg-white border border-slate-400 text-slate-900' },
-  { code: '2', label: '2', desc: 'Shift 2 (Siang)', swatchClass: 'bg-white border border-slate-400 text-slate-900' },
-  { code: '3', label: '3', desc: 'Shift 3 (Malam)', swatchClass: 'bg-white border border-slate-400 text-slate-900' },
+  { code: '1', label: 'Shift 1', desc: 'Shift 1 (Pagi)', swatchClass: 'bg-[#BAE6FD] text-[#0F172A]' },
+  { code: '2', label: 'Shift 2', desc: 'Shift 2 (Siang)', swatchClass: 'bg-[#FED7AA] text-[#0F172A]' },
+  { code: '3', label: 'Shift 3', desc: 'Shift 3 (Malam)', swatchClass: 'bg-[#C7D2FE] text-[#0F172A]' },
+  { code: 'M', label: 'Piket', desc: 'Masuk / Piket Libur', swatchClass: 'bg-[#4A86E8] text-white' },
+  { code: 'M1', label: 'Piket S1', desc: 'Piket Shift 1 (Pagi)', swatchClass: 'bg-[#0284C7] text-white' },
+  { code: 'M2', label: 'Piket S2', desc: 'Piket Shift 2 (Siang)', swatchClass: 'bg-[#EA580C] text-white' },
+  { code: 'M3', label: 'Piket S3', desc: 'Piket Shift 3 (Malam)', swatchClass: 'bg-[#4338CA] text-white' },
   { code: 'C', label: 'C', desc: 'Cuti', swatchClass: 'bg-amber-500 text-white' },
   { code: 'S', label: 'S', desc: 'Sakit', swatchClass: 'bg-violet-600 text-white' },
   { code: 'I', label: 'I', desc: 'Izin', swatchClass: 'bg-teal-600 text-white' },
@@ -119,6 +129,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const monthDays = useMemo(() => getMonthDays(year, monthIndex), [year, monthIndex]);
   const monthSchedule = schedules[monthKey] ?? {};
   const piketBadge = useMemo(() => resolvePiketBadge(workHourSettings), [workHourSettings]);
+  const shiftBadges = useMemo(
+    () => resolveAllShiftBadges(workHourSettings),
+    [workHourSettings],
+  );
 
   const holidayMap = useMemo(() => {
     const map = new Map<string, Holiday>();
@@ -219,9 +233,6 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const getCellStyle = (code: ShiftCode, isHoliday: boolean): string => {
     if (isHoliday) {
       if (code === 'L') return 'bg-[#163A6C] text-white font-semibold';
-      if (code === 'M' || code === '1' || code === '2' || code === '3') {
-        return 'bg-[#4A86E8] text-white font-semibold';
-      }
       if (code === 'C') return 'bg-amber-500 text-white font-semibold';
       if (code === 'S') return 'bg-violet-600 text-white font-semibold';
       if (code === 'I') return 'bg-teal-600 text-white font-semibold';
@@ -231,18 +242,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     switch (code) {
       case 'L':
         return 'bg-[#F03E3E] text-white font-semibold';
-      case 'M':
-        return 'bg-[#4A86E8] text-white font-semibold';
       case 'C':
         return 'bg-amber-500 text-white font-semibold';
       case 'S':
         return 'bg-violet-600 text-white font-semibold';
       case 'I':
         return 'bg-teal-600 text-white font-semibold';
-      case '1':
-      case '2':
-      case '3':
-        return 'bg-white text-slate-900 font-medium';
       default:
         return 'bg-white text-slate-900 hover:bg-slate-50';
     }
@@ -284,7 +289,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         const val = empMap[String(d.day)] ?? '';
         line.push(val);
         if (val === 'L') cL++;
-        else if (val === 'M') cM++;
+        else if (isPiketCode(val)) cM++;
         else if (val === '1' || val === '2' || val === '3') cShift++;
         else if (val === 'C' || val === 'S' || val === 'I') cLeave++;
       }
@@ -317,13 +322,26 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const monthStats = useMemo(() => {
     let totalOff = 0;
     let totalPiket = 0;
+    let totalPiket1 = 0;
+    let totalPiket2 = 0;
+    let totalPiket3 = 0;
+    let totalShift1 = 0;
+    let totalShift2 = 0;
+    let totalShift3 = 0;
     let totalLeave = 0;
     for (const emp of orderedEmployees) {
       const m = monthSchedule[emp.id] ?? {};
       for (const d of monthDays) {
         const v = m[String(d.day)] ?? '';
         if (v === 'L') totalOff++;
-        else if (v === 'M') totalPiket++;
+        else if (isPiketCode(v)) {
+          totalPiket++;
+          if (v === 'M1') totalPiket1++;
+          else if (v === 'M2') totalPiket2++;
+          else if (v === 'M3') totalPiket3++;
+        } else if (v === '1') totalShift1++;
+        else if (v === '2') totalShift2++;
+        else if (v === '3') totalShift3++;
         else if (v === 'C' || v === 'S' || v === 'I') totalLeave++;
       }
     }
@@ -332,6 +350,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       totalHolidays: monthHolidays.length,
       totalOff,
       totalPiket,
+      totalPiket1,
+      totalPiket2,
+      totalPiket3,
+      totalShift1,
+      totalShift2,
+      totalShift3,
       totalLeave,
     };
   }, [orderedEmployees, monthSchedule, monthDays, monthHolidays]);
@@ -344,10 +368,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     : '';
 
   const popoverTop = activeCell
-    ? Math.min(window.innerHeight - 250, activeCell.rect.bottom + 6)
+    ? Math.min(window.innerHeight - 320, activeCell.rect.bottom + 6)
     : 0;
   const popoverLeft = activeCell
-    ? Math.min(window.innerWidth - 250, Math.max(12, activeCell.rect.left - 80))
+    ? Math.min(window.innerWidth - 280, Math.max(12, activeCell.rect.left - 80))
     : 0;
 
   return (
@@ -525,9 +549,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
             {SHIFT_OPTIONS.map((opt) => {
               const active = brushMode === opt.code;
               const hours = resolveShiftHours(opt.code, workHourSettings);
-              const isPiket = opt.code === 'M';
-              const displaySymbol = isPiket ? piketBadge.symbol : (opt.code || '·');
-              const displayLabel = isPiket ? piketBadge.symbol : opt.label;
+              const badge = isShiftBadgeCode(opt.code) ? shiftBadges[opt.code] : null;
+              const displaySymbol = badge ? badge.symbol : (opt.code || '·');
+              const displayLabel = badge ? badge.label : opt.label;
               const tip = hours?.label ?? opt.desc;
               return (
                 <button
@@ -543,12 +567,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 >
                   <span
                     style={
-                      isPiket
-                        ? { backgroundColor: piketBadge.bgColor, color: piketBadge.textColor }
+                      badge
+                        ? { backgroundColor: badge.bgColor, color: badge.textColor }
                         : undefined
                     }
                     className={`inline-flex h-4 min-w-4 items-center justify-center rounded px-0.5 text-[10px] font-bold ${
-                      isPiket ? '' : opt.swatchClass
+                      badge ? '' : opt.swatchClass
                     }`}
                   >
                     {displaySymbol}
@@ -607,8 +631,60 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </span>
         <span aria-hidden="true">·</span>
         <span>
-          <strong className="font-semibold tabular-nums" style={{ color: piketBadge.bgColor }}>{monthStats.totalPiket}</strong> total {piketBadge.label.toLowerCase()} ({piketBadge.symbol})
+          <strong className="font-semibold tabular-nums" style={{ color: piketBadge.bgColor }}>{monthStats.totalPiket}</strong> total {piketBadge.label.toLowerCase()}
         </span>
+        {(monthStats.totalPiket1 > 0 || monthStats.totalPiket2 > 0 || monthStats.totalPiket3 > 0) && (
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {(['M1', 'M2', 'M3'] as const).map((pc) => {
+              const b = shiftBadges[pc];
+              const cnt =
+                pc === 'M1'
+                  ? monthStats.totalPiket1
+                  : pc === 'M2'
+                    ? monthStats.totalPiket2
+                    : monthStats.totalPiket3;
+              if (cnt === 0) return null;
+              return (
+                <span key={pc} className="inline-flex items-center gap-1">
+                  <span
+                    style={{ backgroundColor: b.bgColor, color: b.textColor }}
+                    className="inline-flex h-4 min-w-4 items-center justify-center rounded px-1 font-mono text-[10px] font-bold"
+                  >
+                    {b.symbol}
+                  </span>
+                  <strong className="font-semibold text-slate-800 tabular-nums">{cnt}</strong>
+                </span>
+              );
+            })}
+          </span>
+        )}
+        {(monthStats.totalShift1 > 0 || monthStats.totalShift2 > 0 || monthStats.totalShift3 > 0) && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {(['1', '2', '3'] as const).map((sc) => {
+                const b = shiftBadges[sc];
+                const cnt =
+                  sc === '1'
+                    ? monthStats.totalShift1
+                    : sc === '2'
+                      ? monthStats.totalShift2
+                      : monthStats.totalShift3;
+                return (
+                  <span key={sc} className="inline-flex items-center gap-1">
+                    <span
+                      style={{ backgroundColor: b.bgColor, color: b.textColor }}
+                      className="inline-flex h-4 min-w-4 items-center justify-center rounded px-1 font-mono text-[10px] font-bold"
+                    >
+                      {b.symbol}
+                    </span>
+                    <strong className="font-semibold text-slate-800 tabular-nums">{cnt}</strong>
+                  </span>
+                );
+              })}
+            </span>
+          </>
+        )}
         {monthStats.totalLeave > 0 && (
           <>
             <span aria-hidden="true">·</span>
@@ -746,15 +822,29 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
                   let countL = 0;
                   let countM = 0;
-                  let countShift = 0;
+                  let countM0 = 0;
+                  let countM1 = 0;
+                  let countM2 = 0;
+                  let countM3 = 0;
+                  let countS1 = 0;
+                  let countS2 = 0;
+                  let countS3 = 0;
                   let countCSI = 0;
                   for (const d of monthDays) {
                     const c = empMap[String(d.day)] ?? '';
                     if (c === 'L') countL++;
-                    else if (c === 'M') countM++;
-                    else if (c === '1' || c === '2' || c === '3') countShift++;
+                    else if (isPiketCode(c)) {
+                      countM++;
+                      if (c === 'M') countM0++;
+                      else if (c === 'M1') countM1++;
+                      else if (c === 'M2') countM2++;
+                      else if (c === 'M3') countM3++;
+                    } else if (c === '1') countS1++;
+                    else if (c === '2') countS2++;
+                    else if (c === '3') countS3++;
                     else if (c === 'C' || c === 'S' || c === 'I') countCSI++;
                   }
+                  const countShift = countS1 + countS2 + countS3;
                   const countWork = monthDays.length - countL - countCSI;
 
                   return (
@@ -801,26 +891,31 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         const isSelected =
                           activeCell?.employeeId === emp.id && activeCell?.day === d.day;
 
-                        const isPiketCell = code === 'M';
-                        const cellText = isPiketCell ? piketBadge.symbol : code;
+                        const badge = isShiftBadgeCode(code) ? shiftBadges[code] : null;
+                        const cellText = badge ? badge.symbol : code;
+                        const hoursInfo = badge ? resolveShiftHours(code, workHourSettings) : null;
                         return (
                           <td
                             key={d.dateISO}
                             onClick={(e) => handleCellClick(e, emp.id, d.day)}
                             style={
-                              isPiketCell
-                                ? { backgroundColor: piketBadge.bgColor, color: piketBadge.textColor }
+                              badge
+                                ? { backgroundColor: badge.bgColor, color: badge.textColor }
                                 : undefined
                             }
                             title={`${emp.name} · ${d.day} ${MONTH_NAMES_TITLE_ID[monthIndex]} ${year}${
                               code
-                                ? ` · ${isPiketCell ? `${piketBadge.label} (${piketBadge.symbol})` : `Kode: ${code}`}`
+                                ? badge
+                                  ? ` · ${hoursInfo?.label ?? badge.label} (${badge.symbol})`
+                                  : ` · Kode: ${code}`
                                 : ' · Reguler'
                             }${isHoliday ? ` · ${holidayMap.get(d.dateISO)?.name}` : ''}`}
                             className={`h-[25px] cursor-pointer select-none border border-black px-0.5 text-center font-mono ${
                               cellText.length >= 3 ? 'text-[9px]' : 'text-[11px]'
                             } transition-opacity hover:opacity-85 ${
-                              isPiketCell ? 'font-semibold' : getCellStyle(code, isHoliday)
+                              badge
+                                ? `font-semibold${isHoliday ? ' ring-1 ring-inset ring-[#163A6C]/60' : ''}`
+                                : getCellStyle(code, isHoliday)
                             } ${isWeekEndBorder ? 'border-r-[2px]' : ''} ${
                               isLastInGroup ? 'border-b-[2px]' : ''
                             } ${isSelected ? 'outline-2 -outline-offset-2 outline-slate-950' : ''}`}
@@ -841,6 +936,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                             {countL}
                           </td>
                           <td
+                            title={`${shiftBadges.M.label}: ${countM0} · ${shiftBadges.M1.label}: ${countM1} · ${shiftBadges.M2.label}: ${countM2} · ${shiftBadges.M3.label}: ${countM3}`}
                             style={{ backgroundColor: piketBadge.tintHex, color: piketBadge.bgColor }}
                             className={`h-[25px] border border-black px-1 text-center font-mono text-[11px] font-semibold tabular-nums ${
                               isLastInGroup ? 'border-b-[2px]' : ''
@@ -849,6 +945,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                             {countM}
                           </td>
                           <td
+                            title={`${shiftBadges['1'].label}: ${countS1} · ${shiftBadges['2'].label}: ${countS2} · ${shiftBadges['3'].label}: ${countS3}`}
                             className={`h-[25px] border border-black bg-slate-50/50 px-1 text-center font-mono text-[11px] tabular-nums text-slate-800 ${
                               isLastInGroup ? 'border-b-[2px]' : ''
                             }`}
@@ -903,21 +1000,21 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </span>
               Libur Nasional
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                style={{ backgroundColor: piketBadge.bgColor, color: piketBadge.textColor }}
-                className="inline-flex h-4 min-w-5 items-center justify-center px-1 font-mono text-[10px] font-bold"
-              >
-                {piketBadge.symbol}
-              </span>
-              {piketBadge.label}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-flex h-4 w-5 items-center justify-center border border-slate-300 bg-white font-mono text-[10px] font-bold text-slate-900">
-                1/2/3
-              </span>
-              Shift Pagi / Siang / Malam
-            </span>
+            {(['M', 'M1', 'M2', 'M3', '1', '2', '3'] as const).map((sc) => {
+              const badge = shiftBadges[sc];
+              const hours = resolveShiftHours(sc, workHourSettings);
+              return (
+                <span key={sc} className="inline-flex items-center gap-1.5">
+                  <span
+                    style={{ backgroundColor: badge.bgColor, color: badge.textColor }}
+                    className="inline-flex h-4 min-w-5 items-center justify-center border border-black/15 px-1 font-mono text-[10px] font-bold"
+                  >
+                    {badge.symbol}
+                  </span>
+                  {hours?.label ?? badge.label}
+                </span>
+              );
+            })}
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-flex h-4 w-5 items-center justify-center bg-amber-500 font-mono text-[10px] font-bold text-white">
                 C
@@ -952,7 +1049,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         <div
           ref={popoverRef}
           style={{ top: popoverTop, left: popoverLeft }}
-          className="no-print fixed z-50 w-[236px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
+          className="no-print fixed z-50 w-[268px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
         >
           <div className="mb-2 flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -974,7 +1071,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <div className="grid grid-cols-3 gap-1.5">
             {SHIFT_OPTIONS.map((opt) => {
               const isCurrent = activeCellCurrentCode === opt.code;
-              const isPiket = opt.code === 'M';
+              const badge = isShiftBadgeCode(opt.code) ? shiftBadges[opt.code] : null;
               const hours = resolveShiftHours(opt.code, workHourSettings);
               const customName = getShiftDisplayName(opt.code, workHourSettings);
               const tip = hours?.label ?? opt.desc;
@@ -995,15 +1092,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 >
                   <span
                     style={
-                      isPiket
-                        ? { backgroundColor: piketBadge.bgColor, color: piketBadge.textColor }
+                      badge
+                        ? { backgroundColor: badge.bgColor, color: badge.textColor }
                         : undefined
                     }
                     className={`inline-flex h-5 min-w-7 items-center justify-center rounded px-1 font-mono text-[11px] font-bold ${
-                      isPiket ? '' : opt.swatchClass
+                      badge ? '' : opt.swatchClass
                     }`}
                   >
-                    {isPiket ? piketBadge.symbol : (opt.code || '·')}
+                    {badge ? badge.symbol : (opt.code || '·')}
                   </span>
                   <span className="mt-0.5 max-w-full truncate text-[10px] font-medium text-slate-600">
                     {hours ? customName : opt.label}

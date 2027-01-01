@@ -8,6 +8,7 @@ import {
   ScheduleMap,
 } from '../types';
 import { getDaysInMonth } from './date';
+import { isPiketCode } from './attendance';
 
 export interface PayrollRow {
   employeeId: string;
@@ -103,7 +104,7 @@ export function computeMonthlyPayroll(
         const dayStr = String(d);
         const iso = `${monthKey}-${dayStr.padStart(2, '0')}`;
         const schedCode = monthSched[emp.id]?.[dayStr] ?? '';
-        if (schedCode === 'M') {
+        if (isPiketCode(schedCode)) {
           holidayDutyDays += 1;
         }
 

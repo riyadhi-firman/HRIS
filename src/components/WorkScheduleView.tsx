@@ -49,6 +49,7 @@ import {
   WorkTaskStatus,
 } from '../types';
 import { getGoogleMapsLabel, resolveGoogleMapsUrl } from '../utils/maps';
+import { isPiketCode } from '../utils/attendance';
 import {
   ChecklistProgressModal,
   RecurringTaskModal,
@@ -665,7 +666,7 @@ export const WorkScheduleView: React.FC<WorkScheduleViewProps> = ({
       warnings.push(SHIFT_CONFLICT_LABEL[shiftCode]);
     } else {
       const holiday = holidays.find((h) => h.date === dateISO);
-      if (holiday && shiftCode !== 'M') {
+      if (holiday && !isPiketCode(shiftCode)) {
         warnings.push(`Libur Nasional (${holiday.name})`);
       }
     }

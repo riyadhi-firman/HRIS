@@ -2687,9 +2687,12 @@ export default function App() {
       shift2: cleanSlot(workHourSettings.shift2, defaults.shift2),
       shift3: cleanSlot(workHourSettings.shift3, defaults.shift3),
       piket: cleanSlot(workHourSettings.piket, defaults.piket),
+      piket1: cleanSlot(workHourSettings.piket1, defaults.piket1!),
+      piket2: cleanSlot(workHourSettings.piket2, defaults.piket2!),
+      piket3: cleanSlot(workHourSettings.piket3, defaults.piket3!),
     };
     const piketTag = `${normalized.piket.symbol ?? 'M'} ${normalized.piket.color ?? '#4A86E8'}`;
-    const summary = `${normalized.reguler.label} ${normalized.reguler.start}–${normalized.reguler.end}, ${normalized.shift1.label} ${normalized.shift1.start}–${normalized.shift1.end}, ${normalized.shift2.label} ${normalized.shift2.start}–${normalized.shift2.end}, ${normalized.shift3.label} ${normalized.shift3.start}–${normalized.shift3.end}, ${normalized.piket.label} [${piketTag}] ${normalized.piket.start}–${normalized.piket.end}, Toleransi ${normalized.lateToleranceMinutes} menit`;
+    const summary = `${normalized.reguler.label} ${normalized.reguler.start}–${normalized.reguler.end}, ${normalized.shift1.label} ${normalized.shift1.start}–${normalized.shift1.end}, ${normalized.shift2.label} ${normalized.shift2.start}–${normalized.shift2.end}, ${normalized.shift3.label} ${normalized.shift3.start}–${normalized.shift3.end}, ${normalized.piket.label} [${piketTag}], ${normalized.piket1?.label ?? 'Piket Shift 1'} [${normalized.piket1?.symbol ?? 'M1'}], ${normalized.piket2?.label ?? 'Piket Shift 2'} [${normalized.piket2?.symbol ?? 'M2'}], ${normalized.piket3?.label ?? 'Piket Shift 3'} [${normalized.piket3?.symbol ?? 'M3'}], Toleransi ${normalized.lateToleranceMinutes} menit`;
     setState((prev) => ({
       ...prev,
       workHourSettings: normalized,

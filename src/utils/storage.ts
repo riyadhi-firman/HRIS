@@ -121,6 +121,9 @@ function normalizeWorkHourSettings(raw: unknown): WorkHourSettings {
     shift2: normalizeWorkHourSlot(obj.shift2, def.shift2),
     shift3: normalizeWorkHourSlot(obj.shift3, def.shift3),
     piket: normalizeWorkHourSlot(obj.piket, def.piket),
+    piket1: normalizeWorkHourSlot(obj.piket1, def.piket1!),
+    piket2: normalizeWorkHourSlot(obj.piket2, def.piket2!),
+    piket3: normalizeWorkHourSlot(obj.piket3, def.piket3!),
   };
 }
 

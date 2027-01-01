@@ -32,10 +32,13 @@ export const DEFAULT_GEOFENCE_SETTINGS: GeofenceSettings = {
 export const DEFAULT_WORK_HOUR_SETTINGS: WorkHourSettings = {
   lateToleranceMinutes: 15,
   reguler: { label: 'Reguler', start: '08:00', end: '17:00' },
-  shift1: { label: 'Shift 1', start: '08:00', end: '17:00' },
-  shift2: { label: 'Shift 2', start: '14:00', end: '22:00' },
-  shift3: { label: 'Shift 3', start: '22:00', end: '06:00' },
+  shift1: { label: 'Shift 1', start: '08:00', end: '17:00', symbol: '1', color: '#BAE6FD' },
+  shift2: { label: 'Shift 2', start: '14:00', end: '22:00', symbol: '2', color: '#FED7AA' },
+  shift3: { label: 'Shift 3', start: '22:00', end: '06:00', symbol: '3', color: '#C7D2FE' },
   piket: { label: 'Piket', start: '08:00', end: '17:00', symbol: 'M', color: '#4A86E8' },
+  piket1: { label: 'Piket Shift 1', start: '08:00', end: '17:00', symbol: 'M1', color: '#0284C7' },
+  piket2: { label: 'Piket Shift 2', start: '14:00', end: '22:00', symbol: 'M2', color: '#EA580C' },
+  piket3: { label: 'Piket Shift 3', start: '22:00', end: '06:00', symbol: 'M3', color: '#4338CA' },
 };
 
 export function cloneDefaultWorkHourSettings(): WorkHourSettings {
@@ -46,6 +49,9 @@ export function cloneDefaultWorkHourSettings(): WorkHourSettings {
     shift2: { ...DEFAULT_WORK_HOUR_SETTINGS.shift2 },
     shift3: { ...DEFAULT_WORK_HOUR_SETTINGS.shift3 },
     piket: { ...DEFAULT_WORK_HOUR_SETTINGS.piket },
+    piket1: { ...DEFAULT_WORK_HOUR_SETTINGS.piket1! },
+    piket2: { ...DEFAULT_WORK_HOUR_SETTINGS.piket2! },
+    piket3: { ...DEFAULT_WORK_HOUR_SETTINGS.piket3! },
   };
 }
 

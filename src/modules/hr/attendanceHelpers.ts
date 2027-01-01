@@ -50,6 +50,9 @@ export const WORK_HOUR_ROWS: Array<{
   { key: 'shift2', label: 'Shift 2 (Siang)', hint: 'Kode jadwal: 2' },
   { key: 'shift3', label: 'Shift 3 (Malam)', hint: 'Kode jadwal: 3' },
   { key: 'piket', label: 'Piket (M)', hint: 'Kode jadwal: M' },
+  { key: 'piket1', label: 'Piket Shift 1 (M1)', hint: 'Kode jadwal: M1' },
+  { key: 'piket2', label: 'Piket Shift 2 (M2)', hint: 'Kode jadwal: M2' },
+  { key: 'piket3', label: 'Piket Shift 3 (M3)', hint: 'Kode jadwal: M3' },
 ];
 
 export function normalizeStatusInput(raw: string): AttendanceStatus | null {

@@ -486,7 +486,7 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
           </table>
         </div>
         <p className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
-          Catatan: Estimasi dihitung otomatis dari rekap <strong>Absensi</strong> (jam masuk–keluar) dan kode piket hari libur (<strong>M</strong>) di <strong>Jadwal Kerja</strong>. Klik ikon pensil untuk menetapkan gaji/tarif khusus per karyawan.
+          Catatan: Estimasi dihitung otomatis dari rekap <strong>Absensi</strong> (jam masuk–keluar) dan kode piket hari libur (<strong>M / M1 / M2 / M3</strong>) di <strong>Jadwal Kerja</strong>. Klik ikon pensil untuk menetapkan gaji/tarif khusus per karyawan.
         </p>
       </section>
 

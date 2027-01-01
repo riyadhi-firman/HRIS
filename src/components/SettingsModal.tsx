@@ -72,9 +72,9 @@ const SETTINGS_TABS: Array<{
   },
   {
     id: 'piket',
-    label: 'Tanda Piket',
-    title: 'Simbol & Warna Piket Shift',
-    subtitle: 'Ubah huruf/simbol, label, dan warna penanda piket di seluruh tampilan & PDF.',
+    label: 'Label Shift & Piket',
+    title: 'Simbol, Label & Warna Piket Shift 1–3',
+    subtitle: 'Bedakan huruf/simbol, label, dan warna Piket Umum, Piket Shift 1–3, dan Shift 1–3 di jadwal & PDF.',
     icon: Palette,
   },
   {

@@ -21,7 +21,15 @@ import {
   MONTH_NAMES_ID,
   MONTH_NAMES_TITLE_ID,
 } from './date';
-import { getShiftDisplayName, PiketBadgeMeta, resolvePiketBadge, resolveShiftHours } from './attendance';
+import {
+  ShiftBadgeCode,
+  ShiftBadgeMeta,
+  getShiftDisplayName,
+  isPiketCode,
+  isShiftBadgeCode,
+  resolveAllShiftBadges,
+  resolveShiftHours,
+} from './attendance';
 import { formatRupiah } from './payroll';
 
 const NAVY: [number, number, number] = [22, 58, 108];
@@ -58,21 +66,21 @@ function sanitizeFilenamePart(text: string): string {
 function getShiftColors(
   code: ShiftCode,
   isHoliday: boolean,
-  piketBadge?: PiketBadgeMeta,
+  shiftBadges?: Record<ShiftBadgeCode, ShiftBadgeMeta>,
 ): { bg: [number, number, number]; fg: [number, number, number]; bold?: boolean } {
   if (code === 'L') return { bg: RED_CELL, fg: WHITE, bold: true };
-  if (code === 'M') {
-    return piketBadge
-      ? { bg: piketBadge.rgb, fg: piketBadge.textRgb, bold: true }
-      : { bg: BLUE_CELL, fg: WHITE, bold: true };
+  if (isShiftBadgeCode(code)) {
+    const badge = shiftBadges?.[code];
+    if (badge) {
+      return { bg: badge.rgb, fg: badge.textRgb, bold: true };
+    }
+    if (code === 'M') return { bg: BLUE_CELL, fg: WHITE, bold: true };
+    return { bg: WHITE, fg: BLACK, bold: true };
   }
   if (code === 'C') return { bg: AMBER_CELL, fg: WHITE, bold: true };
   if (code === 'S') return { bg: VIOLET_CELL, fg: WHITE, bold: true };
   if (code === 'I') return { bg: TEAL_CELL, fg: WHITE, bold: true };
   if (isHoliday) return { bg: [225, 234, 248], fg: NAVY, bold: Boolean(code) };
-  if (code === '1' || code === '2' || code === '3') {
-    return { bg: WHITE, fg: BLACK, bold: true };
-  }
   return { bg: WHITE, fg: BLACK };
 }
 
@@ -165,7 +173,8 @@ export function exportScheduleMatrixPdf({
     });
   }
 
-  const piketBadge = resolvePiketBadge(workHourSettings);
+  const shiftBadges = resolveAllShiftBadges(workHourSettings);
+  const piketBadge = shiftBadges.M;
 
   if (showSummary) {
     headRow1.push(
@@ -205,12 +214,12 @@ export function exportScheduleMatrixPdf({
     for (const d of monthDays) {
       const code: ShiftCode = empMap[String(d.day)] ?? '';
       if (code === 'L') countL++;
-      else if (code === 'M') countM++;
+      else if (isPiketCode(code)) countM++;
       else if (code === '1' || code === '2' || code === '3') countShift++;
       else if (code === 'C' || code === 'S' || code === 'I') countCSI++;
-      const colors = getShiftColors(code, holidayMap.has(d.dateISO), piketBadge);
+      const colors = getShiftColors(code, holidayMap.has(d.dateISO), shiftBadges);
       row.push({
-        content: code === 'M' ? piketBadge.symbol : code,
+        content: isShiftBadgeCode(code) ? shiftBadges[code].symbol : code,
         styles: {
           halign: 'center',
           fillColor: colors.bg,
@@ -307,10 +316,14 @@ export function exportScheduleMatrixPdf({
   const reg = resolveShiftHours('', workHourSettings)?.label ?? 'Reguler';
   const pkt = resolveShiftHours('M', workHourSettings)?.label ?? 'Piket';
 
+  const pkt1 = resolveShiftHours('M1', workHourSettings)?.label ?? 'Piket Shift 1';
+  const pkt2 = resolveShiftHours('M2', workHourSettings)?.label ?? 'Piket Shift 2';
+  const pkt3 = resolveShiftHours('M3', workHourSettings)?.label ?? 'Piket Shift 3';
+
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.8);
+  doc.setFontSize(6.5);
   doc.setTextColor(...BLACK);
-  const legendText = `Keterangan:  Kosong = ${reg}   |   1 = ${s1}   |   2 = ${s2}   |   3 = ${s3}   |   ${piketBadge.symbol} = ${pkt}   |   L = Libur   |   C = Cuti   |   S = Sakit   |   I = Izin`;
+  const legendText = `Keterangan:  Kosong = ${reg}   |   ${shiftBadges['1'].symbol} = ${s1}   |   ${shiftBadges['2'].symbol} = ${s2}   |   ${shiftBadges['3'].symbol} = ${s3}   |   ${piketBadge.symbol} = ${pkt}   |   ${shiftBadges.M1.symbol} = ${pkt1}   |   ${shiftBadges.M2.symbol} = ${pkt2}   |   ${shiftBadges.M3.symbol} = ${pkt3}   |   L = Libur   |   C = Cuti   |   S = Sakit   |   I = Izin`;
   doc.text(legendText, marginX, y, { maxWidth: usableWidth });
 
   const monthHolidays = monthDays

@@ -20,6 +20,9 @@ export const SHIFT_DEFAULT_HOURS: Record<ShiftCode, ShiftScheduleHours | null> =
   '2': { name: 'Shift 2', label: 'Shift 2 (14:00–22:00)', start: '14:00', end: '22:00', overnight: false },
   '3': { name: 'Shift 3', label: 'Shift 3 (22:00–06:00)', start: '22:00', end: '06:00', overnight: true },
   M: { name: 'Piket', label: 'Piket (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
+  M1: { name: 'Piket Shift 1', label: 'Piket Shift 1 (08:00–17:00)', start: '08:00', end: '17:00', overnight: false },
+  M2: { name: 'Piket Shift 2', label: 'Piket Shift 2 (14:00–22:00)', start: '14:00', end: '22:00', overnight: false },
+  M3: { name: 'Piket Shift 3', label: 'Piket Shift 3 (22:00–06:00)', start: '22:00', end: '06:00', overnight: true },
   L: null,
   C: null,
   S: null,
@@ -40,12 +43,15 @@ export function resolveShiftHours(
   if (schedCode === 'L' || schedCode === 'C' || schedCode === 'S' || schedCode === 'I') {
     return null;
   }
-  const slotMap: Record<'' | '1' | '2' | '3' | 'M', { name: string; slot?: { label?: string; start: string; end: string } }> = {
+  const slotMap: Record<'' | '1' | '2' | '3' | 'M' | 'M1' | 'M2' | 'M3', { name: string; slot?: { label?: string; start: string; end: string } }> = {
     '': { name: 'Reguler', slot: settings?.reguler },
     '1': { name: 'Shift 1', slot: settings?.shift1 },
     '2': { name: 'Shift 2', slot: settings?.shift2 },
     '3': { name: 'Shift 3', slot: settings?.shift3 },
     M: { name: 'Piket', slot: settings?.piket },
+    M1: { name: 'Piket Shift 1', slot: settings?.piket1 },
+    M2: { name: 'Piket Shift 2', slot: settings?.piket2 },
+    M3: { name: 'Piket Shift 3', slot: settings?.piket3 },
   };
   const entry = slotMap[schedCode] ?? slotMap[''];
   const fallback = SHIFT_DEFAULT_HOURS[schedCode] ?? SHIFT_DEFAULT_HOURS['']!;
@@ -80,11 +86,40 @@ export function getShiftDisplayName(
   return resolveShiftHours(schedCode, settings)?.name ?? 'Reguler';
 }
 
+export type PiketCode = 'M' | 'M1' | 'M2' | 'M3';
+export type ShiftBadgeCode = '1' | '2' | '3' | PiketCode;
+
 export const DEFAULT_PIKET_SYMBOL = 'M';
 export const DEFAULT_PIKET_COLOR = '#4A86E8';
 
+export const SHIFT_BADGE_CODES: ShiftBadgeCode[] = ['1', '2', '3', 'M', 'M1', 'M2', 'M3'];
+export const PIKET_CODES: PiketCode[] = ['M', 'M1', 'M2', 'M3'];
+
+export function isPiketCode(code: ShiftCode): code is PiketCode {
+  return code === 'M' || code === 'M1' || code === 'M2' || code === 'M3';
+}
+
+export const DEFAULT_SHIFT_BADGES: Record<
+  ShiftBadgeCode,
+  { symbol: string; label: string; color: string }
+> = {
+  '1': { symbol: '1', label: 'Shift 1', color: '#BAE6FD' },
+  '2': { symbol: '2', label: 'Shift 2', color: '#FED7AA' },
+  '3': { symbol: '3', label: 'Shift 3', color: '#C7D2FE' },
+  M: { symbol: DEFAULT_PIKET_SYMBOL, label: 'Piket', color: DEFAULT_PIKET_COLOR },
+  M1: { symbol: 'M1', label: 'Piket Shift 1', color: '#0284C7' },
+  M2: { symbol: 'M2', label: 'Piket Shift 2', color: '#EA580C' },
+  M3: { symbol: 'M3', label: 'Piket Shift 3', color: '#4338CA' },
+};
+
 export const PIKET_COLOR_PRESETS: Array<{ label: string; hex: string }> = [
   { label: 'Biru', hex: '#4A86E8' },
+  { label: 'Sky Tua', hex: '#0284C7' },
+  { label: 'Oranye Tua', hex: '#EA580C' },
+  { label: 'Indigo Tua', hex: '#4338CA' },
+  { label: 'Sky Muda', hex: '#BAE6FD' },
+  { label: 'Oranye Muda', hex: '#FED7AA' },
+  { label: 'Indigo Muda', hex: '#C7D2FE' },
   { label: 'Emerald', hex: '#10B981' },
   { label: 'Teal', hex: '#0D9488' },
   { label: 'Oranye', hex: '#F97316' },
@@ -94,10 +129,14 @@ export const PIKET_COLOR_PRESETS: Array<{ label: string; hex: string }> = [
   { label: 'Slate', hex: '#334155' },
 ];
 
-export function normalizePiketSymbol(raw?: string): string {
-  if (typeof raw !== 'string') return DEFAULT_PIKET_SYMBOL;
+export function normalizeShiftSymbol(raw?: string, fallback = DEFAULT_PIKET_SYMBOL): string {
+  if (typeof raw !== 'string') return fallback;
   const cleaned = raw.trim().slice(0, 4);
-  return cleaned || DEFAULT_PIKET_SYMBOL;
+  return cleaned || fallback;
+}
+
+export function normalizePiketSymbol(raw?: string): string {
+  return normalizeShiftSymbol(raw, DEFAULT_PIKET_SYMBOL);
 }
 
 export function normalizeHexColor(raw?: string, fallback = DEFAULT_PIKET_COLOR): string {
@@ -150,13 +189,31 @@ export interface PiketBadgeMeta {
   tintHex: string;
 }
 
-export function resolvePiketBadge(settings?: WorkHourSettings): PiketBadgeMeta {
-  const symbol = normalizePiketSymbol(settings?.piket?.symbol);
+export type ShiftBadgeMeta = PiketBadgeMeta;
+
+export function resolveShiftBadge(
+  code: ShiftBadgeCode,
+  settings?: WorkHourSettings,
+): ShiftBadgeMeta {
+  const def = DEFAULT_SHIFT_BADGES[code];
+  const slot =
+    code === '1'
+      ? settings?.shift1
+      : code === '2'
+        ? settings?.shift2
+        : code === '3'
+          ? settings?.shift3
+          : code === 'M1'
+            ? settings?.piket1
+            : code === 'M2'
+              ? settings?.piket2
+              : code === 'M3'
+                ? settings?.piket3
+                : settings?.piket;
+  const symbol = normalizeShiftSymbol(slot?.symbol, def.symbol);
   const label =
-    typeof settings?.piket?.label === 'string' && settings.piket.label.trim()
-      ? settings.piket.label.trim()
-      : 'Piket';
-  const bgColor = normalizeHexColor(settings?.piket?.color, DEFAULT_PIKET_COLOR);
+    typeof slot?.label === 'string' && slot.label.trim() ? slot.label.trim() : def.label;
+  const bgColor = normalizeHexColor(slot?.color, def.color);
   const textColor = getReadableTextColor(bgColor);
   const rgb = hexToRgbTuple(bgColor);
   const textRgb: [number, number, number] =
@@ -173,6 +230,28 @@ export function resolvePiketBadge(settings?: WorkHourSettings): PiketBadgeMeta {
     tintRgb,
     tintHex,
   };
+}
+
+export function resolveAllShiftBadges(
+  settings?: WorkHourSettings,
+): Record<ShiftBadgeCode, ShiftBadgeMeta> {
+  return {
+    '1': resolveShiftBadge('1', settings),
+    '2': resolveShiftBadge('2', settings),
+    '3': resolveShiftBadge('3', settings),
+    M: resolveShiftBadge('M', settings),
+    M1: resolveShiftBadge('M1', settings),
+    M2: resolveShiftBadge('M2', settings),
+    M3: resolveShiftBadge('M3', settings),
+  };
+}
+
+export function isShiftBadgeCode(code: ShiftCode): code is ShiftBadgeCode {
+  return code === '1' || code === '2' || code === '3' || isPiketCode(code);
+}
+
+export function resolvePiketBadge(settings?: WorkHourSettings): PiketBadgeMeta {
+  return resolveShiftBadge('M', settings);
 }
 
 export function parseTimeToMinutes(hhmm: string): number | null {
@@ -253,7 +332,11 @@ export function shiftCodeToDefaultAttendance(
     status: 'Hadir',
     checkIn: shift?.start ?? '08:00',
     checkOut: shift?.end ?? '17:00',
-    note: schedCode === 'M' ? 'Piket / Lembur Libur' : '',
+    note: isPiketCode(schedCode)
+      ? schedCode === 'M'
+        ? 'Piket / Lembur Libur'
+        : `${resolveShiftHours(schedCode, settings)?.name ?? 'Piket'} / Lembur Libur`
+      : '',
   };
 }
 

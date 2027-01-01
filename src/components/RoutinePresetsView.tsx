@@ -34,7 +34,7 @@ interface RoutinePresetsViewProps {
   onRestoreDefaults: (kind: 'shift' | 'task') => void;
 }
 
-const VALID_SHIFT_CODES = new Set<ShiftCode>(['1', '2', '3', 'L', 'M', '']);
+const VALID_SHIFT_CODES = new Set<ShiftCode>(['1', '2', '3', 'L', 'M', 'M1', 'M2', 'M3', '']);
 
 function parseShiftSequence(raw: string): ShiftCode[] {
   return raw
@@ -50,15 +50,21 @@ function parseShiftSequence(raw: string): ShiftCode[] {
 function sequenceChipClass(code: ShiftCode): string {
   switch (code) {
     case '1':
-      return 'bg-sky-50 text-sky-900 border-sky-200';
+      return 'bg-[#BAE6FD] text-[#0F172A] border-sky-300';
     case '2':
-      return 'bg-amber-50 text-amber-900 border-amber-200';
+      return 'bg-[#FED7AA] text-[#0F172A] border-orange-300';
     case '3':
-      return 'bg-indigo-50 text-indigo-900 border-indigo-200';
+      return 'bg-[#C7D2FE] text-[#0F172A] border-indigo-300';
     case 'L':
       return 'bg-rose-500 text-white border-rose-500';
     case 'M':
       return 'bg-[#4A86E8] text-white border-[#4A86E8]';
+    case 'M1':
+      return 'bg-[#0284C7] text-white border-[#0284C7]';
+    case 'M2':
+      return 'bg-[#EA580C] text-white border-[#EA580C]';
+    case 'M3':
+      return 'bg-[#4338CA] text-white border-[#4338CA]';
     default:
       return 'bg-slate-100 text-slate-600 border-slate-300';
   }

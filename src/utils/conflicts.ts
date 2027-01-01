@@ -1,4 +1,5 @@
 import { Employee, Holiday, ScheduleMap, ShiftCode, WorkTask } from '../types';
+import { isPiketCode } from './attendance';
 
 export interface TaskConflictItem {
   id: string;
@@ -26,7 +27,7 @@ export function getShiftConflictReason(
   if (shiftCode && ABSENCE_LABEL[shiftCode]) {
     return ABSENCE_LABEL[shiftCode] ?? null;
   }
-  if (isHoliday && shiftCode !== 'M') {
+  if (isHoliday && !isPiketCode(shiftCode)) {
     return holidayName ? `Hari Libur: ${holidayName}` : 'Hari Libur Nasional';
   }
   return null;

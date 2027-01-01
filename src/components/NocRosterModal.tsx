@@ -16,7 +16,12 @@ import {
   ShiftRosterPreset,
   WorkHourSettings,
 } from '../types';
-import { resolvePiketBadge } from '../utils/attendance';
+import {
+  isPiketCode,
+  isShiftBadgeCode,
+  resolveAllShiftBadges,
+  resolvePiketBadge,
+} from '../utils/attendance';
 import { formatMonthKey, getMonthDays, MONTH_NAMES_TITLE_ID } from '../utils/date';
 import {
   formatDivisionOptionLabel,
@@ -24,7 +29,7 @@ import {
   getTreeOrderedDivisions,
 } from '../utils/division';
 
-const VALID_CODES = new Set<ShiftCode>(['1', '2', '3', 'L', 'M', '']);
+const VALID_CODES = new Set<ShiftCode>(['1', '2', '3', 'L', 'M', 'M1', 'M2', 'M3', '']);
 
 function parseCustomSequence(raw: string): ShiftCode[] {
   const parts = raw
@@ -54,6 +59,12 @@ function shiftCellTone(code: ShiftCode): string {
       return 'bg-rose-500 text-white border-rose-500';
     case 'M':
       return 'bg-[#4A86E8] text-white border-[#4A86E8]';
+    case 'M1':
+      return 'bg-[#0284C7] text-white border-[#0284C7]';
+    case 'M2':
+      return 'bg-[#EA580C] text-white border-[#EA580C]';
+    case 'M3':
+      return 'bg-[#4338CA] text-white border-[#4338CA]';
     case 'C':
       return 'bg-amber-500 text-white border-amber-500';
     case 'S':
@@ -126,6 +137,10 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
   onQuickCreateMsEosDivision,
 }) => {
   const piketBadge = useMemo(() => resolvePiketBadge(workHourSettings), [workHourSettings]);
+  const shiftBadges = useMemo(
+    () => resolveAllShiftBadges(workHourSettings),
+    [workHourSettings],
+  );
   const treeDivisions = useMemo(() => getTreeOrderedDivisions(divisions), [divisions]);
 
   const groups = useMemo(() => {
@@ -295,7 +310,14 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
               holidaySet.has(d.dateISO) &&
               (nextCode === '1' || nextCode === '2' || nextCode === '3' || nextCode === '')
             ) {
-              nextCode = 'M';
+              nextCode =
+                nextCode === '1'
+                  ? 'M1'
+                  : nextCode === '2'
+                    ? 'M2'
+                    : nextCode === '3'
+                      ? 'M3'
+                      : 'M';
             }
           }
 
@@ -340,8 +362,8 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
     for (const d of previewDays) {
       if (activeCoverageMode === 'weekend-piket') {
         if (!d.isWeekend) continue;
-        const hasPiket = targetEmployees.some(
-          (emp) => (generatedData.previewMap[emp.id]?.[d.day] ?? '') === 'M',
+        const hasPiket = targetEmployees.some((emp) =>
+          isPiketCode(generatedData.previewMap[emp.id]?.[d.day] ?? ''),
         );
         if (!hasPiket) gapDays += 1;
       } else {
@@ -716,24 +738,25 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
                           )}
                           {previewDays.map((d) => {
                             const code = generatedData.previewMap[emp.id]?.[d.day] ?? '';
-                            const isPiket = code === 'M';
+                            const badge = isShiftBadgeCode(code) ? shiftBadges[code] : null;
                             return (
                               <td
                                 key={d.day}
+                                title={badge?.label}
                                 style={
-                                  isPiket
+                                  badge
                                     ? {
-                                        backgroundColor: piketBadge.bgColor,
-                                        color: piketBadge.textColor,
-                                        borderColor: piketBadge.bgColor,
+                                        backgroundColor: badge.bgColor,
+                                        color: badge.textColor,
+                                        borderColor: badge.bgColor,
                                       }
                                     : undefined
                                 }
                                 className={`border px-0.5 py-1 text-center font-mono font-bold ${
-                                  isPiket ? '' : shiftCellTone(code)
+                                  badge ? '' : shiftCellTone(code)
                                 }`}
                               >
-                                {isPiket ? piketBadge.symbol : (code || '·')}
+                                {badge ? badge.symbol : (code || '·')}
                               </td>
                             );
                           })}
