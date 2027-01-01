@@ -85,7 +85,7 @@ async function callTelegramApi<T>(
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   registerApi(app);
 

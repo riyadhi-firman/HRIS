@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../core/data.dart';
+import '../core/modules.dart';
 import '../core/repo.dart';
 import '../core/sync.dart';
 import '../core/theme.dart';
+import 'module_screen.dart';
+import 'settings_pages.dart';
 
 class MoreScreen extends StatelessWidget {
   final VoidCallback onLogout;
@@ -36,16 +39,20 @@ class MoreScreen extends StatelessWidget {
             itemCount: DemoData.quickMenus.length,
             itemBuilder: (_, i) {
               final it = DemoData.quickMenus[i];
-              final isReport = it.$1 == 'Laporan & Analitik';
               return Card(
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
                   onTap: () {
-                    if (isReport) {
+                    if (it.$1 == 'Laporan & Analitik') {
                       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReportsPage()));
+                      return;
+                    }
+                    final def = moduleDefs[it.$1];
+                    if (def != null) {
+                      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ModuleScreen(def: def)));
                     } else {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('${it.$1} — modul belum terhubung ke API')),
+                        SnackBar(content: Text('${it.$1} — modul tidak ditemukan')),
                       );
                     }
                   },
@@ -92,7 +99,25 @@ class MoreScreen extends StatelessWidget {
                   subtitle: Text('Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: 1.0.0'),
                 ),
                 const Divider(height: 1),
-                const ListTile(leading: Icon(Icons.info_outline), title: Text('Panduan Aplikasi'), subtitle: Text('Mulai cepat, panduan modul, FAQ')),
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('Panduan Aplikasi'),
+                  subtitle: const Text('Mulai cepat, panduan modul, FAQ'),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GuidePage())),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.location_on_outlined),
+                  title: const Text('Pengaturan Geofence'),
+                  subtitle: const Text('Koordinat & radius kantor'),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GeofenceSettingsPage())),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Ganti Password'),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ChangePasswordPage())),
+                ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.dark_mode_outlined),
@@ -120,6 +145,11 @@ class MoreScreen extends StatelessWidget {
         onTap: () {
           if (title == 'Laporan & Analitik') {
             Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReportsPage()));
+            return;
+          }
+          final def = moduleDefs[title];
+          if (def != null) {
+            Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ModuleScreen(def: def)));
           }
         },
         child: Padding(

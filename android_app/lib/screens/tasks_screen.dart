@@ -1,7 +1,12 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../core/repo.dart';
+import '../core/spk_pdf.dart';
+import '../core/sync.dart';
 import '../core/theme.dart';
+import 'signature_page.dart';
 
 class TasksScreen extends StatefulWidget {
   const TasksScreen({super.key});
@@ -20,7 +25,12 @@ class _TasksScreenState extends State<TasksScreen> {
       listenable: Repo.I,
       builder: (context, _) {
         final all = Repo.I.tasks;
-        final items = all.where((t) => _filter == 'Semua' || (t['status'] ?? '') == _filter).toList();
+        final items = all.where((t) {
+          final st = (t['status'] ?? '').toString();
+          if (_filter == 'Semua') return true;
+          if (_filter == 'Review') return st == 'Menunggu Review' || st == 'Review';
+          return st == _filter;
+        }).toList();
         return Scaffold(
           backgroundColor: NK.surface,
           appBar: AppBar(
@@ -35,7 +45,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 MaterialPageRoute<String>(builder: (_) => const _ScanPage()),
               );
               if (code != null && code.isNotEmpty && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('SN $code dipindai')));
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('SN $code dipindai · pilih SPK untuk menautkan')));
               }
             },
             backgroundColor: NK.navy,
@@ -63,25 +73,22 @@ class _TasksScreenState extends State<TasksScreen> {
                 ),
               ),
               Expanded(
-                child: items.isEmpty
-                    ? RefreshIndicator(
-                        onRefresh: () => Repo.I.refresh(),
-                        child: ListView(
+                child: RefreshIndicator(
+                  onRefresh: () => Repo.I.refresh(),
+                  child: items.isEmpty
+                      ? ListView(
                           children: const [
                             SizedBox(height: 120),
                             Center(child: Text('Belum ada tugas.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
                           ],
-                        ),
-                      )
-                    : RefreshIndicator(
-                        onRefresh: () => Repo.I.refresh(),
-                        child: ListView.separated(
+                        )
+                      : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                           itemCount: items.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 12),
                           itemBuilder: (_, i) => _taskCard(items[i]),
                         ),
-                      ),
+                ),
               ),
             ],
           ),
@@ -94,10 +101,13 @@ class _TasksScreenState extends State<TasksScreen> {
     final status = (t['status'] ?? 'Berjalan').toString();
     final (fg, bg) = switch (status) {
       'Berjalan' => (NK.info, NK.infoBg),
-      'Review' => (NK.warning, NK.warningBg),
+      'Menunggu Review' || 'Review' => (NK.warning, NK.warningBg),
+      'Ditunda' || 'Belum Mulai' => (NK.textSecondary, NK.navyContainer),
       _ => (NK.success, NK.successBg),
     };
     final progress = (t['progress'] as num?)?.toDouble() ?? 0.0;
+    final photos = (t['evidencePhotos'] as List?)?.length ?? 0;
+    final hasSig = ((t['customerSignatureDataUrl'] ?? '') as String).isNotEmpty;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -113,6 +123,16 @@ class _TasksScreenState extends State<TasksScreen> {
             ),
             const SizedBox(height: 8),
             Text((t['title'] ?? '-').toString(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            if (photos > 0 || hasSig) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                children: [
+                  if (photos > 0) StatusBadge(label: '$photos foto', fg: NK.teal, bg: NK.tealBg),
+                  if (hasSig) const StatusBadge(label: 'TTD ada', fg: NK.success, bg: NK.successBg),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
@@ -135,9 +155,9 @@ class _TasksScreenState extends State<TasksScreen> {
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton.icon(
-                  onPressed: () => _openTaskSheet(context, t, signMode: true),
-                  icon: const Icon(Icons.draw_outlined, size: 18),
-                  label: const Text('BAST'),
+                  onPressed: () => _generatePdf(t, 'SPK'),
+                  icon: const Icon(Icons.share_outlined, size: 18),
+                  label: const Text('PDF'),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(48, 48),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -151,70 +171,269 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
-  Future<void> _openTaskSheet(BuildContext context, Map<String, dynamic> t, {bool signMode = false}) async {
-    final progressCtl = TextEditingController(text: ((t['progress'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2));
-    final status = (t['status'] ?? 'Berjalan').toString();
-    String newStatus = status;
+  Future<void> _generatePdf(Map<String, dynamic> t, String kind) async {
+    try {
+      final file = await SpkPdf.build(task: t, kind: kind);
+      await SpkPdf.share(file, '$kind ${t['id'] ?? ''}');
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal membuat PDF: $e')));
+    }
+  }
+
+  Future<void> _openTaskSheet(BuildContext context, Map<String, dynamic> t) async {
+    var newStatus = (t['status'] ?? 'Berjalan').toString();
     var newProgress = (t['progress'] as num?)?.toDouble() ?? 0.0;
+    var newTitle = (t['title'] ?? '').toString();
+    final photos = List<Map<String, dynamic>>.from(
+      ((t['evidencePhotos'] as List?) ?? const []).whereType<Map>().map((m) => m.cast<String, dynamic>()),
+    );
+    var techSig = (t['techSignatureDataUrl'] ?? '').toString();
+    var custSig = (t['customerSignatureDataUrl'] ?? '').toString();
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: NK.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSt) => Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom, left: 16, right: 16, top: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text((t['title'] ?? '-').toString(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              Text('${t['customerName'] ?? '-'} · SPK ${t['id']}', style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
-              const SizedBox(height: 16),
-              const Text('Status', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final s in ['Berjalan', 'Review', 'Selesai'])
-                    ChoiceChip(
-                      label: Text(s),
-                      selected: newStatus == s,
-                      onSelected: (_) => setSt(() => newStatus = s),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Slider(
-                value: newProgress.clamp(0.0, 1.0),
-                divisions: 10,
-                label: '${(newProgress * 100).round()}%',
-                onChanged: (v) => setSt(() => newProgress = v),
-              ),
-              Text('Progres ${(newProgress * 100).round()}%', style: mono(12, w: FontWeight.w600, c: NK.navy)),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () async {
-                    final updated = Map<String, dynamic>.from(t)
-                      ..['status'] = newStatus
-                      ..['progress'] = newProgress;
-                    if (signMode) updated['signedAt'] = DateTime.now().toIso8601String();
-                    await Repo.I.saveTask(updated);
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                  },
-                  child: Text(signMode ? 'Simpan & Tanda Tangan BAST' : 'Simpan Perubahan'),
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: DraggableScrollableSheet(
+            initialChildSize: 0.85,
+            minChildSize: 0.5,
+            maxChildSize: 0.95,
+            expand: false,
+            builder: (_, scrollCtrl) => ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(newTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 12),
-            ],
+                Text('${t['customerName'] ?? '-'} · SPK ${t['id']}', style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                const SizedBox(height: 16),
+                const Text('Status', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final s in ['Belum Mulai', 'Berjalan', 'Menunggu Review', 'Selesai', 'Ditunda'])
+                      ChoiceChip(
+                        label: Text(s),
+                        selected: newStatus == s,
+                        onSelected: (_) => setSt(() => newStatus = s),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Slider(
+                  value: newProgress.clamp(0.0, 1.0),
+                  divisions: 10,
+                  label: '${(newProgress * 100).round()}%',
+                  onChanged: (v) => setSt(() => newProgress = v),
+                ),
+                Text('Progres ${(newProgress * 100).round()}%', style: mono(12, w: FontWeight.w600, c: NK.navy)),
+                const SizedBox(height: 18),
+                const Text('Foto Bukti', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var i = 0; i < photos.length; i++)
+                      Stack(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.memory(
+                              base64Decode((photos[i]['dataUrl'] as String).split(',').last),
+                              width: 84,
+                              height: 84,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          Positioned(
+                            right: -6,
+                            top: -6,
+                            child: IconButton(
+                              icon: const Icon(Icons.cancel, size: 18, color: NK.danger),
+                              onPressed: () => setSt(() => photos.removeAt(i)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    InkWell(
+                      onTap: () async {
+                        final picker = ImagePicker();
+                        final x = await picker.pickImage(source: ImageSource.camera, maxWidth: 1280, imageQuality: 78);
+                        if (x == null) return;
+                        final bytes = await x.readAsBytes();
+                        setSt(() {
+                          photos.add({
+                            'id': 'ph_${DateTime.now().microsecondsSinceEpoch}',
+                            'label': 'Proses',
+                            'caption': '',
+                            'dataUrl': 'data:image/jpeg;base64,${base64Encode(bytes)}',
+                            'timestamp': DateTime.now().toIso8601String(),
+                          });
+                        });
+                      },
+                      child: Container(
+                        width: 84,
+                        height: 84,
+                        decoration: BoxDecoration(
+                          color: NK.navyContainer,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: NK.outline),
+                        ),
+                        child: const Icon(Icons.add_a_photo_outlined, color: NK.navy),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text('Tanda Tangan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _sigTile(
+                        ctx,
+                        'Teknisi',
+                        techSig,
+                        onTap: () async {
+                          final sig = await Navigator.of(ctx).push<String>(
+                            MaterialPageRoute<String>(builder: (_) => const SignaturePage(title: 'TTD Teknisi')),
+                          );
+                          if (sig != null) setSt(() => techSig = sig);
+                        },
+                        onClear: techSig.isEmpty ? null : () => setSt(() => techSig = ''),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _sigTile(
+                        ctx,
+                        'Pelanggan',
+                        custSig,
+                        onTap: () async {
+                          final sig = await Navigator.of(ctx).push<String>(
+                            MaterialPageRoute<String>(builder: (_) => const SignaturePage(title: 'TTD Pelanggan')),
+                          );
+                          if (sig != null) setSt(() => custSig = sig);
+                        },
+                        onClear: custSig.isEmpty ? null : () => setSt(() => custSig = ''),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      final updated = Map<String, dynamic>.from(t)
+                        ..['title'] = newTitle
+                        ..['status'] = newStatus == 'Review' ? 'Menunggu Review' : newStatus
+                        ..['progress'] = newProgress
+                        ..['evidencePhotos'] = photos;
+                      if (techSig.isNotEmpty) updated['techSignatureDataUrl'] = techSig;
+                      if (custSig.isNotEmpty) {
+                        updated['customerSignatureDataUrl'] = custSig;
+                        updated['signedAt'] = DateTime.now().toIso8601String();
+                      }
+                      await Repo.I.saveTask(updated);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('Simpan Perubahan'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _generatePdf(t, 'SPK'),
+                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                        label: const Text('PDF SPK'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _generatePdf(t, 'BAST'),
+                        icon: const Icon(Icons.description_outlined, size: 18),
+                        label: const Text('PDF BAST'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text('Tersimpan sebagai ${t['status'] ?? '-'} · pending sync ${SyncQueue.pendingCount}',
+                    style: const TextStyle(fontSize: 11, color: NK.textSecondary)),
+              ],
+            ),
           ),
         ),
       ),
     );
-    progressCtl.dispose();
+  }
+
+  Widget _sigTile(BuildContext ctx, String label, String dataUrl, {required VoidCallback onTap, VoidCallback? onClear}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        height: 92,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NK.outline),
+        ),
+        child: Column(
+          children: [
+            Expanded(
+              child: dataUrl.isEmpty
+                  ? const Center(child: Text('Tap untuk TTD', style: TextStyle(fontSize: 11, color: NK.textSecondary)))
+                  : Image.memory(
+                      base64Decode(dataUrl.split(',').last),
+                      fit: BoxFit.contain,
+                    ),
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              decoration: const BoxDecoration(
+                color: NK.navyContainer,
+                borderRadius: BorderRadius.vertical(bottom: Radius.circular(9)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: NK.navy)),
+                  if (onClear != null)
+                    GestureDetector(
+                      onTap: onClear,
+                      child: const Padding(
+                        padding: EdgeInsets.only(left: 6),
+                        child: Icon(Icons.close, size: 12, color: NK.danger),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

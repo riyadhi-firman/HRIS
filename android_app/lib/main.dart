@@ -74,7 +74,7 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _index = 0;
 
-  static const _localVersionCode = 1;
+  static const _localVersionCode = 3;
 
   @override
   void initState() {

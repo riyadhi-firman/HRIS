@@ -134,6 +134,17 @@ class Api {
     return (r['config'] as Map?)?.cast<String, dynamic>();
   }
 
+  static Future<void> putGeofence(Map<String, dynamic> config) async {
+    await _put('/api/geofence', config);
+  }
+
+  static Future<void> changePassword(String currentPassword, String newPassword) async {
+    await _post('/api/auth/password', {
+      'currentPassword': currentPassword,
+      'newPassword': newPassword,
+    });
+  }
+
   static Future<void> postAttendance(Map<String, dynamic> payload) async {
     await _post('/api/attendance', payload);
   }

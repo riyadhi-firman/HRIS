@@ -119,4 +119,15 @@ class Repo extends ChangeNotifier {
     await _cache(_k[2], _attendance);
     await SyncQueue.enqueue('attendance', payload);
   }
+
+  // ---- Cache per-koleksi untuk modul generik ----
+  Future<List<Map<String, dynamic>>> cachedCollection(String name) async {
+    final cached = await _fromCache('nk_col_$name');
+    if (cached is List) return cached.cast<Map<String, dynamic>>();
+    return [];
+  }
+
+  Future<void> cacheCollection(String name, List<Map<String, dynamic>> items) async {
+    await _cache('nk_col_$name', items);
+  }
 }

@@ -285,6 +285,149 @@ export function registerApi(app: Express) {
     res.json({ ok: true });
   });
 
+  // ---- Kelola akun (admin) agar akun web bisa dipakai login Android ----
+  app.post('/api/users', requireAuth, (req, res) => {
+    const actor = (req as AuthedReq).user!;
+    if (actor.role !== 'Admin') {
+      res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat membuat akun.' });
+      return;
+    }
+    const { username, password, displayName, role, employeeId } = req.body ?? {};
+    const u = normalizeUsername(username);
+    if (!/^[a-z0-9._-]{3,32}$/.test(u)) {
+      res.status(400).json({ ok: false, error: 'Username 3-32 karakter, huruf kecil/angka/titik/garis.' });
+      return;
+    }
+    if (typeof password !== 'string' || password.length < 6) {
+      res.status(400).json({ ok: false, error: 'Kata sandi minimal 6 karakter.' });
+      return;
+    }
+    if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(u)) {
+      res.status(409).json({ ok: false, error: `Username "@${u}" sudah digunakan.` });
+      return;
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const id = `usr_${crypto.randomUUID()}`;
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
+    ).run(
+      id, u, String(displayName || u), ['Admin', 'Supervisor', 'Karyawan'].includes(String(role)) ? String(role) : 'Karyawan',
+      String(employeeId || ''), hashPassword(password, salt), salt, nowIso(),
+    );
+    res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || u), role: String(role || 'Karyawan') } });
+  });
+
+  // ---- Sinkron akun web -> server (hash PBKDF2 web) ----
+  app.post('/api/users/sync', requireAuth, (req, res) => {
+    const actor = (req as AuthedReq).user!;
+    if (actor.role !== 'Admin') {
+      res.status(403).json({ ok: false, error: 'Hanya Admin.' });
+      return;
+    }
+    const list = Array.isArray(req.body?.users) ? req.body.users : [];
+    let created = 0;
+    for (const item of list) {
+      const u = normalizeUsername(item?.username);
+      const hash = typeof item?.passwordHash === 'string' ? item.passwordHash : '';
+      const salt = typeof item?.passwordSalt === 'string' ? item.passwordSalt : '';
+      if (!/^[a-z0-9._-]{3,32}$/.test(u) || hash.length !== 64 || salt.length !== 32) continue;
+      if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(u)) continue;
+      db.prepare(
+        `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        `usr_${crypto.randomUUID()}`, u, String(item.displayName || u),
+        ['Admin', 'Supervisor', 'Karyawan'].includes(String(item.role)) ? String(item.role) : 'Karyawan',
+        String(item.employeeId || ''), hash, salt, item.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        String(item.createdAt || nowIso()),
+      );
+      created += 1;
+    }
+    res.json({ ok: true, created });
+  });
+
+  // ---- Ganti password (wajib verifikasi password lama) ----
+  app.post('/api/auth/password', requireAuth, (req, res) => {
+    const user = (req as AuthedReq).user!;
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      res.status(400).json({ ok: false, error: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
+    const row = db.prepare('SELECT password_hash, password_salt FROM users WHERE id = ?').get(user.id) as
+      | { password_hash: string; password_salt: string }
+      | undefined;
+    if (!row || !verifyPassword(String(currentPassword || ''), row.password_salt, row.password_hash)) {
+      res.status(400).json({ ok: false, error: 'Kata sandi saat ini tidak sesuai.' });
+      return;
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(
+      hashPassword(newPassword, salt), salt, user.id,
+    );
+    res.json({ ok: true });
+  });
+
+  // ---- State sync penuh (dipakai web) ----
+  // Tiap field AppState disimpan sebagai koleksi bernama sama.
+  const isStateCollection = (name: string) => COLLECTION_NAME_RE.test(name) && !name.startsWith('set_');
+
+  app.get('/api/state', requireAuth, (_req, res) => {
+    const rows = db.prepare('SELECT name, id, doc, updated_at FROM collections').all() as Array<{
+      name: string; id: string; doc: string; updated_at: string;
+    }>;
+    const state: Record<string, unknown> = {};
+    let latest = '';
+    for (const r of rows) {
+      if (!isStateCollection(r.name)) continue;
+      if (r.id === 'main') {
+        state[r.name] = JSON.parse(r.doc);
+      } else {
+        const arr = (state[r.name] as unknown[] | undefined) ?? [];
+        arr.push(JSON.parse(r.doc));
+        state[r.name] = arr;
+      }
+      if (r.updated_at > latest) latest = r.updated_at;
+    }
+    res.json({ ok: true, state, updatedAt: latest || null });
+  });
+
+  app.put('/api/state', requireAuth, (req, res) => {
+    const state = req.body?.state;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+      res.status(400).json({ ok: false, error: 'Body harus { state: {...} }.' });
+      return;
+    }
+    const ts = nowIso();
+    const tx = db.transaction(() => {
+      for (const key of Object.keys(state as Record<string, unknown>)) {
+        if (!isStateCollection(key)) continue;
+        const val = (state as Record<string, unknown>)[key];
+        db.prepare('DELETE FROM collections WHERE name = ?').run(key);
+        if (Array.isArray(val)) {
+          const ins = db.prepare(
+            `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
+          );
+          val.forEach((item, idx) => {
+            const id =
+              item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string'
+                ? String((item as Record<string, unknown>).id)
+                : `idx_${idx}`;
+            ins.run(key, id.slice(0, 80), JSON.stringify(item), ts, ts);
+          });
+        } else if (val && typeof val === 'object') {
+          db.prepare(
+            `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, 'main', ?, ?, ?)`,
+          ).run(key, JSON.stringify(val), ts, ts);
+        }
+      }
+    });
+    tx();
+    res.json({ ok: true, updatedAt: ts });
+  });
+
   // ---- Absensi idempotent dengan client_uuid ----
   app.post('/api/attendance', requireAuth, (req, res) => {
     const user = (req as AuthedReq).user!;
@@ -335,7 +478,14 @@ export function registerApi(app: Express) {
     const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_geofence', 'default') as
       | { doc: string }
       | undefined;
-    res.json({ ok: true, config: row ? JSON.parse(row.doc) : null });
+    if (row) {
+      res.json({ ok: true, config: JSON.parse(row.doc) });
+      return;
+    }
+    const fromWeb = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('geofenceSettings', 'main') as
+      | { doc: string }
+      | undefined;
+    res.json({ ok: true, config: fromWeb ? JSON.parse(fromWeb.doc) : null });
   });
 
   app.put('/api/geofence', requireAuth, (req, res) => {

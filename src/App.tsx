@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Database,
@@ -90,6 +90,13 @@ import {
   saveAccessProfile,
   saveAppState,
 } from './utils/storage';
+import {
+  apiFetchState,
+  apiLogout,
+  apiNeedsSetup,
+  apiSaveStateDebounced,
+  isApiEnabled,
+} from './utils/api';
 import {
   enumerateDates,
   formatDateISO,
@@ -366,9 +373,52 @@ export default function App() {
     }
   }, [currentUser, accessProfile.role]);
 
+  // Sinkron ke server (debounced) bila login lewat API aktif; localStorage tetap jadi cache offline.
   useEffect(() => {
     saveAppState(state);
+    apiSaveStateDebounced(state);
   }, [state]);
+
+  // Sinkronkan akun lokal (hash PBKDF2 web) ke server agar bisa dipakai login aplikasi Android.
+  const lastSyncedAccounts = useRef<string>('');
+  useEffect(() => {
+    if (!isApiEnabled() || state.userAccounts.length === 0) return;
+    const signature = state.userAccounts.map((a) => `${a.username}:${a.passwordHash}`).join('|');
+    if (signature === lastSyncedAccounts.current) return;
+    lastSyncedAccounts.current = signature;
+    const t = window.setTimeout(() => {
+      void fetch('/api/users/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${window.localStorage.getItem('nk_api_token') ?? ''}`,
+        },
+        body: JSON.stringify({ users: state.userAccounts }),
+      }).catch(() => {});
+    }, 2000);
+    return () => window.clearTimeout(t);
+  }, [state.userAccounts]);
+
+  // Muat state dari server sekali saat API aktif (timpa cache lokal bila server punya data).
+  const [serverHydrated, setServerHydrated] = useState(false);
+  useEffect(() => {
+    if (!isApiEnabled() || serverHydrated) return;
+    let cancelled = false;
+    void apiFetchState().then((res) => {
+      if (cancelled) return;
+      setServerHydrated(true);
+      if (!res || !res.state) return;
+      const remote = res.state as Partial<AppState>;
+      if (!Array.isArray(remote.employees) && !Array.isArray(remote.divisions)) return;
+      setState((prev) => ({
+        ...prev,
+        ...remote,
+      }) as AppState);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [serverHydrated]);
 
   useEffect(() => {
     saveAccessProfile(accessProfile);
@@ -760,23 +810,54 @@ export default function App() {
     password: string,
   ): Promise<string | null> => {
     const cleanUsername = normalizeUsername(username);
-    const target = state.userAccounts.find(
+    let target = state.userAccounts.find(
       (a) => normalizeUsername(a.username) === cleanUsername,
     );
-    if (!target) {
-      return 'Username atau kata sandi tidak sesuai.';
+    let verifiedLocally = false;
+    if (target) {
+      if (target.status !== 'Aktif') {
+        return 'Akun ini sedang dinonaktifkan. Hubungi Administrator.';
+      }
+      verifiedLocally = await verifyPassword(
+        password,
+        target.passwordSalt,
+        target.passwordHash,
+      );
     }
-    if (target.status !== 'Aktif') {
-      return 'Akun ini sedang dinonaktifkan. Hubungi Administrator.';
+    if (!verifiedLocally) {
+      // Coba autentikasi ke server backend (akun dibuat dari aplikasi Android).
+      try {
+        const { apiLogin } = await import('./utils/api');
+        const res = await apiLogin(cleanUsername, password);
+        const salt = generateSalt();
+        const hash = await hashPassword(password, salt);
+        const nowISO = new Date().toISOString();
+        const synced: UserAccount = target
+          ? { ...target, passwordHash: hash, passwordSalt: salt, lastLoginAt: nowISO }
+          : {
+              id: res.user.id,
+              username: cleanUsername,
+              displayName: res.user.displayName,
+              role: res.user.role as UserRole,
+              employeeId: '',
+              passwordHash: hash,
+              passwordSalt: salt,
+              status: 'Aktif',
+              createdAt: nowISO,
+              lastLoginAt: nowISO,
+            };
+        setState((prev) => ({
+          ...prev,
+          userAccounts: [...prev.userAccounts.filter((a) => a.id !== synced.id), synced],
+        }));
+        target = synced;
+        verifiedLocally = true;
+      } catch {
+        if (!target) return 'Username atau kata sandi tidak sesuai.';
+        return 'Username atau kata sandi tidak sesuai.';
+      }
     }
-    const valid = await verifyPassword(
-      password,
-      target.passwordSalt,
-      target.passwordHash,
-    );
-    if (!valid) {
-      return 'Username atau kata sandi tidak sesuai.';
-    }
+    if (!target) return 'Username atau kata sandi tidak sesuai.';
     const nowISO = new Date().toISOString();
     setState((prev) => ({
       ...prev,
@@ -831,6 +912,7 @@ export default function App() {
         ),
       }));
     }
+    void apiLogout();
     setCurrentUserId(null);
     setCommandOpen(false);
     setSettingsOpen(false);
