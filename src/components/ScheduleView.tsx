@@ -389,11 +389,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 aria-label="Pilih tahun"
                 className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-semibold tabular-nums text-slate-900 focus:border-[#163A6C] focus:outline-none cursor-pointer"
               >
-                {[2025, 2026, 2027, 2028, 2029, 2030].map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
+                {Array.from(
+                  new Set([
+                    ...Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - 2 + i),
+                    year,
+                  ]),
+                )
+                  .sort((a, b) => a - b)
+                  .map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
               </select>
             </div>
             <button

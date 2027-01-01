@@ -1,8 +1,8 @@
 # Product Requirements Document (PRD) — KelolaKerja
 
-> **Versi Dokumen:** 1.0  
+> **Versi Dokumen:** 1.1  
 > **Tanggal:** 31 Desember 2026  
-> **Status:** Aktif / Production-Ready (Local-First PWA)  
+> **Status:** Aktif / Production-Ready (Local-First PWA, Tanpa Data Simulasi)  
 > **Nama Aplikasi:** KelolaKerja — Manajemen Perusahaan, SDM, Penjadwalan & Operasional ISP  
 
 ---
@@ -49,8 +49,8 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 ## 5. Ruang Lingkup Fitur
 
 ### 5.1 Utama
-- **Ringkasan (Dashboard):** KPI ringkas harian/bulanan, pengumuman internal, ringkasan jadwal, stok kritis, tugas jatuh tempo, dan pintasan cepat.
-- **Portal Karyawan:** Self-service bagi karyawan untuk melihat jadwal shift, daftar tugas lapangan, saldo cuti, slip/ringkasan lembur, dan status pengajuan.
+- **Ringkasan (Dashboard):** KPI ringkas harian/bulanan, pengumuman internal, ringkasan jadwal, stok kritis, tugas jatuh tempo, dan pintasan cepat. Menjadi **halaman utama setelah login** (dan setelah pembuatan akun Admin pertama) bagi seluruh peran yang memiliki izin lihat `ringkasan` (Admin & Supervisor secara default).
+- **Portal Karyawan:** Self-service bagi karyawan untuk melihat jadwal shift, daftar tugas lapangan, saldo cuti, slip/ringkasan lembur, dan status pengajuan. Menjadi halaman tujuan login default bagi peran **Karyawan** yang tidak diberi izin halaman Ringkasan.
 - **Pusat Persetujuan (Approval Center):** Persetujuan berjenjang terpadu untuk Cuti, Lembur, Tukar Shift, Reimbursement, Pembelian Perangkat (PR), dan Penawaran (Quotation) di atas ambang nominal.
 - **Command Palette & Notifikasi:** Pencarian cepat lintas menu dan lonceng notifikasi real-time di dalam aplikasi.
 
@@ -106,7 +106,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 | **Performa** | *Code-splitting* melalui `React.lazy()` + `Suspense` pada **32 halaman fitur** (25 halaman utama + 7 modul ISP) agar muatan awal ringan. |
 | **Ketersediaan Offline** | Dukungan **PWA** (`vite-plugin-pwa` + Workbox) untuk caching aset dan indikator status offline. |
 | **Keamanan** | Token Telegram (`TELEGRAM_BOT_TOKEN`) hanya disimpan di server (`server.ts`) dan tidak pernah dikirim ke browser; validasi input ketat pada endpoint proxy; header `x-powered-by` dinonaktifkan; pembatasan ukuran payload JSON (`64kb`). |
-| **Penyimpanan Data** | `localStorage` browser (`src/utils/storage.ts`) dengan fitur ekspor/impor backup JSON agar data mudah dicadangkan dan dipindahkan. |
+| **Penyimpanan & State Awal** | `localStorage` browser (`src/utils/storage.ts`, skema `v12`) dengan ekspor/impor backup JSON. Seluruh master data & transaksi dimulai kosong (**tanpa data simulasi hardcoded**); tanggal awal mengikuti waktu sistem secara dinamis. |
 | **Kompatibilitas** | Browser modern desktop & mobile (Chrome, Edge, Firefox, Safari) serta dukungan tata letak cetak (`@media print` untuk SPK, matriks jadwal, dan invoice). |
 | **Maintainability** | Arsitektur modular berbasis domain (`src/types/*`, `src/modules/*`) yang terdokumentasi di `ARCHITECTURE.md`. |
 
@@ -115,15 +115,16 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 ## 7. Arsitektur Teknis & Integrasi
 
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, Leaflet, jsPDF + AutoTable, SheetJS (`xlsx`), `qrcode`, `html5-qrcode`.
-- **Backend Proxy:** Express (`server.ts`) pada port default `3000` (dapat diubah via `PORT`), melayani frontend (Vite middleware di mode dev, `dist/` di mode production) dan endpoint Telegram:
+- **Backend Proxy:** Express (`server.ts`) pada port default `3000` (dapat diubah via `PORT`), melayani frontend (Vite middleware di mode dev dengan transport WS HMR no-op yang aman di proxy single-port, `dist/` di mode production) dan endpoint Telegram:
   - `GET /api/telegram/status` — memeriksa status konfigurasi bot Telegram tanpa mengekspos token.
   - `GET /api/telegram/recent-chats` — mengambil daftar chat terbaru yang berinteraksi dengan bot.
   - `POST /api/telegram/send` — mengirim pesan Telegram tervalidasi (maks. 4.096 karakter).
 - **Variabel Lingkungan (`.env`):**
   - `TELEGRAM_BOT_TOKEN` *(opsional)* — token bot dari `@BotFather`.
   - `TELEGRAM_DEFAULT_CHAT_ID` *(opsional)* — ID grup/chat default untuk digest & pengingat.
-  - `PORT` *(opsional, default: `3000`)* — port server HTTP.
   - `GEMINI_API_KEY` *(opsional / cadangan environment)* — lihat `.env.example`.
+  - `PORT` *(opsional, default: `3000`)* — port server HTTP.
+  - `DISABLE_HMR` *(opsional, default otomatis `true` di `server.ts` dev mode)* — menonaktifkan watcher & HMR WebSocket.
 
 ---
 

@@ -10,11 +10,6 @@ import {
 } from '../types';
 import {
   ACCESS_PROFILE_KEY,
-  cloneDefaultDivisions,
-  cloneDefaultPmTemplates,
-  cloneDefaultShiftRosterPresets,
-  cloneDefaultTaskRoutinePresets,
-  cloneDefaultWarehouses,
   cloneDefaultWorkHourSettings,
   createInitialState,
   CURRENT_DATA_VERSION,
@@ -80,18 +75,14 @@ function normalizeGeofenceSettings(raw: unknown): GeofenceSettings {
       };
     });
 
-  const resolvedLocations: GeofenceLocation[] =
-    locations.length > 0
-      ? locations
-      : [{ id: 'geo-1', label, lat, lng, radiusMeters }];
-  const primary = resolvedLocations[0];
+  const primary = locations[0];
   return {
     enabled: Boolean(obj.enabled),
-    label: primary.label,
-    lat: primary.lat,
-    lng: primary.lng,
-    radiusMeters: primary.radiusMeters,
-    locations: resolvedLocations,
+    label: primary?.label ?? label,
+    lat: primary?.lat ?? lat,
+    lng: primary?.lng ?? lng,
+    radiusMeters: primary?.radiusMeters ?? radiusMeters,
+    locations,
   };
 }
 
@@ -190,10 +181,7 @@ export function loadAppState(): AppState {
     return {
       version: CURRENT_DATA_VERSION,
       company: { ...base.company, ...(parsed.company ?? {}) },
-      divisions:
-        parsed.divisions.length === 0 && parsed.employees.length === 0
-          ? cloneDefaultDivisions()
-          : normalizeDivisions(parsed.divisions as Division[]),
+      divisions: normalizeDivisions(parsed.divisions as Division[]),
       employees: parsed.employees,
       schedules: parsed.schedules,
       holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
@@ -209,10 +197,7 @@ export function loadAppState(): AppState {
       stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
       toolLoans: Array.isArray(parsed.toolLoans) ? parsed.toolLoans : [],
       taskToolRequests: Array.isArray(parsed.taskToolRequests) ? parsed.taskToolRequests : [],
-      warehouses:
-        Array.isArray(parsed.warehouses) && parsed.warehouses.length > 0
-          ? parsed.warehouses
-          : cloneDefaultWarehouses(),
+      warehouses: Array.isArray(parsed.warehouses) ? parsed.warehouses : [],
       suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
       purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
       purchaseRequests: Array.isArray(parsed.purchaseRequests) ? parsed.purchaseRequests : [],
@@ -244,10 +229,10 @@ export function loadAppState(): AppState {
       projectInvoices: Array.isArray(parsed.projectInvoices) ? parsed.projectInvoices : [],
       shiftRosterPresets: Array.isArray(parsed.shiftRosterPresets)
         ? parsed.shiftRosterPresets
-        : cloneDefaultShiftRosterPresets(),
+        : [],
       taskRoutinePresets: Array.isArray(parsed.taskRoutinePresets)
         ? parsed.taskRoutinePresets
-        : cloneDefaultTaskRoutinePresets(),
+        : [],
       payrollSettings: {
         ...DEFAULT_PAYROLL_SETTINGS,
         ...(parsed.payrollSettings ?? {}),
@@ -270,10 +255,7 @@ export function loadAppState(): AppState {
         : [],
       kpiEvaluations: Array.isArray(parsed.kpiEvaluations) ? parsed.kpiEvaluations : [],
       incidentTickets: Array.isArray(parsed.incidentTickets) ? parsed.incidentTickets : [],
-      pmTemplates:
-        Array.isArray(parsed.pmTemplates) && parsed.pmTemplates.length > 0
-          ? parsed.pmTemplates
-          : cloneDefaultPmTemplates(),
+      pmTemplates: Array.isArray(parsed.pmTemplates) ? parsed.pmTemplates : [],
       pmRecords: Array.isArray(parsed.pmRecords) ? parsed.pmRecords : [],
       expenseClaims: Array.isArray(parsed.expenseClaims) ? parsed.expenseClaims : [],
       lifecyclePlans: Array.isArray(parsed.lifecyclePlans) ? parsed.lifecyclePlans : [],
@@ -344,10 +326,7 @@ export function parseBackupFile(text: string): AppState | null {
       stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
       toolLoans: Array.isArray(parsed.toolLoans) ? parsed.toolLoans : [],
       taskToolRequests: Array.isArray(parsed.taskToolRequests) ? parsed.taskToolRequests : [],
-      warehouses:
-        Array.isArray(parsed.warehouses) && parsed.warehouses.length > 0
-          ? parsed.warehouses
-          : cloneDefaultWarehouses(),
+      warehouses: Array.isArray(parsed.warehouses) ? parsed.warehouses : [],
       suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
       purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
       purchaseRequests: Array.isArray(parsed.purchaseRequests) ? parsed.purchaseRequests : [],
@@ -379,10 +358,10 @@ export function parseBackupFile(text: string): AppState | null {
       projectInvoices: Array.isArray(parsed.projectInvoices) ? parsed.projectInvoices : [],
       shiftRosterPresets: Array.isArray(parsed.shiftRosterPresets)
         ? parsed.shiftRosterPresets
-        : cloneDefaultShiftRosterPresets(),
+        : [],
       taskRoutinePresets: Array.isArray(parsed.taskRoutinePresets)
         ? parsed.taskRoutinePresets
-        : cloneDefaultTaskRoutinePresets(),
+        : [],
       payrollSettings: {
         ...DEFAULT_PAYROLL_SETTINGS,
         ...(parsed.payrollSettings ?? {}),
@@ -405,10 +384,7 @@ export function parseBackupFile(text: string): AppState | null {
         : [],
       kpiEvaluations: Array.isArray(parsed.kpiEvaluations) ? parsed.kpiEvaluations : [],
       incidentTickets: Array.isArray(parsed.incidentTickets) ? parsed.incidentTickets : [],
-      pmTemplates:
-        Array.isArray(parsed.pmTemplates) && parsed.pmTemplates.length > 0
-          ? parsed.pmTemplates
-          : cloneDefaultPmTemplates(),
+      pmTemplates: Array.isArray(parsed.pmTemplates) ? parsed.pmTemplates : [],
       pmRecords: Array.isArray(parsed.pmRecords) ? parsed.pmRecords : [],
       expenseClaims: Array.isArray(parsed.expenseClaims) ? parsed.expenseClaims : [],
       lifecyclePlans: Array.isArray(parsed.lifecyclePlans) ? parsed.lifecyclePlans : [],

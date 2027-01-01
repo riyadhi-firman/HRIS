@@ -121,10 +121,11 @@ function getNowHHMM(): string {
 
 const DEFAULT_PORTAL_GEO: GeofenceSettings = {
   enabled: false,
-  label: 'Kantor Pusat',
-  lat: -6.2,
-  lng: 106.816666,
+  label: '',
+  lat: 0,
+  lng: 0,
   radiusMeters: 200,
+  locations: [],
 };
 
 const DEFAULT_PORTAL_WORK_HOURS: WorkHourSettings = cloneDefaultWorkHourSettings();

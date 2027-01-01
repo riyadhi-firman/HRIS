@@ -3,6 +3,7 @@ set -euo pipefail
 
 # ==============================================================================
 # KelolaKerja — Auto Install Script (Linux / macOS)
+# Versi bersih tanpa data simulasi hardcoded (login default -> Ringkasan).
 # Penggunaan:
 #   ./install.sh                # Cek prasyarat, siapkan .env, npm install, build
 #   ./install.sh --dev          # Setelah install, jalankan server development
@@ -114,6 +115,14 @@ else
   info "File .env sudah ada (tidak ditimpa)."
 fi
 
+# 3b. Hapus lockfile non-npm jika tersisa dari repositori asal
+for stale_lock in bun.lock bun.lockb yarn.lock pnpm-lock.yaml; do
+  if [ -f "$stale_lock" ]; then
+    rm -f "$stale_lock"
+    info "Lockfile non-npm ($stale_lock) dihapus agar konsisten menggunakan npm."
+  fi
+done
+
 # 4. Install dependensi
 info "Memasang dependensi npm (mungkin memakan waktu beberapa saat)..."
 npm install
@@ -153,10 +162,14 @@ elif [ "$MODE" = "start" ]; then
   NODE_ENV=production exec npx tsx server.ts
 else
   cat <<EOF
+Catatan awal:
+  • Aplikasi dimulai dalam kondisi bersih tanpa data simulasi bawaan.
+  • Saat pertama kali dibuka, buat akun Admin pertama (login default ke Ringkasan).
+
 Langkah selanjutnya:
   • Jalankan mode development : npm run dev
   • Jalankan mode production  : NODE_ENV=production npx tsx server.ts
-  • Edit konfigurasi Telegram : nano .env (opsional)
+  • Edit konfigurasi Telegram : nano .env (TELEGRAM_BOT_TOKEN & TELEGRAM_DEFAULT_CHAT_ID)
   • Buka aplikasi di browser  : http://localhost:${PORT_NUM}
 
 EOF

@@ -265,10 +265,13 @@ function leaveTypeToShiftCode(type: LeaveRequest['type']): ShiftCode {
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [activePage, setActivePage] = useState<NavPage>('jadwal');
-  const [scheduleYear, setScheduleYear] = useState(2027);
-  const [scheduleMonthIndex, setScheduleMonthIndex] = useState(0); // January 2027
-  const [attendanceDate, setAttendanceDate] = useState('2027-01-02');
+  const [activePage, setActivePage] = useState<NavPage>('ringkasan');
+  const [scheduleYear, setScheduleYear] = useState(() => new Date().getFullYear());
+  const [scheduleMonthIndex, setScheduleMonthIndex] = useState(() => new Date().getMonth());
+  const [attendanceDate, setAttendanceDate] = useState(() => {
+    const d = new Date();
+    return formatDateISO(d.getFullYear(), d.getMonth(), d.getDate());
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -719,7 +722,7 @@ export default function App() {
         state.employees.find((e) => e.status === 'Aktif')?.id ||
         '',
     });
-    setActivePage('jadwal');
+    setActivePage('ringkasan');
     showToast(`Selamat datang, ${payload.displayName}.`);
     return null;
   };
@@ -770,7 +773,12 @@ export default function App() {
         '',
     });
     const allowed = getAllowedNavItems(target.role, state.rolePermissions);
-    if (target.role === 'Karyawan' && hasPermission(state.rolePermissions, 'Karyawan', 'portal', 'view')) {
+    if (allowed.some((it) => it.id === 'ringkasan')) {
+      setActivePage('ringkasan');
+    } else if (
+      target.role === 'Karyawan' &&
+      hasPermission(state.rolePermissions, 'Karyawan', 'portal', 'view')
+    ) {
       setActivePage('portal');
     } else if (allowed.length > 0) {
       setActivePage(allowed[0].id);
@@ -6752,9 +6760,10 @@ export default function App() {
           });
           setCurrentUserId(null);
           setSettingsOpen(false);
-          setScheduleYear(2027);
-          setScheduleMonthIndex(0);
-          setAttendanceDate('2027-01-01');
+          const now = new Date();
+          setScheduleYear(now.getFullYear());
+          setScheduleMonthIndex(now.getMonth());
+          setAttendanceDate(formatDateISO(now.getFullYear(), now.getMonth(), now.getDate()));
           showToast('Seluruh data telah dihapus.');
         }}
         onUpdateCompany={handleUpdateCompany}

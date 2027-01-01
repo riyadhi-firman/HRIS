@@ -40,8 +40,12 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
 
   const [employeeId, setEmployeeId] = useState(employees[0]?.id ?? '');
   const [type, setType] = useState<LeaveType>('Cuti Tahunan');
-  const [startDate, setStartDate] = useState('2027-01-11');
-  const [endDate, setEndDate] = useState('2027-01-11');
+  const getTodayISO = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const [startDate, setStartDate] = useState(() => getTodayISO());
+  const [endDate, setEndDate] = useState(() => getTodayISO());
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
 
@@ -114,8 +118,9 @@ export const LeaveView: React.FC<LeaveViewProps> = ({
   const openModal = () => {
     setEmployeeId(employees.find((e) => e.status === 'Aktif')?.id ?? '');
     setType('Cuti Tahunan');
-    setStartDate('2027-01-11');
-    setEndDate('2027-01-11');
+    const today = getTodayISO();
+    setStartDate(today);
+    setEndDate(today);
     setReason('');
     setError('');
     setModalOpen(true);

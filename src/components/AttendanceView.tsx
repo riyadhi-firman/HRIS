@@ -212,7 +212,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   }, [lateTolerance]);
 
   const parsedParts = selectedDate.split('-').map(Number);
-  const year = parsedParts[0] || 2027;
+  const year = parsedParts[0] || new Date().getFullYear();
   const monthIndex = (parsedParts[1] || 1) - 1;
   const dayNum = parsedParts[2] || 1;
   const monthKey = formatMonthKey(year, monthIndex);

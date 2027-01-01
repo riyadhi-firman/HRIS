@@ -28,7 +28,7 @@ const DAY_NAMES_SHORT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
 function addDaysISO(iso: string, delta: number): string {
   const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y || 2027, (m || 1) - 1, (d || 1) + delta);
+  const dt = new Date(y || new Date().getFullYear(), (m || 1) - 1, (d || 1) + delta);
   return formatDateISO(dt.getFullYear(), dt.getMonth(), dt.getDate());
 }
 

@@ -921,16 +921,6 @@ export const OrgStructureView: React.FC<OrgStructureViewProps> = ({
             {/* LEVEL 1 ROW — Side-by-side branches for multiple L1 divisions */}
             {level1Divisions.length === 0 ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
-                {onLoadDefaultDivisions && (
-                  <button
-                    type="button"
-                    onClick={onLoadDefaultDivisions}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#163A6C] px-5 py-3 text-xs font-semibold text-white hover:bg-[#0F2A50] cursor-pointer"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Muat Data Divisi Default
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => openAddDivision(1, null)}

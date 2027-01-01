@@ -8,7 +8,7 @@ Aplikasi web **HRIS & Operasional ISP** berbasis **React 19 + TypeScript + Vite 
 
 ## Fitur Utama
 
-- **Utama:** Ringkasan (Dashboard), Portal Karyawan, Pusat Persetujuan Berjenjang, Command Palette, Notifikasi.
+- **Utama:** Ringkasan (Dashboard — halaman awal setelah login), Portal Karyawan, Pusat Persetujuan Berjenjang, Command Palette, Notifikasi.
 - **Operasional:**
   - Jadwal Kerja (Shift) matriks bulanan & sinkron cuti/libur nasional.
   - Jadwal Pekerjaan (Tabel, Matriks, Kanban, Kalender Bulanan/Mingguan, Pengajuan NOC, Peta Operasional, Heatmap Beban Kerja, Checklist, Foto Bukti & TTD, Cetak SPK).
@@ -20,11 +20,22 @@ Aplikasi web **HRIS & Operasional ISP** berbasis **React 19 + TypeScript + Vite 
 
 ---
 
+## Status Awal Aplikasi (Tanpa Data Simulasi)
+
+Aplikasi dimulai dalam kondisi **bersih tanpa data simulasi hardcoded**:
+
+- Seluruh master data (divisi, karyawan, gudang, pelanggan, preset shift, preset pekerjaan rutin, template PM, lokasi geofence, jadwal, tiket, inventaris, dan transaksi) dimulai **kosong (`[]`)**.
+- Tanggal awal kalender, jadwal, cuti, absensi, dan tanggal bergabung karyawan mengikuti **tanggal & tahun berjalan** secara dinamis.
+- Pada penggunaan pertama, buat **akun Admin pertama**, lalu setelah login aplikasi langsung membuka halaman **Ringkasan** (bagi peran tanpa izin akses Ringkasan seperti Karyawan secara default, pengguna diarahkan ke **Portal Karyawan** atau halaman pertama yang diizinkan).
+- Konfigurasi sistem yang diperlukan agar aturan aplikasi berjalan tetap tersedia secara bawaan (matriks RBAC default, alur persetujuan default, jam kerja standar, aturan payroll default, dan jenis item inventaris dasar).
+
+---
+
 ## Teknologi
 
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, Leaflet, jsPDF, SheetJS (`xlsx`), `qrcode`, `html5-qrcode`, `vite-plugin-pwa`.
-- **Server:** Express (`server.ts`) dengan middleware Vite di mode development dan static serving `dist/` di mode production.
-- **Penyimpanan:** `localStorage` browser (dengan fitur ekspor/impor backup data).
+- **Server:** Express (`server.ts`) dengan middleware Vite di mode development (WebSocket HMR dinonaktifkan secara aman pada single-port/proxy environment menggunakan no-op transport agar tidak memicu error koneksi WebSocket) dan static serving `dist/` di mode production.
+- **Penyimpanan:** `localStorage` browser (dengan fitur ekspor/impor backup JSON).
 
 ---
 
@@ -114,8 +125,9 @@ GEMINI_API_KEY=
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Opsional | Token bot Telegram dari `@BotFather` (hanya dipakai di server proxy `server.ts`, tidak pernah dikirim ke browser). |
 | `TELEGRAM_DEFAULT_CHAT_ID` | Opsional | Chat ID default grup/channel untuk digest harian & pengingat (mis. `-1001234567890` atau `@nama_channel`). |
+| `GEMINI_API_KEY` | Opsional | Cadangan environment jika menambahkan fitur berbasis Gemini API di sisi server. |
 | `PORT` | Opsional | Port server HTTP (default: `3000`). |
-| `GEMINI_API_KEY` | Opsional | Cadangan environment jika nanti menambahkan fitur berbasis Gemini API di sisi server. |
+| `DISABLE_HMR` | Opsional | Otomatis disetel ke `true` pada mode development `server.ts` agar aman di lingkungan proxy single-port. |
 
 ---
 
@@ -157,9 +169,10 @@ NODE_ENV=production npx tsx server.ts
 
 ```text
 .
-├── server.ts            # Express server & proxy Telegram API (/api/telegram/*)
+├── server.ts            # Express server, middleware Vite (no-op WS HMR), & proxy Telegram API
 ├── src/
-│   ├── App.tsx          # Shell aplikasi, state utama, routing & lazy loading
+│   ├── App.tsx          # Shell aplikasi, state utama, routing (default login → Ringkasan) & lazy loading
+│   ├── data/seed.ts     # Skema initial state kosong & default aturan sistem (tanpa data simulasi)
 │   ├── types.ts         # Barrel re-export tipe data dari src/types/
 │   ├── types/           # Definisi tipe TypeScript per domain (10 file)
 │   ├── modules/         # Logika hook, helper, tabs, modals & views per domain
@@ -172,7 +185,7 @@ NODE_ENV=production npx tsx server.ts
 │   │   ├── customers/   # Master pelanggan & aset terpasang (CMDB)
 │   │   ├── isp-ops/     # 7 modul operasional ISP (lazy loaded)
 │   │   ├── notifications/ # Digest Telegram otomatis
-│   │   └── system/      # Pengumuman & fallback loading modul
+│   │   └── system/      # Pengumuman, pengaturan & fallback loading modul
 │   ├── components/      # Komponen tampilan & modal aplikasi
 │   └── utils/           # Utilitas penyimpanan localStorage, Excel, PDF, QR, dll.
 ├── PRD.md               # Product Requirements Document
@@ -195,6 +208,7 @@ NODE_ENV=production npx tsx server.ts
 ## Pemecahan Masalah (Troubleshooting)
 
 - **Port `3000` sudah dipakai:** jalankan dengan port lain, misalnya `PORT=3001 npm run dev`.
-- **Notifikasi Telegram tidak terkirim:** pastikan `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_DEFAULT_CHAT_ID` valid di `.env`, bot sudah ditambahkan ke grup tujuan, dan server sudah dijalankan ulang.
+- **Notifikasi Telegram tidak terkirim:** pastikan `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_DEFAULT_CHAT_ID` valid di `.env` atau Secrets server, bot sudah ditambahkan ke grup tujuan, server sudah dijalankan ulang, dan aktifkan integrasi di **Pengaturan Aplikasi → Integrasi Telegram**.
+- **Data kosong saat pertama dibuka:** memang disengaja (tanpa data simulasi bawaan). Buat akun Admin pertama lalu tambahkan data melalui UI, impor Excel, atau pulihkan dari backup JSON.
 - **Data tidak muncul di perangkat lain:** penyimpanan aplikasi saat ini berbasis `localStorage` browser; gunakan fitur ekspor/impor backup untuk memindahkan data antar perangkat.
 - **Error saat build / modul hilang:** hapus folder `node_modules` lalu jalankan kembali `./install.sh` (atau `install.bat`).

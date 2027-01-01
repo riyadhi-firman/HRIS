@@ -31,10 +31,11 @@ export const TOLERANCE_STORAGE_KEY = 'kelolakerja_att_tolerance_v1';
 
 export const DEFAULT_GEO: GeofenceSettings = {
   enabled: false,
-  label: 'Kantor Pusat',
-  lat: -6.2,
-  lng: 106.816666,
+  label: '',
+  lat: 0,
+  lng: 0,
   radiusMeters: 200,
+  locations: [],
 };
 
 export const DEFAULT_WORK_HOURS: WorkHourSettings = cloneDefaultWorkHourSettings();

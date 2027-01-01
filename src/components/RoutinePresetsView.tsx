@@ -344,38 +344,6 @@ export const RoutinePresetsView: React.FC<RoutinePresetsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {confirmRestore ? (
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs">
-                <span className="font-semibold text-amber-900">Pulihkan bawaan?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRestoreDefaults(tab);
-                    setConfirmRestore(false);
-                  }}
-                  className="rounded bg-amber-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
-                >
-                  Ya
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmRestore(false)}
-                  className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
-                >
-                  Batal
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmRestore(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Pulihkan Bawaan
-              </button>
-            )}
-
             <button
               type="button"
               onClick={tab === 'shift' ? openNewShift : openNewTask}

@@ -56,7 +56,10 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
   const [position, setPosition] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [joinDate, setJoinDate] = useState('2026-01-01');
+  const [joinDate, setJoinDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
   const [shiftPattern, setShiftPattern] = useState<Employee['shiftPattern']>('Reguler');
   const [annualLeaveQuota, setAnnualLeaveQuota] = useState(12);
   const [status, setStatus] = useState<Employee['status']>('Aktif');
