@@ -3,6 +3,7 @@ import {
   Building2,
   Database,
   FileText,
+  Palette,
   Send,
   Settings,
   SlidersHorizontal,
@@ -13,17 +14,20 @@ import {
   AppState,
   CompanyProfile,
   TelegramSettings,
+  WorkHourSettings,
 } from '../types';
 import {
   AppPreferencesTab,
   BackupDataTab,
   CompanyProfileTab,
   DocumentSpkTab,
+  PiketBadgeTab,
   resolveAppPreferences,
 } from '../modules/system';
+import { cloneDefaultWorkHourSettings } from '../data/seed';
 import { TelegramSettingsPanel } from './TelegramSettingsPanel';
 
-export type SettingsTabId = 'company' | 'documents' | 'preferences' | 'telegram' | 'backup';
+export type SettingsTabId = 'company' | 'documents' | 'preferences' | 'piket' | 'telegram' | 'backup';
 
 interface SettingsModalProps {
   open: boolean;
@@ -34,6 +38,7 @@ interface SettingsModalProps {
   onResetState: () => void;
   onUpdateCompany?: (next: CompanyProfile) => void;
   onUpdateAppPreferences?: (next: AppPreferences) => void;
+  onUpdateWorkHourSettings?: (next: WorkHourSettings) => void;
   onUpdateTelegramSettings?: (next: TelegramSettings) => void;
 }
 
@@ -66,6 +71,13 @@ const SETTINGS_TABS: Array<{
     icon: SlidersHorizontal,
   },
   {
+    id: 'piket',
+    label: 'Tanda Piket',
+    title: 'Simbol & Warna Piket Shift',
+    subtitle: 'Ubah huruf/simbol, label, dan warna penanda piket di seluruh tampilan & PDF.',
+    icon: Palette,
+  },
+  {
     id: 'telegram',
     label: 'Integrasi Telegram',
     title: 'Integrasi Telegram Bot',
@@ -90,6 +102,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetState,
   onUpdateCompany,
   onUpdateAppPreferences,
+  onUpdateWorkHourSettings,
   onUpdateTelegramSettings,
 }) => {
   const [tab, setTab] = useState<SettingsTabId>(initialTab);
@@ -191,6 +204,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <AppPreferencesTab
                 preferences={preferences}
                 onSave={handleSavePreferences}
+              />
+            )}
+
+            {tab === 'piket' && onUpdateWorkHourSettings && (
+              <PiketBadgeTab
+                workHourSettings={state.workHourSettings ?? cloneDefaultWorkHourSettings()}
+                onSave={onUpdateWorkHourSettings}
               />
             )}
 

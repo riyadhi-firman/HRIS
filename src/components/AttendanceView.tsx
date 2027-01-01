@@ -66,6 +66,8 @@ import {
   getCurrentTimeHHMM,
   getGeofenceLocations,
   isSafeImageDataUrl,
+  normalizeHexColor,
+  resolvePiketBadge,
   resolveShiftHours,
   shiftCodeToDefaultAttendance,
 } from '../utils/attendance';
@@ -164,6 +166,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const importInputRef = useRef<HTMLInputElement>(null);
   const [correctionFilter, setCorrectionFilter] = useState<'all' | RequestApprovalStatus>('all');
   const [workHourModalOpen, setWorkHourModalOpen] = useState(false);
+  const piketBadge = useMemo(() => resolvePiketBadge(workHourSettings), [workHourSettings]);
   const [workHourDraft, setWorkHourDraft] = useState<WorkHourSettings>(() => ({
     ...workHourSettings,
     reguler: { ...workHourSettings.reguler },
@@ -1251,11 +1254,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           <td className="px-3 py-2 text-center">
                             <span
                               title={shiftMeta?.label ?? schedCode}
-                              className={`inline-flex h-6 min-w-8 items-center justify-center rounded font-mono text-[11px] font-bold ${
+                              style={
+                                schedCode === 'M'
+                                  ? { backgroundColor: piketBadge.bgColor, color: piketBadge.textColor }
+                                  : undefined
+                              }
+                              className={`inline-flex h-6 min-w-8 items-center justify-center rounded px-1 font-mono text-[11px] font-bold ${
                                 schedCode === 'L'
                                   ? 'bg-[#F03E3E] text-white'
                                   : schedCode === 'M'
-                                    ? 'bg-[#4A86E8] text-white'
+                                    ? ''
                                     : schedCode === 'C'
                                       ? 'bg-amber-500 text-white'
                                       : schedCode === 'S'
@@ -1265,7 +1273,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                                           : 'border border-slate-200 bg-slate-50 text-slate-700'
                               }`}
                             >
-                              {schedCode || 'Reg'}
+                              {schedCode === 'M' ? piketBadge.symbol : (schedCode || 'Reg')}
                             </span>
                           </td>
                           <td className="px-3 py-2">
@@ -2434,6 +2442,52 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           {isOvernight ? ' · +1h' : ''}
                         </span>
                       </div>
+                      {row.key === 'piket' && (
+                        <div className="flex w-full flex-wrap items-center gap-3 border-t border-slate-200/80 pt-2">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                            <span>Simbol</span>
+                            <input
+                              type="text"
+                              maxLength={4}
+                              disabled={!canEdit}
+                              value={slot.symbol ?? 'M'}
+                              onChange={(e) =>
+                                setWorkHourDraft((prev) => ({
+                                  ...prev,
+                                  piket: { ...prev.piket, symbol: e.target.value },
+                                }))
+                              }
+                              aria-label="Simbol tanda piket"
+                              className="h-7 w-16 rounded-md border border-slate-200 bg-white px-2 text-center font-mono text-xs font-bold text-slate-900 focus:border-[#163A6C] focus:outline-none disabled:bg-slate-100"
+                            />
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                            <span>Warna</span>
+                            <input
+                              type="color"
+                              disabled={!canEdit}
+                              value={normalizeHexColor(slot.color)}
+                              onChange={(e) =>
+                                setWorkHourDraft((prev) => ({
+                                  ...prev,
+                                  piket: { ...prev.piket, color: e.target.value.toUpperCase() },
+                                }))
+                              }
+                              aria-label="Warna tanda piket"
+                              className="h-7 w-10 cursor-pointer rounded-md border border-slate-200 bg-white p-0.5 disabled:opacity-50"
+                            />
+                          </label>
+                          <span
+                            className="inline-flex h-6 min-w-8 items-center justify-center rounded px-1.5 font-mono text-[11px] font-bold"
+                            style={{
+                              backgroundColor: resolvePiketBadge(workHourDraft).bgColor,
+                              color: resolvePiketBadge(workHourDraft).textColor,
+                            }}
+                          >
+                            {resolvePiketBadge(workHourDraft).symbol}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

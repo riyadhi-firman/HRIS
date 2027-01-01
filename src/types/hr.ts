@@ -144,6 +144,8 @@ export interface WorkHourSlot {
   label?: string; // custom display name
   start: string; // HH:mm
   end: string; // HH:mm
+  symbol?: string; // custom badge symbol (e.g., M, P, PKT)
+  color?: string; // custom badge hex color (e.g., #4A86E8)
 }
 
 export interface WorkHourSettings {

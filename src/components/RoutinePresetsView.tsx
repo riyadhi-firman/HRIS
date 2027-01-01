@@ -16,12 +16,15 @@ import {
   ShiftRosterPreset,
   ShiftRosterPresetMode,
   TaskRoutinePreset,
+  WorkHourSettings,
   WorkTaskPriority,
 } from '../types';
+import { resolvePiketBadge } from '../utils/attendance';
 
 interface RoutinePresetsViewProps {
   shiftPresets: ShiftRosterPreset[];
   taskPresets: TaskRoutinePreset[];
+  workHourSettings?: WorkHourSettings;
   onAddShiftPreset: (preset: Omit<ShiftRosterPreset, 'id'>) => void;
   onUpdateShiftPreset: (preset: ShiftRosterPreset) => void;
   onDeleteShiftPreset: (id: string) => void;
@@ -90,6 +93,7 @@ const PRIORITY_STYLE: Record<WorkTaskPriority, string> = {
 export const RoutinePresetsView: React.FC<RoutinePresetsViewProps> = ({
   shiftPresets,
   taskPresets,
+  workHourSettings,
   onAddShiftPreset,
   onUpdateShiftPreset,
   onDeleteShiftPreset,
@@ -98,6 +102,7 @@ export const RoutinePresetsView: React.FC<RoutinePresetsViewProps> = ({
   onDeleteTaskPreset,
   onRestoreDefaults,
 }) => {
+  const piketBadge = useMemo(() => resolvePiketBadge(workHourSettings), [workHourSettings]);
   const [tab, setTab] = useState<'shift' | 'task'>('shift');
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('all');
@@ -432,19 +437,33 @@ export const RoutinePresetsView: React.FC<RoutinePresetsViewProps> = ({
                         </p>
                         {p.mode === 'sequence' ? (
                           <div className="flex flex-wrap gap-1">
-                            {p.sequence.map((code, i) => (
-                              <span
-                                key={`${p.id}-${i}`}
-                                className={`inline-flex h-5 w-5 items-center justify-center rounded border font-mono text-[10px] font-bold ${sequenceChipClass(code)}`}
-                              >
-                                {code || '·'}
-                              </span>
-                            ))}
+                            {p.sequence.map((code, i) => {
+                              const isPiket = code === 'M';
+                              return (
+                                <span
+                                  key={`${p.id}-${i}`}
+                                  style={
+                                    isPiket
+                                      ? {
+                                          backgroundColor: piketBadge.bgColor,
+                                          color: piketBadge.textColor,
+                                          borderColor: piketBadge.bgColor,
+                                        }
+                                      : undefined
+                                  }
+                                  className={`inline-flex h-5 min-w-5 items-center justify-center rounded border px-0.5 font-mono text-[10px] font-bold ${
+                                    isPiket ? '' : sequenceChipClass(code)
+                                  }`}
+                                >
+                                  {isPiket ? piketBadge.symbol : (code || '·')}
+                                </span>
+                              );
+                            })}
                           </div>
                         ) : (
                           <span className="text-[11px] text-slate-600">
                             {p.mode === 'weekday-piket'
-                              ? 'Sen–Jum: 1 · Sab/Min: Piket M bergiliran'
+                              ? `Sen–Jum: 1 · Sab/Min: ${piketBadge.label} ${piketBadge.symbol} bergiliran`
                               : 'Sen–Jum: 1 · Sab/Min: L'}
                           </span>
                         )}
@@ -656,14 +675,28 @@ export const RoutinePresetsView: React.FC<RoutinePresetsViewProps> = ({
                   </label>
                   {parsedSeqPreview.length > 0 && (
                     <div className="mt-2 flex flex-wrap items-center gap-1">
-                      {parsedSeqPreview.map((code, i) => (
-                        <span
-                          key={i}
-                          className={`inline-flex h-5 w-5 items-center justify-center rounded border font-mono text-[10px] font-bold ${sequenceChipClass(code)}`}
-                        >
-                          {code || '·'}
-                        </span>
-                      ))}
+                      {parsedSeqPreview.map((code, i) => {
+                        const isPiket = code === 'M';
+                        return (
+                          <span
+                            key={i}
+                            style={
+                              isPiket
+                                ? {
+                                    backgroundColor: piketBadge.bgColor,
+                                    color: piketBadge.textColor,
+                                    borderColor: piketBadge.bgColor,
+                                  }
+                                : undefined
+                            }
+                            className={`inline-flex h-5 min-w-5 items-center justify-center rounded border px-0.5 font-mono text-[10px] font-bold ${
+                              isPiket ? '' : sequenceChipClass(code)
+                            }`}
+                          >
+                            {isPiket ? piketBadge.symbol : (code || '·')}
+                          </span>
+                        );
+                      })}
                       <span className="ml-1 text-[11px] text-slate-500">
                         ({parsedSeqPreview.length} hari/siklus)
                       </span>

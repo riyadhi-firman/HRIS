@@ -2652,19 +2652,33 @@ export default function App() {
   };
 
   const handleUpdateWorkHourSettings = (workHourSettings: WorkHourSettings) => {
-    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit')) {
-      showToast('Akses ditolak: Anda tidak memiliki izin mengubah pengaturan jam kerja.');
+    const canEditAbsensi = hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit');
+    const canEditJadwal = hasPermission(state.rolePermissions, accessProfile.role, 'jadwal', 'edit');
+    if (!canEditAbsensi && !canEditJadwal && accessProfile.role !== 'Admin') {
+      showToast('Akses ditolak: Anda tidak memiliki izin mengubah pengaturan jam kerja & piket.');
       return;
     }
     const defaults = cloneDefaultWorkHourSettings();
-    const cleanSlot = (slot: WorkHourSettings['reguler'] | undefined, fallback: WorkHourSettings['reguler']) => ({
-      label:
-        typeof slot?.label === 'string' && slot.label.trim()
-          ? slot.label.trim().slice(0, 40)
-          : fallback.label,
-      start: slot?.start && /^\d{2}:\d{2}$/.test(slot.start) ? slot.start : fallback.start,
-      end: slot?.end && /^\d{2}:\d{2}$/.test(slot.end) ? slot.end : fallback.end,
-    });
+    const cleanSlot = (slot: WorkHourSettings['reguler'] | undefined, fallback: WorkHourSettings['reguler']) => {
+      const symbol =
+        typeof slot?.symbol === 'string' && slot.symbol.trim()
+          ? slot.symbol.trim().slice(0, 4)
+          : fallback.symbol;
+      const color =
+        typeof slot?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(slot.color.trim())
+          ? slot.color.trim().toUpperCase()
+          : fallback.color;
+      return {
+        label:
+          typeof slot?.label === 'string' && slot.label.trim()
+            ? slot.label.trim().slice(0, 40)
+            : fallback.label,
+        start: slot?.start && /^\d{2}:\d{2}$/.test(slot.start) ? slot.start : fallback.start,
+        end: slot?.end && /^\d{2}:\d{2}$/.test(slot.end) ? slot.end : fallback.end,
+        ...(symbol !== undefined ? { symbol } : {}),
+        ...(color !== undefined ? { color } : {}),
+      };
+    };
     const tol = Number(workHourSettings.lateToleranceMinutes);
     const normalized: WorkHourSettings = {
       lateToleranceMinutes: Number.isFinite(tol) ? Math.max(0, Math.min(120, Math.round(tol))) : defaults.lateToleranceMinutes,
@@ -2674,13 +2688,14 @@ export default function App() {
       shift3: cleanSlot(workHourSettings.shift3, defaults.shift3),
       piket: cleanSlot(workHourSettings.piket, defaults.piket),
     };
-    const summary = `${normalized.reguler.label} ${normalized.reguler.start}–${normalized.reguler.end}, ${normalized.shift1.label} ${normalized.shift1.start}–${normalized.shift1.end}, ${normalized.shift2.label} ${normalized.shift2.start}–${normalized.shift2.end}, ${normalized.shift3.label} ${normalized.shift3.start}–${normalized.shift3.end}, ${normalized.piket.label} ${normalized.piket.start}–${normalized.piket.end}, Toleransi ${normalized.lateToleranceMinutes} menit`;
+    const piketTag = `${normalized.piket.symbol ?? 'M'} ${normalized.piket.color ?? '#4A86E8'}`;
+    const summary = `${normalized.reguler.label} ${normalized.reguler.start}–${normalized.reguler.end}, ${normalized.shift1.label} ${normalized.shift1.start}–${normalized.shift1.end}, ${normalized.shift2.label} ${normalized.shift2.start}–${normalized.shift2.end}, ${normalized.shift3.label} ${normalized.shift3.start}–${normalized.shift3.end}, ${normalized.piket.label} [${piketTag}] ${normalized.piket.start}–${normalized.piket.end}, Toleransi ${normalized.lateToleranceMinutes} menit`;
     setState((prev) => ({
       ...prev,
       workHourSettings: normalized,
-      auditLogs: appendAudit(prev, 'Absensi', 'Ubah Nama & Jam Kerja Shift', summary),
+      auditLogs: appendAudit(prev, 'Absensi', 'Ubah Nama, Jam Kerja & Tanda Piket', summary),
     }));
-    showToast('Pengaturan nama & jam kerja shift disimpan.');
+    showToast('Pengaturan jam kerja & tanda piket disimpan.');
   };
 
   const handleImportAttendanceRecords = (records: AttendanceRecord[], summary: string) => {
@@ -6362,6 +6377,7 @@ export default function App() {
               <RoutinePresetsView
                 shiftPresets={state.shiftRosterPresets}
                 taskPresets={state.taskRoutinePresets}
+                workHourSettings={state.workHourSettings}
                 onAddShiftPreset={guardAction(
                   'preset',
                   'create',
@@ -6768,6 +6784,7 @@ export default function App() {
         }}
         onUpdateCompany={handleUpdateCompany}
         onUpdateAppPreferences={handleUpdateAppPreferences}
+        onUpdateWorkHourSettings={handleUpdateWorkHourSettings}
         onUpdateTelegramSettings={(next) => {
           setState((prev) => ({
             ...prev,

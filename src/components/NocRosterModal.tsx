@@ -14,7 +14,9 @@ import {
   ScheduleMap,
   ShiftCode,
   ShiftRosterPreset,
+  WorkHourSettings,
 } from '../types';
+import { resolvePiketBadge } from '../utils/attendance';
 import { formatMonthKey, getMonthDays, MONTH_NAMES_TITLE_ID } from '../utils/date';
 import {
   formatDivisionOptionLabel,
@@ -78,6 +80,7 @@ interface NocRosterModalProps {
   schedules: ScheduleMap;
   holidays: Holiday[];
   shiftPresets: ShiftRosterPreset[];
+  workHourSettings?: WorkHourSettings;
   onClose: () => void;
   onApplyBatch: (updates: BatchScheduleCellUpdate[], summary: string) => void;
   onQuickCreateNocDivision: () => void;
@@ -116,11 +119,13 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
   schedules,
   holidays,
   shiftPresets,
+  workHourSettings,
   onClose,
   onApplyBatch,
   onQuickCreateNocDivision,
   onQuickCreateMsEosDivision,
 }) => {
+  const piketBadge = useMemo(() => resolvePiketBadge(workHourSettings), [workHourSettings]);
   const treeDivisions = useMemo(() => getTreeOrderedDivisions(divisions), [divisions]);
 
   const groups = useMemo(() => {
@@ -359,8 +364,8 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
 
     if (activeCoverageMode === 'weekend-piket') {
       return gapDays === 0
-        ? { ok: true, text: 'Piket akhir pekan terisi semua (M)' }
-        : { ok: false, text: `${gapDays} hari akhir pekan belum ada piket (M)` };
+        ? { ok: true, text: `Piket akhir pekan terisi semua (${piketBadge.symbol})` }
+        : { ok: false, text: `${gapDays} hari akhir pekan belum ada piket (${piketBadge.symbol})` };
     }
     if (activeCoverageMode === '2shift') {
       return gapDays === 0
@@ -513,7 +518,7 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
                   onChange={(e) => setMarkHolidayAsPiket(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-300 text-[#163A6C] focus:ring-[#163A6C]"
                 />
-                Tandai shift hari libur nasional sbg Piket (M)
+                Tandai shift hari libur nasional sbg {piketBadge.label} ({piketBadge.symbol})
               </label>
             </div>
           </div>
@@ -711,12 +716,24 @@ export const NocRosterModal: React.FC<NocRosterModalProps> = ({
                           )}
                           {previewDays.map((d) => {
                             const code = generatedData.previewMap[emp.id]?.[d.day] ?? '';
+                            const isPiket = code === 'M';
                             return (
                               <td
                                 key={d.day}
-                                className={`border px-0.5 py-1 text-center font-mono font-bold ${shiftCellTone(code)}`}
+                                style={
+                                  isPiket
+                                    ? {
+                                        backgroundColor: piketBadge.bgColor,
+                                        color: piketBadge.textColor,
+                                        borderColor: piketBadge.bgColor,
+                                      }
+                                    : undefined
+                                }
+                                className={`border px-0.5 py-1 text-center font-mono font-bold ${
+                                  isPiket ? '' : shiftCellTone(code)
+                                }`}
                               >
-                                {code || '·'}
+                                {isPiket ? piketBadge.symbol : (code || '·')}
                               </td>
                             );
                           })}

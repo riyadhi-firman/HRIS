@@ -93,10 +93,20 @@ function normalizeWorkHourSlot(raw: unknown, fallback: WorkHourSlot): WorkHourSl
     typeof obj.label === 'string' && obj.label.trim()
       ? obj.label.trim().slice(0, 40)
       : fallback.label;
+  const symbol =
+    typeof obj.symbol === 'string' && obj.symbol.trim()
+      ? obj.symbol.trim().slice(0, 4)
+      : fallback.symbol;
+  const color =
+    typeof obj.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.color.trim())
+      ? obj.color.trim().toUpperCase()
+      : fallback.color;
   return {
     label,
     start: isHHMM(obj.start) ? obj.start : fallback.start,
     end: isHHMM(obj.end) ? obj.end : fallback.end,
+    ...(symbol !== undefined ? { symbol } : {}),
+    ...(color !== undefined ? { color } : {}),
   };
 }
 

@@ -19,5 +19,6 @@ export {
 export { CompanyProfileTab } from './settings/CompanyProfileTab';
 export { DocumentSpkTab } from './settings/DocumentSpkTab';
 export { AppPreferencesTab } from './settings/AppPreferencesTab';
+export { PiketBadgeTab } from './settings/PiketBadgeTab';
 export { BackupDataTab } from './settings/BackupDataTab';
 

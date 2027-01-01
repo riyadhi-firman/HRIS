@@ -80,6 +80,101 @@ export function getShiftDisplayName(
   return resolveShiftHours(schedCode, settings)?.name ?? 'Reguler';
 }
 
+export const DEFAULT_PIKET_SYMBOL = 'M';
+export const DEFAULT_PIKET_COLOR = '#4A86E8';
+
+export const PIKET_COLOR_PRESETS: Array<{ label: string; hex: string }> = [
+  { label: 'Biru', hex: '#4A86E8' },
+  { label: 'Emerald', hex: '#10B981' },
+  { label: 'Teal', hex: '#0D9488' },
+  { label: 'Oranye', hex: '#F97316' },
+  { label: 'Amber', hex: '#D97706' },
+  { label: 'Ungu', hex: '#7C3AED' },
+  { label: 'Pink', hex: '#E11D48' },
+  { label: 'Slate', hex: '#334155' },
+];
+
+export function normalizePiketSymbol(raw?: string): string {
+  if (typeof raw !== 'string') return DEFAULT_PIKET_SYMBOL;
+  const cleaned = raw.trim().slice(0, 4);
+  return cleaned || DEFAULT_PIKET_SYMBOL;
+}
+
+export function normalizeHexColor(raw?: string, fallback = DEFAULT_PIKET_COLOR): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return fallback.toUpperCase();
+}
+
+export function hexToRgbTuple(hex: string): [number, number, number] {
+  const safe = normalizeHexColor(hex);
+  const num = parseInt(safe.slice(1), 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+export function getReadableTextColor(hex: string): '#FFFFFF' | '#0F172A' {
+  const [r, g, b] = hexToRgbTuple(hex);
+  const toLinear = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return lum > 0.45 ? '#0F172A' : '#FFFFFF';
+}
+
+export function mixRgbWithWhite(
+  rgb: [number, number, number],
+  whiteRatio: number,
+): [number, number, number] {
+  const t = Math.max(0, Math.min(1, whiteRatio));
+  return [
+    Math.round(rgb[0] * (1 - t) + 255 * t),
+    Math.round(rgb[1] * (1 - t) + 255 * t),
+    Math.round(rgb[2] * (1 - t) + 255 * t),
+  ];
+}
+
+export interface PiketBadgeMeta {
+  symbol: string;
+  label: string;
+  bgColor: string;
+  textColor: '#FFFFFF' | '#0F172A';
+  rgb: [number, number, number];
+  textRgb: [number, number, number];
+  tintRgb: [number, number, number];
+  tintHex: string;
+}
+
+export function resolvePiketBadge(settings?: WorkHourSettings): PiketBadgeMeta {
+  const symbol = normalizePiketSymbol(settings?.piket?.symbol);
+  const label =
+    typeof settings?.piket?.label === 'string' && settings.piket.label.trim()
+      ? settings.piket.label.trim()
+      : 'Piket';
+  const bgColor = normalizeHexColor(settings?.piket?.color, DEFAULT_PIKET_COLOR);
+  const textColor = getReadableTextColor(bgColor);
+  const rgb = hexToRgbTuple(bgColor);
+  const textRgb: [number, number, number] =
+    textColor === '#FFFFFF' ? [255, 255, 255] : [15, 23, 42];
+  const tintRgb = mixRgbWithWhite(rgb, 0.88);
+  const tintHex = `#${tintRgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+  return {
+    symbol,
+    label,
+    bgColor,
+    textColor,
+    rgb,
+    textRgb,
+    tintRgb,
+    tintHex,
+  };
+}
+
 export function parseTimeToMinutes(hhmm: string): number | null {
   if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
   const [h, m] = hhmm.split(':').map(Number);

@@ -61,6 +61,7 @@ import {
   getAllowedGeofenceLocations,
   getShiftDisplayName,
   isSafeImageDataUrl,
+  resolvePiketBadge,
   resolveShiftHours,
 } from '../utils/attendance';
 import { computeMonthlyPayroll, formatRupiah } from '../utils/payroll';
@@ -788,7 +789,18 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                     {d.dateNum}
                   </span>
                   <span
-                    className={`mt-1.5 max-w-full truncate rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.tone}`}
+                    style={
+                      d.code === 'M'
+                        ? {
+                            backgroundColor: resolvePiketBadge(workHourSettings).bgColor,
+                            color: resolvePiketBadge(workHourSettings).textColor,
+                            borderColor: resolvePiketBadge(workHourSettings).bgColor,
+                          }
+                        : undefined
+                    }
+                    className={`mt-1.5 max-w-full truncate rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                      d.code === 'M' ? '' : meta.tone
+                    }`}
                   >
                     {displayName}
                   </span>
@@ -1343,7 +1355,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                 <span className="font-mono font-semibold">{myPayslip.overtimeHours} jam</span>
               </div>
               <div className="flex justify-between text-slate-600">
-                <span>Piket Libur (M)</span>
+                <span>{resolvePiketBadge(workHourSettings).label} ({resolvePiketBadge(workHourSettings).symbol})</span>
                 <span className="font-mono font-semibold">{myPayslip.holidayDutyDays} hari</span>
               </div>
             </div>

@@ -21,7 +21,7 @@ import {
   MONTH_NAMES_ID,
   MONTH_NAMES_TITLE_ID,
 } from './date';
-import { getShiftDisplayName, resolveShiftHours } from './attendance';
+import { getShiftDisplayName, PiketBadgeMeta, resolvePiketBadge, resolveShiftHours } from './attendance';
 import { formatRupiah } from './payroll';
 
 const NAVY: [number, number, number] = [22, 58, 108];
@@ -58,9 +58,14 @@ function sanitizeFilenamePart(text: string): string {
 function getShiftColors(
   code: ShiftCode,
   isHoliday: boolean,
+  piketBadge?: PiketBadgeMeta,
 ): { bg: [number, number, number]; fg: [number, number, number]; bold?: boolean } {
   if (code === 'L') return { bg: RED_CELL, fg: WHITE, bold: true };
-  if (code === 'M') return { bg: BLUE_CELL, fg: WHITE, bold: true };
+  if (code === 'M') {
+    return piketBadge
+      ? { bg: piketBadge.rgb, fg: piketBadge.textRgb, bold: true }
+      : { bg: BLUE_CELL, fg: WHITE, bold: true };
+  }
   if (code === 'C') return { bg: AMBER_CELL, fg: WHITE, bold: true };
   if (code === 'S') return { bg: VIOLET_CELL, fg: WHITE, bold: true };
   if (code === 'I') return { bg: TEAL_CELL, fg: WHITE, bold: true };
@@ -160,10 +165,12 @@ export function exportScheduleMatrixPdf({
     });
   }
 
+  const piketBadge = resolvePiketBadge(workHourSettings);
+
   if (showSummary) {
     headRow1.push(
       { content: 'L', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [254, 242, 242], textColor: [185, 28, 28] } },
-      { content: 'M', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [239, 246, 255], textColor: [29, 78, 216] } },
+      { content: piketBadge.symbol, rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: piketBadge.tintRgb, textColor: piketBadge.rgb } },
       { content: '1/2/3', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: SLATE_BG, textColor: BLACK, fontSize: 5.5 } },
       { content: 'CSI', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [255, 251, 235], textColor: [146, 64, 14] } },
       { content: 'KRJ', rowSpan: 2, styles: { halign: 'center', valign: 'middle', fillColor: [236, 253, 245], textColor: [6, 95, 70] } },
@@ -201,9 +208,9 @@ export function exportScheduleMatrixPdf({
       else if (code === 'M') countM++;
       else if (code === '1' || code === '2' || code === '3') countShift++;
       else if (code === 'C' || code === 'S' || code === 'I') countCSI++;
-      const colors = getShiftColors(code, holidayMap.has(d.dateISO));
+      const colors = getShiftColors(code, holidayMap.has(d.dateISO), piketBadge);
       row.push({
-        content: code,
+        content: code === 'M' ? piketBadge.symbol : code,
         styles: {
           halign: 'center',
           fillColor: colors.bg,
@@ -217,7 +224,7 @@ export function exportScheduleMatrixPdf({
       const countWork = monthDays.length - countL - countCSI;
       row.push(
         { content: String(countL), styles: { halign: 'center', fillColor: [254, 242, 242], textColor: [185, 28, 28], fontStyle: 'bold' } },
-        { content: String(countM), styles: { halign: 'center', fillColor: [239, 246, 255], textColor: [29, 78, 216], fontStyle: 'bold' } },
+        { content: String(countM), styles: { halign: 'center', fillColor: piketBadge.tintRgb, textColor: piketBadge.rgb, fontStyle: 'bold' } },
         { content: String(countShift), styles: { halign: 'center', fillColor: SLATE_BG, textColor: BLACK } },
         { content: String(countCSI), styles: { halign: 'center', fillColor: [255, 251, 235], textColor: [146, 64, 14] } },
         { content: String(countWork), styles: { halign: 'center', fillColor: [236, 253, 245], textColor: [6, 95, 70], fontStyle: 'bold' } },
@@ -303,7 +310,7 @@ export function exportScheduleMatrixPdf({
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.8);
   doc.setTextColor(...BLACK);
-  const legendText = `Keterangan:  Kosong = ${reg}   |   1 = ${s1}   |   2 = ${s2}   |   3 = ${s3}   |   M = ${pkt}   |   L = Libur   |   C = Cuti   |   S = Sakit   |   I = Izin`;
+  const legendText = `Keterangan:  Kosong = ${reg}   |   1 = ${s1}   |   2 = ${s2}   |   3 = ${s3}   |   ${piketBadge.symbol} = ${pkt}   |   L = Libur   |   C = Cuti   |   S = Sakit   |   I = Izin`;
   doc.text(legendText, marginX, y, { maxWidth: usableWidth });
 
   const monthHolidays = monthDays

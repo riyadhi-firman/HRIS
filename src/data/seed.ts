@@ -35,7 +35,7 @@ export const DEFAULT_WORK_HOUR_SETTINGS: WorkHourSettings = {
   shift1: { label: 'Shift 1', start: '08:00', end: '17:00' },
   shift2: { label: 'Shift 2', start: '14:00', end: '22:00' },
   shift3: { label: 'Shift 3', start: '22:00', end: '06:00' },
-  piket: { label: 'Piket', start: '08:00', end: '17:00' },
+  piket: { label: 'Piket', start: '08:00', end: '17:00', symbol: 'M', color: '#4A86E8' },
 };
 
 export function cloneDefaultWorkHourSettings(): WorkHourSettings {
