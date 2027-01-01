@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   CalendarDays,
+  Download,
   Eye,
   EyeOff,
   Loader2,
@@ -409,6 +410,28 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 ? 'Setelah masuk, Anda dapat menambah akun Supervisor atau Karyawan di menu Hak Akses (RBAC) → Akun User.'
                 : 'Butuh akun baru atau lupa kata sandi? Hubungi Administrator untuk mengatur di menu Hak Akses (RBAC) → Akun User.'}
             </p>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3 text-center">
+            <p className="text-xs font-bold text-slate-700">Unduh Aplikasi Android (NetKerja)</p>
+            <div className="mt-2 flex flex-wrap justify-center gap-2">
+              <a
+                href="/downloads/netkerja-android-arm64.apk"
+                download
+                className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#163A6C] px-3 text-xs font-bold text-white no-underline hover:bg-[#0F2A50]"
+              >
+                <Download className="h-4 w-4" />
+                Android ARM64 (64-bit)
+              </a>
+              <a
+                href="/downloads/netkerja-android-arm32.apk"
+                download
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 no-underline hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4" />
+                Android ARM32 (32-bit)
+              </a>
+            </div>
           </div>
 
           <p className="mt-4 text-center text-[11px] text-slate-400 lg:hidden">
