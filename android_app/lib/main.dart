@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api.dart';
 import 'core/background.dart';
 import 'core/repo.dart';
@@ -94,26 +95,54 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+  bool _updateDialogOpen = false;
 
-  static const _localVersionCode = 4;
+  /// Harus sama dengan versionCode di pubspec.yaml (`version: X.Y.Z+N` → N).
+  static const _localVersionCode = 5;
 
   @override
   void initState() {
     super.initState();
+    // Cek saat init, lalu setiap Repo selesai refresh (appVersion baru terisi setelah refresh).
+    Repo.I.addListener(_onRepoChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
   }
 
+  @override
+  void dispose() {
+    Repo.I.removeListener(_onRepoChanged);
+    super.dispose();
+  }
+
+  void _onRepoChanged() {
+    if (!_updateDialogOpen) _checkUpdate();
+  }
+
   Future<void> _checkUpdate() async {
+    if (!mounted || _updateDialogOpen) return;
     final v = Repo.I.appVersion;
     final remote = (v['versionCode'] as num?)?.toInt() ?? 0;
-    if (remote <= _localVersionCode || !mounted) return;
-    showDialog<void>(
+    if (remote <= _localVersionCode) return;
+    // Jangan tampilkan berulang untuk versi yang sama bila user pilih "Nanti".
+    final prefs = await SharedPreferences.getInstance();
+    final dismissed = prefs.getInt('nk_update_dismissed') ?? 0;
+    if (dismissed >= remote) return;
+    if (!mounted) return;
+    _updateDialogOpen = true;
+    await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Versi baru tersedia'),
         content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: https://office.mmd.net.id${v['apkUrl'] ?? ''}'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Nanti')),
+          TextButton(
+            onPressed: () async {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setInt('nk_update_dismissed', remote);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('Nanti'),
+          ),
           FilledButton(
             onPressed: () {
               Navigator.of(ctx).pop();
@@ -126,6 +155,7 @@ class _MainShellState extends State<MainShell> {
         ],
       ),
     );
+    _updateDialogOpen = false;
   }
 
   @override
