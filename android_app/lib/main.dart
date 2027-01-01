@@ -98,7 +98,7 @@ class _MainShellState extends State<MainShell> {
   bool _updateDialogOpen = false;
 
   /// Harus sama dengan versionCode di pubspec.yaml (`version: X.Y.Z+N` → N).
-  static const _localVersionCode = 5;
+  static const _localVersionCode = 6;
 
   @override
   void initState() {
