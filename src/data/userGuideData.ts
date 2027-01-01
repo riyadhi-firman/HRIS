@@ -107,6 +107,11 @@ export const ROLE_QUICK_STARTS: RoleQuickStart[] = [
     tagline: 'Akses mandiri harian untuk absensi, jadwal shift, pengajuan cuti/lembur, dan tugas lapangan.',
     checklist: [
       {
+        title: 'Lengkapi Foto Selfie & Data Profil',
+        desc: 'Saat login pertama, lengkapi foto selfie, KTP, kontak, alamat, dan kontak darurat agar dapat mengakses portal.',
+        pageId: 'portal',
+      },
+      {
         title: 'Absen Check-In & Check-Out',
         desc: 'Lakukan absensi harian langsung dari Portal Karyawan dengan kamera & GPS aktif.',
         pageId: 'portal',
@@ -158,13 +163,14 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     id: 'portal',
     group: 'Utama',
     title: 'Portal Karyawan Mandiri',
-    summary: 'Halaman self-service bagi karyawan untuk absen harian dengan GPS & kamera, melihat jadwal shift, daftar tugas, alat pinjaman, dan pengajuan.',
+    summary: 'Halaman self-service bagi karyawan untuk melengkapi profil & foto selfie, absen harian dengan GPS & kamera, melihat jadwal shift, daftar tugas, alat pinjaman, dan pengajuan.',
     roles: ['Admin', 'Supervisor', 'Karyawan'],
     steps: [
+      'Saat login pertama akun Karyawan, lengkapi foto selfie dan data pribadi wajib (HP, email, KTP, tanggal lahir, jenis kelamin, alamat, kontak darurat).',
       'Izinkan akses lokasi (GPS) dan kamera pada browser sebelum melakukan check-in/out.',
       'Pastikan lokasi berada dalam radius kantor/site yang telah ditentukan di pengaturan Geofence.',
       'Pantau ringkasan saldo cuti, tugas aktif, serta pengumuman terbaru dari manajemen.',
-      'Gunakan tombol pintas pengajuan untuk cuti, lembur, tukar shift, atau koreksi absensi.',
+      'Gunakan tombol Ubah Profil kapan saja untuk memperbarui foto selfie, alamat, kontak darurat, atau rekening payroll.',
     ],
     tips: [
       'Jika lupa absen atau kendala sinyal, ajukan Koreksi Absensi agar diverifikasi atasan.',
@@ -256,16 +262,17 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     id: 'laporan',
     group: 'Operasional',
     title: 'Laporan & Analisis Komparatif',
-    summary: 'Rekapitulasi menyeluruh performa pekerjaan, beban tim, pemakaian material, serta analisis komparatif tiket SLA & Preventive Maintenance per divisi.',
+    summary: 'Rekapitulasi performa pekerjaan, beban tim, pemakaian material, analisis komparatif tiket SLA & PM per divisi, serta grafik tren absensi & tingkat kedisiplinan per divisi.',
     roles: ['Admin', 'Supervisor'],
     steps: [
       'Pilih mode periode (Per Bulan atau Semua Periode) untuk menyaring seluruh metrik dan grafik.',
       'Tinjau rekap per status, divisi, pelanggan, beban kerja karyawan, dan pemakaian material.',
-      'Gulir ke bagian Analisis Komparatif Tiket SLA & PM per Divisi untuk membandingkan kepatuhan SLA, MTTR, PM selesai, dan skor komposit.',
-      'Gunakan Export Excel (.xlsx) untuk seluruh sheet sekaligus atau Export PDF SLA & PM untuk laporan khusus.',
+      'Periksa bagian Analisis Komparatif Tiket SLA & PM per Divisi (kepatuhan SLA, MTTR, PM selesai, dan skor komposit).',
+      'Gulir ke bagian Analisis Tren Absensi & Tingkat Kedisiplinan per Divisi untuk melihat tren harian/bulanan (mode Komposisi atau Tren %) serta peringkat skor disiplin.',
+      'Gunakan Export Excel (.xlsx) untuk seluruh sheet termasuk SLA & PM per Divisi, Absensi & Disiplin, serta Tren Absensi — atau Export PDF pada masing-masing bagian analisis.',
     ],
     tips: [
-      'Di grafik volume/MTTR, gunakan tombol toggle Volume vs MTTR vs Target untuk melihat kecepatan pemulihan tiap divisi.',
+      'Di grafik SLA/PM, gunakan tombol Volume vs MTTR vs Target; di grafik absensi, beralih antara Komposisi & Tren % atau Tingkat % & Status.',
     ],
   },
   {
@@ -527,15 +534,16 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     id: 'karyawan',
     group: 'SDM & Organisasi',
     title: 'Data Karyawan',
-    summary: 'Direktori lengkap data personel, NIK, penempatan divisi, jabatan, status aktif, tanggal kontrak, dan kuota cuti tahunan.',
+    summary: 'Direktori lengkap data personel, NIK, foto selfie profil, indikator kelengkapan data, divisi, jabatan, status aktif, tanggal kontrak, dan kuota cuti tahunan.',
     roles: ['Admin'],
     steps: [
       'Tambahkan atau impor data karyawan lengkap dengan NIK dan divisi.',
       'Isi tanggal berakhir PKWT agar muncul pengingat otomatis 30 hari sebelum habis.',
       'Tetapkan kuota cuti tahunan agar saldo cuti terhitung akurat.',
+      'Pantau indikator titik hijau (profil & selfie lengkap) atau kuning (belum dilengkapi karyawan) di samping nama karyawan.',
     ],
     tips: [
-      'Pastikan akun login di menu Hak Akses (RBAC) tertaut ke profil karyawan terkait.',
+      'Pastikan akun login di menu Hak Akses (RBAC) tertaut ke profil karyawan terkait agar alur lengkapi profil otomatis berjalan.',
     ],
   },
   {
@@ -708,6 +716,16 @@ export const GUIDE_FAQS: GuideFaqItem[] = [
     category: 'Absensi & HR',
     q: 'Bagaimana cara mengunduh rekap absensi bulanan dalam bentuk PDF rapi?',
     a: 'Buka menu Absensi → pilih tab Rekap Bulanan → atur bulan & divisi → klik tombol Export PDF. Dokumen akan berisi kartu KPI, tabel lengkap, ringkasan per divisi (jika lebih dari satu), dan kolom tanda tangan.',
+  },
+  {
+    category: 'Absensi & HR',
+    q: 'Mengapa akun Karyawan diminta melengkapi foto selfie & data pribadi saat login?',
+    a: 'Untuk memastikan validitas identitas dan kontak darurat, akun Karyawan yang terhubung ke data karyawan wajib melengkapi foto selfie (kamera langsung atau unggah), no. HP, email, no. KTP, tanggal lahir, jenis kelamin, alamat, dan kontak darurat sebelum mengakses portal. Data rekening bank bersifat opsional dan seluruh data dapat diperbarui lagi lewat tombol Ubah Profil.',
+  },
+  {
+    category: 'Absensi & HR',
+    q: 'Bagaimana cara menghitung Skor Disiplin di Laporan Tren Absensi per Divisi?',
+    a: 'Skor Disiplin (0–100) dihitung dari hari kerja wajib: Hadir tepat waktu bernilai 100 poin, Terlambat 70 poin, dan Alpha 0 poin. Hari Sakit, Izin, Cuti, dan Libur tidak mengurangi skor.',
   },
   {
     category: 'Operasional ISP',

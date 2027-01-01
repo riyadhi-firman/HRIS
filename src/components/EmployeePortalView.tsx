@@ -116,6 +116,7 @@ interface EmployeePortalViewProps {
     note: string,
     partialItems?: TaskToolReturnRequestItem[],
   ) => void;
+  onEditProfile?: () => void;
 }
 
 const SHIFT_LABEL: Record<ShiftCode, { text: string; tone: string }> = {
@@ -183,6 +184,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   onAddLeave,
   onAddAttendanceCorrection,
   onRequestToolReturn,
+  onEditProfile,
 }) => {
   const activeEmployees = useMemo(
     () => employees.filter((e) => e.status === 'Aktif').sort((a, b) => a.name.localeCompare(b.name)),
@@ -624,9 +626,17 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       {/* Personal Profile Banner */}
       <section className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3.5">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#163A6C] text-base font-extrabold text-white">
-            {employee.name.slice(0, 2).toUpperCase()}
-          </div>
+          {isSafeImageDataUrl(employee.photoDataUrl) ? (
+            <img
+              src={employee.photoDataUrl}
+              alt={`Foto profil ${employee.name}`}
+              className="h-12 w-12 shrink-0 rounded-full border border-slate-200 object-cover shadow-sm"
+            />
+          ) : (
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#163A6C] text-base font-extrabold text-white">
+              {employee.name.slice(0, 2).toUpperCase()}
+            </div>
+          )}
           <div className="min-w-0">
             <h2 className="truncate text-base font-extrabold text-slate-900">
               {employee.name}
@@ -642,28 +652,41 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
           </div>
         </div>
 
-        {!lockProfileSelect && (
-          <div className="flex items-center gap-2">
-            <label className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-              Profil:
-            </label>
-            <select
-              value={employee.id}
-              onChange={(e) => {
-                resetPresenceProof();
-                setCheckMsg('');
-                onSelectEmployee(e.target.value);
-              }}
-              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+        <div className="flex flex-wrap items-center gap-2">
+          {onEditProfile && (
+            <button
+              type="button"
+              onClick={onEditProfile}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#163A6C]/40 hover:bg-[#163A6C]/5 hover:text-[#163A6C] whitespace-nowrap cursor-pointer"
             >
-              {activeEmployees.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+              <UserCircle2 className="h-4 w-4" />
+              Ubah Profil
+            </button>
+          )}
+
+          {!lockProfileSelect && (
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                Profil:
+              </label>
+              <select
+                value={employee.id}
+                onChange={(e) => {
+                  resetPresenceProof();
+                  setCheckMsg('');
+                  onSelectEmployee(e.target.value);
+                }}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
+              >
+                {activeEmployees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Internal Announcements */}

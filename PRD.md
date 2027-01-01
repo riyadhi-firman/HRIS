@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD) — KelolaKerja
 
-> **Versi Dokumen:** 1.2  
+> **Versi Dokumen:** 1.3  
 > **Tanggal:** 1 Januari 2027  
 > **Status:** Aktif / Production-Ready (Local-First PWA, Tanpa Data Simulasi)  
 > **Nama Aplikasi:** KelolaKerja — Manajemen Perusahaan, SDM, Penjadwalan & Operasional ISP  
@@ -50,7 +50,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 
 ### 5.1 Utama
 - **Ringkasan (Dashboard):** KPI ringkas harian/bulanan, pengumuman internal, ringkasan jadwal, stok kritis, tugas jatuh tempo, pintasan cepat, serta **ekspor PDF Ringkasan Eksekutif Dashboard** berformat tabel rapi. Menjadi **halaman utama setelah login** (dan setelah pembuatan akun Admin pertama) bagi seluruh peran yang memiliki izin lihat `ringkasan` (Admin & Supervisor secara default).
-- **Portal Karyawan:** Self-service bagi karyawan untuk melihat jadwal shift, daftar tugas lapangan, saldo cuti, slip/ringkasan lembur, dan status pengajuan. Menjadi halaman tujuan login default bagi peran **Karyawan** yang tidak diberi izin halaman Ringkasan.
+- **Portal Karyawan:** Self-service bagi karyawan untuk melihat jadwal shift, daftar tugas lapangan, saldo cuti, slip/ringkasan lembur, dan status pengajuan. Akun berperan **Karyawan** yang terhubung ke data karyawan **wajib melengkapi profil terlebih dahulu** (foto selfie kamera langsung atau unggah foto, no. HP/WhatsApp, email, no. KTP, tanggal lahir, jenis kelamin, alamat domisili, dan kontak darurat; rekening bank opsional) sebelum masuk ke aplikasi. Setelah masuk, karyawan dapat memperbarui datanya kapan saja lewat tombol **Ubah Profil**.
 - **Pusat Persetujuan (Approval Center):** Persetujuan berjenjang terpadu untuk Cuti, Lembur, Tukar Shift, Reimbursement, Pembelian Perangkat (PR), dan Penawaran (Quotation) di atas ambang nominal, dilengkapi **animasi pulse & transisi halus** pada lencana status.
 - **Panduan Aplikasi Interaktif:** Modal panduan lengkap yang dapat diakses dari tombol **Panduan** di header atas pada seluruh halaman. Mencakup mulai cepat berbasis peran (`Admin`, `Supervisor`, `Karyawan`), panduan seluruh **32 modul** per kelompok menu dengan tombol buka langsung (terfilter izin RBAC), 4 alur kerja terpadu, kolom pencarian langsung, FAQ, dan daftar pintasan keyboard.
 - **Command Palette & Notifikasi:** Pencarian cepat lintas menu (`Ctrl+K`) dan lonceng notifikasi real-time di dalam aplikasi.
@@ -95,7 +95,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 
 ### 5.4 SDM & Organisasi
 - **Struktur & Divisi:** Hierarki divisi multi-level dengan kode warna dan dukungan subtree filter.
-- **Data Karyawan:** Master biodata, jabatan, divisi, kontrak, kontak, dan penugasan peran.
+- **Data Karyawan:** Master biodata, jabatan, divisi, kontrak, kontak, penugasan peran, serta **thumbnail foto selfie & indikator kelengkapan profil** (hijau = lengkap, kuning = belum dilengkapi karyawan).
 - **Onboarding:** Checklist onboarding/offboarding karyawan.
 - **KPI & Kontrak:** Pemantauan masa berlaku PKWT, sertifikasi teknis (MTCNA/CCNA/K3), dan skor KPI otomatis.
 - **Manajemen Cuti:** Pengajuan, saldo cuti, persetujuan otomatis terintegrasi ke jadwal kerja.
@@ -132,6 +132,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
   - `GEMINI_API_KEY` *(opsional / cadangan environment)* — lihat `.env.example`.
   - `PORT` *(opsional, default: `3000`)* — port server HTTP.
   - `DISABLE_HMR` *(opsional, default otomatis `true` di `server.ts` dev mode)* — menonaktifkan watcher & HMR WebSocket.
+- **Deployment Domain & SSL Otomatis (`install.sh`):** Script instalasi Linux VPS mendukung flag `--domain`, `--email`, `--www`, `--port`, dan `--service` untuk mengonfigurasi reverse proxy **Nginx**, menerbitkan sertifikat HTTPS **Let's Encrypt (Certbot)**, mengaktifkan **auto-renewal** otomatis (`certbot.timer` atau cron 2x sehari beserta deploy hook reload Nginx), membuka port 80/443 di UFW bila aktif, serta menjalankan server via **systemd**.
 
 ---
 
@@ -144,4 +145,4 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 1. **Database Terpusat & Sinkronisasi Real-Time:** Migrasi penyimpanan ke backend database (PostgreSQL / Firestore) agar tim NOC, gudang, teknisi, dan finance melihat data yang sama dari berbagai perangkat.
 2. **Autentikasi Terpusat & Session Server:** Login aman berbasis server (JWT/OAuth) dengan audit IP dan perangkat.
 3. **Notifikasi Multi-Kanal Otomatis:** Integrasi webhook WhatsApp Business API dan SMTP email untuk penagihan invoice & pembaruan tiket pelanggan.
-4. **Aplikasi Mobile Teknisi:** Optimalisasi alur scan QR, absensi GPS, dan unggah foto bukti lapangan untuk penggunaan mobile penuh.
+4. **Aplikasi Mobile Teknisi (Android / Flutter):** Spesifikasi lengkap dan mockup Material 3 telah didokumentasikan pada [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md) (offline-first `Drift/SQLite`, absensi GPS+selfie, SPK/TTD, scanner QR, tiket SLA, dan analitik).

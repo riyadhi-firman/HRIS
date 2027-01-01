@@ -5,6 +5,7 @@ interface LiveCameraCaptureModalProps {
   open: boolean;
   title?: string;
   defaultFacingMode?: 'user' | 'environment';
+  hintText?: string;
   onClose: () => void;
   onCapture: (dataUrl: string) => void;
 }
@@ -13,6 +14,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({
   open,
   title = 'Ambil Foto Kamera Langsung',
   defaultFacingMode = 'user',
+  hintText = 'Absensi wajib menggunakan foto kamera langsung (tidak boleh unggah dari galeri).',
   onClose,
   onCapture,
 }) => {
@@ -233,7 +235,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({
           </div>
 
           <p className="text-center text-[11px] text-slate-500">
-            Absensi wajib menggunakan foto kamera langsung (tidak boleh unggah dari galeri).
+            {hintText}
           </p>
         </div>
 

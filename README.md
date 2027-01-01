@@ -2,13 +2,13 @@
 
 Aplikasi web **HRIS & Operasional ISP** berbasis **React 19 + TypeScript + Vite 8 + Express** dengan dukungan **PWA (offline-first)**, **Tailwind CSS v4**, impor/ekspor **Excel & PDF**, pemetaan operasional **Leaflet**, pemindai **QR/Barcode**, dan proxy notifikasi **Telegram Bot**.
 
-> Dokumentasi lengkap kebutuhan produk tersedia di [`PRD.md`](./PRD.md) dan struktur arsitektur kode tersedia di [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+> Dokumentasi lengkap kebutuhan produk web tersedia di [`PRD.md`](./PRD.md), spesifikasi aplikasi Android Flutter tersedia di [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md), dan struktur arsitektur kode tersedia di [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 
 ---
 
 ## Fitur Utama
 
-- **Utama:** Ringkasan (Dashboard — halaman awal setelah login, lengkap dengan ekspor **PDF Ringkasan Eksekutif**), Portal Karyawan, Pusat Persetujuan Berjenjang, **Panduan Aplikasi Interaktif** (tombol *Panduan* di bar atas), Command Palette, Notifikasi.
+- **Utama:** Ringkasan (Dashboard — halaman awal setelah login, lengkap dengan ekspor **PDF Ringkasan Eksekutif**), **Portal Karyawan** (dengan **wajib lengkapi profil & foto selfie** saat login pertama akun Karyawan serta fitur **Ubah Profil**), Pusat Persetujuan Berjenjang, **Panduan Aplikasi Interaktif** (tombol *Panduan* di bar atas), Command Palette, Notifikasi.
 - **Operasional:**
   - Jadwal Kerja (Shift) matriks bulanan & sinkron cuti/libur nasional.
   - Jadwal Pekerjaan (Tabel, Matriks, Kanban, Kalender Bulanan/Mingguan, Pengajuan NOC, Peta Operasional, Heatmap Beban Kerja, Checklist, Foto Bukti & TTD, Cetak SPK).
@@ -17,7 +17,7 @@ Aplikasi web **HRIS & Operasional ISP** berbasis **React 19 + TypeScript + Vite 
   - **Laporan & Analitik:** Rekap pekerjaan & beban tim, **Analisis Komparatif Tiket SLA & PM per Divisi** (grafik kepatuhan, MTTR vs target, skor komposit), serta **Analisis Tren Absensi & Tingkat Kedisiplinan per Divisi** (tren harian/bulanan, ketepatan waktu, skor disiplin 0–100) — lengkap dengan ekspor **Excel (`.xlsx`)** multi-sheet dan **PDF**.
   - **7 Modul Operasional ISP:** Armada & BBM, Aset POP / ODP, IPAM & VLAN, RMA & Garansi, Kas Operasional, Vendor Upstream, serta K3 & Izin Kerja.
 - **Master Data:** Data Pelanggan (+ aset terpasang / CMDB), Inventory & Aset (multi-gudang dengan **Zone / Rack / Bin**, **Batch & Expired**, Serial Number tersinkron saat transfer & RMA, QR Label & Scanner, Stock Opname, PO dengan **penerimaan parsial / GRN & retur**, Restock, Kartu Stok, **valuasi FIFO / LIFO / Moving Average**, serta **penyusutan & disposal aset**), Preset Jadwal Rutin, Dokumen & SOP.
-- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan, Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi (termasuk ekspor **PDF Rekapitulasi Bulanan** berformat tabel dengan metadata & total), Log Audit, dan Hak Akses (RBAC).
+- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan (dilengkapi **thumbnail foto selfie & indikator kelengkapan profil**), Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi (termasuk ekspor **PDF Rekapitulasi Bulanan** berformat tabel dengan metadata & total), Log Audit, dan Hak Akses (RBAC).
 - **UI & Pengalaman Pengguna:** Animasi pulse halus dan transisi hover pada lencana status persetujuan (approval) serta indikator keparahan tiket di seluruh tampilan daftar.
 
 ---
@@ -67,6 +67,10 @@ Opsi tambahan:
 ./install.sh --start       # Install, build, lalu jalankan server production
 ./install.sh --with-lint   # Sertakan pengecekan TypeScript (npm run lint)
 ./install.sh --skip-build  # Lewati tahap build produksi
+
+# Deploy VPS Linux dengan Domain + Nginx + SSL Let's Encrypt + Auto-Renewal + systemd:
+./install.sh --domain hris.perusahaan.co.id --email admin@perusahaan.co.id
+./install.sh --domain perusahaan.co.id --www --email admin@perusahaan.co.id --port 3000
 ```
 
 ### Windows
@@ -190,11 +194,12 @@ NODE_ENV=production npx tsx server.ts
 │   │   ├── isp-ops/     # 7 modul operasional ISP (lazy loaded)
 │   │   ├── notifications/ # Digest Telegram otomatis
 │   │   └── system/      # Pengumuman, pengaturan & fallback loading modul
-│   ├── components/      # Komponen tampilan & modal (termasuk AppGuideModal, ReportsSlaPmSection, ReportsAttendanceSection)
-│   └── utils/           # Utilitas localStorage, Excel, PDF (pdfExport.ts), analitik (slaPmAnalytics.ts, attendanceAnalytics.ts), QR, dll.
-├── PRD.md               # Product Requirements Document
+│   ├── components/      # Komponen tampilan & modal (termasuk AppGuideModal, EmployeeProfileOnboardingModal, ReportsSlaPmSection, ReportsAttendanceSection)
+│   └── utils/           # Utilitas localStorage, employeeProfile.ts, Excel, PDF (pdfExport.ts), analitik (slaPmAnalytics.ts, attendanceAnalytics.ts), QR, dll.
+├── PRD.md               # Product Requirements Document (Web)
+├── PRD_FLUTTER_ANDROID.md # PRD & konsep desain Material 3 aplikasi Android (Flutter)
 ├── ARCHITECTURE.md      # Peta arsitektur modular aplikasi
-├── install.sh           # Script auto-install (Linux / macOS)
+├── install.sh           # Script auto-install (Linux / macOS) + Domain, Nginx, SSL & auto-renewal
 ├── install.bat          # Script auto-install (Windows)
 └── .env.example         # Template variabel environment
 ```

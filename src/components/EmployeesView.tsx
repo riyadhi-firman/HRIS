@@ -25,6 +25,8 @@ import {
   getTreeOrderedDivisions,
 } from '../utils/division';
 import { formatRupiah } from '../utils/payroll';
+import { isSafeImageDataUrl } from '../utils/attendance';
+import { isEmployeeProfileComplete } from '../utils/employeeProfile';
 import { EmployeeSalaryModal } from './EmployeeSalaryModal';
 
 interface EmployeesViewProps {
@@ -349,6 +351,17 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                       </td>
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-2">
+                          {isSafeImageDataUrl(emp.photoDataUrl) ? (
+                            <img
+                              src={emp.photoDataUrl}
+                              alt={`Foto ${emp.name}`}
+                              className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-500">
+                              {emp.name.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
                           <span
                             className={`rounded px-1.5 py-0.5 text-xs font-bold ${
                               emp.highlighted
@@ -358,6 +371,16 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({
                           >
                             {emp.name}
                           </span>
+                          <span
+                            title={
+                              isEmployeeProfileComplete(emp)
+                                ? 'Profil & foto selfie lengkap'
+                                : 'Profil & foto selfie belum dilengkapi karyawan'
+                            }
+                            className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                              isEmployeeProfileComplete(emp) ? 'bg-emerald-500' : 'bg-amber-400'
+                            }`}
+                          />
                         </div>
                       </td>
                       <td className="px-4 py-2.5 text-xs text-slate-700">

@@ -59,6 +59,20 @@ export interface Employee {
   contractType?: 'PKWTT' | 'PKWT' | 'Magang' | 'Freelance';
   contractStartDate?: string; // YYYY-MM-DD
   contractEndDate?: string; // YYYY-MM-DD
+  // Kelengkapan Profil Karyawan (onboarding & data pribadi)
+  photoDataUrl?: string;
+  idCardNumber?: string;
+  birthPlace?: string;
+  birthDate?: string; // YYYY-MM-DD
+  gender?: 'Laki-laki' | 'Perempuan';
+  address?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  emergencyContactRelation?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountHolder?: string;
+  profileCompletedAt?: string;
 }
 
 export interface EmployeeCertification {

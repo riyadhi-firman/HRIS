@@ -172,6 +172,7 @@ import {
   ScheduleNocRequestPayload,
 } from './components/NocJobRequestsPanel';
 import { countPendingNocRequests } from './utils/nocRequest';
+import { isEmployeeProfileComplete } from './utils/employeeProfile';
 import type { SalesTab } from './components/SalesProjectsView';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -197,6 +198,11 @@ const DashboardView = lazy(() =>
 );
 const AppGuideModal = lazy(() =>
   import('./components/AppGuideModal').then((m) => ({ default: m.AppGuideModal })),
+);
+const EmployeeProfileOnboardingModal = lazy(() =>
+  import('./components/EmployeeProfileOnboardingModal').then((m) => ({
+    default: m.EmployeeProfileOnboardingModal,
+  })),
 );
 const ScheduleView = lazy(() =>
   import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })),
@@ -301,6 +307,7 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [profileEditOpen, setProfileEditOpen] = useState(false);
   const [toolsTabRequest, setToolsTabRequest] = useState<{
     tab: 'catalog' | 'requests' | 'warehouses' | 'po' | 'opname' | 'loans' | 'assets' | 'hpp' | 'restock';
     key: number;
@@ -1936,6 +1943,28 @@ export default function App() {
       auditLogs: appendAudit(prev, 'Karyawan', 'Ubah Karyawan', `${emp.name} (${emp.status})`),
     }));
     showToast(`Data ${emp.name} diperbarui.`);
+  };
+
+  const handleSaveOwnProfile = (updated: Employee) => {
+    const wasIncomplete = !isEmployeeProfileComplete(
+      state.employees.find((e) => e.id === updated.id),
+    );
+    setState((prev) => ({
+      ...prev,
+      employees: prev.employees.map((e) => (e.id === updated.id ? updated : e)),
+      auditLogs: appendAudit(
+        prev,
+        'Karyawan',
+        wasIncomplete ? 'Lengkapi Profil Karyawan' : 'Ubah Profil Mandiri',
+        `${updated.name} melengkapi foto selfie & data pribadi.`,
+      ),
+    }));
+    setProfileEditOpen(false);
+    showToast(
+      wasIncomplete
+        ? `Terima kasih, ${updated.name}. Profil Anda sudah lengkap.`
+        : `Profil ${updated.name} berhasil diperbarui.`,
+    );
   };
 
   const handleDeleteEmployee = (employeeId: string) => {
@@ -5935,6 +5964,45 @@ export default function App() {
     );
   }
 
+  const linkedEmployee =
+    currentUser.role === 'Karyawan' && currentUser.employeeId
+      ? state.employees.find((e) => e.id === currentUser.employeeId) ?? null
+      : null;
+  const requiresEmployeeOnboarding =
+    Boolean(linkedEmployee) && !isEmployeeProfileComplete(linkedEmployee);
+
+  if (requiresEmployeeOnboarding && linkedEmployee) {
+    const divName = state.divisions.find((d) => d.id === linkedEmployee.divisionId)?.name;
+    return (
+      <>
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-slate-100 text-xs font-semibold text-slate-600">
+              Menyiapkan formulir profil karyawan...
+            </div>
+          }
+        >
+          <EmployeeProfileOnboardingModal
+            mode="required"
+            employee={linkedEmployee}
+            divisionName={divName}
+            company={state.company}
+            onSave={handleSaveOwnProfile}
+            onLogout={handleLogout}
+          />
+        </Suspense>
+        {toast && (
+          <div
+            role="status"
+            className="no-print fixed bottom-5 right-5 z-50 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg"
+          >
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className={`min-h-screen bg-slate-50 text-slate-900 ${appPreferences.compactDensity ? 'ui-compact' : ''}`}>
       <div className="flex min-h-screen">
@@ -6265,6 +6333,9 @@ export default function App() {
                 onAddLeave={handleAddLeave}
                 onAddAttendanceCorrection={handleAddAttendanceCorrection}
                 onRequestToolReturn={handleTechnicianRequestToolReturn}
+                onEditProfile={
+                  linkedEmployee ? () => setProfileEditOpen(true) : undefined
+                }
               />
             )}
 
@@ -7445,6 +7516,20 @@ export default function App() {
             role={accessProfile.role}
             rolePermissions={state.rolePermissions}
             onNavigate={(page) => setActivePage(page)}
+          />
+        </Suspense>
+      )}
+
+      {/* Voluntary Edit Profile Modal for Employee Accounts */}
+      {profileEditOpen && linkedEmployee && (
+        <Suspense fallback={null}>
+          <EmployeeProfileOnboardingModal
+            mode="edit"
+            employee={linkedEmployee}
+            divisionName={state.divisions.find((d) => d.id === linkedEmployee.divisionId)?.name}
+            company={state.company}
+            onSave={handleSaveOwnProfile}
+            onClose={() => setProfileEditOpen(false)}
           />
         </Suspense>
       )}
