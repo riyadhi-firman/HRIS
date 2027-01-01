@@ -21,9 +21,54 @@
   td {
     vertical-align: middle;
   }
+}
 
+/* Compact UI density mode (unlayered so it overrides Tailwind v4 @layer utilities) */
+@media screen {
   .ui-compact table th,
   .ui-compact table td {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+    font-size: 0.72rem;
+    line-height: 1.25;
+  }
+
+  .ui-compact table.roster-table th,
+  .ui-compact table.roster-table td {
+    height: 20px;
+    padding: 1px 2px;
+    font-size: 10px;
+  }
+
+  .ui-compact main {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .ui-compact .p-4 {
+    padding: 0.65rem;
+  }
+
+  .ui-compact .p-5 {
+    padding: 0.85rem;
+  }
+
+  .ui-compact .sm\:p-5 {
+    padding: 0.85rem;
+  }
+
+  .ui-compact .gap-4 {
+    gap: 0.65rem;
+  }
+
+  .ui-compact .gap-5 {
+    gap: 0.75rem;
+  }
+
+  .ui-compact aside nav a,
+  .ui-compact aside nav button {
     padding-top: 0.3rem;
     padding-bottom: 0.3rem;
   }

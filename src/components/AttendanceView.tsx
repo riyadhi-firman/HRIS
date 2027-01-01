@@ -2349,10 +2349,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           onClick={() => setWorkHourModalOpen(false)}
         >
           <div
-            className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between bg-[#163A6C] px-5 py-3.5 text-white">
+            <div className="flex shrink-0 items-center justify-between bg-[#163A6C] px-5 py-3.5 text-white">
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4" />
                 <h3 className="text-sm font-bold">Pengaturan Nama &amp; Jam Kerja per Shift</h3>
@@ -2365,7 +2365,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-4 p-5 text-xs">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs">
               <p className="text-slate-600">
                 Ubah <strong>nama shift</strong> maupun jam masuk &amp; pulang di bawah ini. Perubahan
                 langsung diterapkan di <strong>Jadwal Kerja</strong>, <strong>Absensi</strong>,{' '}
@@ -2542,38 +2542,38 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3 text-xs">
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => setWorkHourDraft(cloneDefaultWorkHourSettings())}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Default
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setWorkHourModalOpen(false)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
                 <button
                   type="button"
                   disabled={!canEdit}
-                  onClick={() => setWorkHourDraft(cloneDefaultWorkHourSettings())}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  onClick={() => {
+                    onUpdateWorkHourSettings(workHourDraft);
+                    setLateTolerance(workHourDraft.lateToleranceMinutes);
+                    setWorkHourModalOpen(false);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] disabled:opacity-50 cursor-pointer"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset Default
+                  <Check className="h-3.5 w-3.5" />
+                  Simpan Jam Kerja
                 </button>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setWorkHourModalOpen(false)}
-                    className="h-9 rounded-lg border border-slate-200 px-3 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canEdit}
-                    onClick={() => {
-                      onUpdateWorkHourSettings(workHourDraft);
-                      setLateTolerance(workHourDraft.lateToleranceMinutes);
-                      setWorkHourModalOpen(false);
-                    }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#163A6C] px-4 font-bold text-white hover:bg-[#0F2A50] disabled:opacity-50 cursor-pointer"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    Simpan Jam Kerja
-                  </button>
-                </div>
               </div>
             </div>
           </div>
