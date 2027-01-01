@@ -1,0 +1,144 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+class ApiException implements Exception {
+  final String message;
+  final int status;
+  ApiException(this.message, this.status);
+  @override
+  String toString() => message;
+}
+
+class Api {
+  static const baseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'https://office.mmd.net.id');
+  static const _storage = FlutterSecureStorage();
+
+  static String? _token;
+  static String? _role;
+  static String? _displayName;
+
+  static String? get token => _token;
+  static String? get role => _role;
+  static String? get displayName => _displayName;
+  static bool get isLoggedIn => _token != null;
+
+  static Future<void> loadSession() async {
+    _token = await _storage.read(key: 'nk_token');
+    _role = await _storage.read(key: 'nk_role');
+    _displayName = await _storage.read(key: 'nk_name');
+  }
+
+  static Future<void> _saveSession(String token, String role, String name) async {
+    _token = token;
+    _role = role;
+    _displayName = name;
+    await _storage.write(key: 'nk_token', value: token);
+    await _storage.write(key: 'nk_role', value: role);
+    await _storage.write(key: 'nk_name', value: name);
+  }
+
+  static Future<void> logout() async {
+    try {
+      if (_token != null) {
+        await http.post(Uri.parse('$baseUrl/api/auth/logout'), headers: _headers()).timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {}
+    _token = null;
+    _role = null;
+    _displayName = null;
+    await _storage.delete(key: 'nk_token');
+    await _storage.delete(key: 'nk_role');
+    await _storage.delete(key: 'nk_name');
+  }
+
+  static Map<String, String> _headers() => {
+        'Content-Type': 'application/json',
+        if (_token != null) 'Authorization': 'Bearer $_token',
+      };
+
+  static Future<Map<String, dynamic>> _json(http.Response r) async {
+    Map<String, dynamic> body;
+    try {
+      body = (jsonDecode(r.body) as Map).cast<String, dynamic>();
+    } catch (_) {
+      body = {'ok': false, 'error': 'Respons server tidak valid (${r.statusCode})'};
+    }
+    if (r.statusCode >= 400 || body['ok'] == false) {
+      throw ApiException((body['error'] ?? 'Terjadi kesalahan').toString(), r.statusCode);
+    }
+    return body;
+  }
+
+  static Future<Map<String, dynamic>> _get(String path) async {
+    final r = await http.get(Uri.parse('$baseUrl$path'), headers: _headers()).timeout(const Duration(seconds: 10));
+    return _json(r);
+  }
+
+  static Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
+    final r = await http
+        .post(Uri.parse('$baseUrl$path'), headers: _headers(), body: jsonEncode(body))
+        .timeout(const Duration(seconds: 10));
+    return _json(r);
+  }
+
+  static Future<Map<String, dynamic>> _put(String path, Map<String, dynamic> body) async {
+    final r = await http
+        .put(Uri.parse('$baseUrl$path'), headers: _headers(), body: jsonEncode(body))
+        .timeout(const Duration(seconds: 10));
+    return _json(r);
+  }
+
+  static Future<bool> needsSetup() async {
+    final r = await _get('/api/auth/needs-setup');
+    return r['needsSetup'] == true;
+  }
+
+  static Future<void> setup(String username, String password, String displayName) async {
+    await _post('/api/auth/setup', {'username': username, 'password': password, 'displayName': displayName});
+  }
+
+  static Future<Map<String, dynamic>> login(String username, String password) async {
+    final r = await _post('/api/auth/login', {'username': username, 'password': password});
+    final user = (r['user'] as Map).cast<String, dynamic>();
+    await _saveSession(r['token'] as String, user['role'] as String, user['displayName'] as String);
+    await registerDevice();
+    return user;
+  }
+
+  static Future<void> registerDevice() async {
+    try {
+      await _post('/api/devices', {'platform': Platform.isAndroid ? 'android' : Platform.operatingSystem, 'version': '1.0.0+1'});
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> collection(String name) async {
+    final r = await _get('/api/collections/$name');
+    return (r['items'] as List).cast<Map<String, dynamic>>();
+  }
+
+  static Future<void> putDoc(String collection, String id, Map<String, dynamic> doc) async {
+    await _put('/api/collections/$collection/$id', doc);
+  }
+
+  static Future<void> deleteDoc(String collection, String id) async {
+    final r = await http
+        .delete(Uri.parse('$baseUrl/api/collections/$collection/$id'), headers: _headers())
+        .timeout(const Duration(seconds: 10));
+    await _json(r);
+  }
+
+  static Future<Map<String, dynamic>?> geofence() async {
+    final r = await _get('/api/geofence');
+    return (r['config'] as Map?)?.cast<String, dynamic>();
+  }
+
+  static Future<void> postAttendance(Map<String, dynamic> payload) async {
+    await _post('/api/attendance', payload);
+  }
+
+  static Future<Map<String, dynamic>> appVersion() async {
+    return _get('/api/app/version');
+  }
+}

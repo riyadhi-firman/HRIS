@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# secrets & data
+android_app/android/key.properties
+android_app/android/keystore/
+data/app.db*
+public/downloads/

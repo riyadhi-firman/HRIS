@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../core/data.dart';
+import '../core/repo.dart';
+import '../core/sync.dart';
 import '../core/theme.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -72,7 +74,23 @@ class MoreScreen extends StatelessWidget {
           Card(
             child: Column(
               children: [
-                const ListTile(leading: Icon(Icons.sync), title: Text('Sinkronisasi Offline'), subtitle: Text('0 item tertunda · tersinkron semua')),
+                ListTile(
+                  leading: const Icon(Icons.sync),
+                  title: const Text('Sinkronisasi Offline'),
+                  subtitle: Text(SyncQueue.pendingCount == 0
+                      ? 'Semua data tersinkron'
+                      : '${SyncQueue.pendingCount} item tertunda · ${SyncQueue.online ? 'online' : 'offline'}'),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.refresh),
+                    onPressed: () => SyncQueue.flush(),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.system_update_outlined),
+                  title: const Text('Versi Aplikasi'),
+                  subtitle: Text('Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: 1.0.0'),
+                ),
                 const Divider(height: 1),
                 const ListTile(leading: Icon(Icons.info_outline), title: Text('Panduan Aplikasi'), subtitle: Text('Mulai cepat, panduan modul, FAQ')),
                 const Divider(height: 1),

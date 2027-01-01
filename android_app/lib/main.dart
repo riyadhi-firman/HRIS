@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'core/api.dart';
+import 'core/repo.dart';
+import 'core/sync.dart';
 import 'core/theme.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
@@ -8,12 +11,15 @@ import 'screens/tasks_screen.dart';
 import 'screens/tickets_screen.dart';
 import 'screens/more_screen.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
   ));
+  await Api.loadSession();
+  await Repo.I.boot();
+  if (Api.isLoggedIn) await SyncQueue.init();
   runApp(const NetKerjaApp());
 }
 
@@ -25,8 +31,15 @@ class NetKerjaApp extends StatefulWidget {
 }
 
 class _NetKerjaAppState extends State<NetKerjaApp> {
-  bool _loggedIn = false;
+  bool _loggedIn = Api.isLoggedIn;
   ThemeMode _mode = ThemeMode.light;
+
+  Future<void> _afterLogin() async {
+    await Repo.I.boot();
+    await SyncQueue.init();
+    await Repo.I.refresh();
+    if (mounted) setState(() => _loggedIn = true);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,10 +51,13 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
       themeMode: _mode,
       home: _loggedIn
           ? MainShell(
-              onLogout: () => setState(() => _loggedIn = false),
+              onLogout: () async {
+                await Api.logout();
+                setState(() => _loggedIn = false);
+              },
               onToggleTheme: () => setState(() => _mode = _mode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light),
             )
-          : LoginScreen(onLogin: () => setState(() => _loggedIn = true)),
+          : LoginScreen(onLogin: _afterLogin),
     );
   }
 }
@@ -57,6 +73,39 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+
+  static const _localVersionCode = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
+  }
+
+  Future<void> _checkUpdate() async {
+    final v = Repo.I.appVersion;
+    final remote = (v['versionCode'] as num?)?.toInt() ?? 0;
+    if (remote <= _localVersionCode || !mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Versi baru tersedia'),
+        content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: https://office.mmd.net.id${v['apkUrl'] ?? ''}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Nanti')),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Buka di browser: https://office.mmd.net.id${v['apkUrl'] ?? ''}')),
+              );
+            },
+            child: const Text('Unduh'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

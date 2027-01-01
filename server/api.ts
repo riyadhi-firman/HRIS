@@ -1,0 +1,380 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Express, Request, Response, NextFunction } from 'express';
+import Database from 'better-sqlite3';
+
+const PBKDF2_ITERATIONS = 100000;
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+const DB_PATH = process.env.DATA_DB_PATH || path.resolve(process.cwd(), 'data', 'app.db');
+
+let db: Database.Database;
+
+export function getDb() {
+  return db;
+}
+
+function initDb() {
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  db = new Database(DB_PATH);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      employee_id TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Aktif',
+      created_at TEXT NOT NULL,
+      last_login_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS collections (
+      name TEXT NOT NULL,
+      id TEXT NOT NULL,
+      doc TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      server_received_at TEXT NOT NULL,
+      PRIMARY KEY (name, id)
+    );
+    CREATE TABLE IF NOT EXISTS attendance_events (
+      id TEXT PRIMARY KEY,
+      employee_id TEXT NOT NULL,
+      date TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('in','out')),
+      clock TEXT NOT NULL,
+      lat REAL, lng REAL, accuracy REAL, distance_m REAL, label TEXT,
+      photo TEXT,
+      client_uuid TEXT UNIQUE,
+      created_at_device TEXT,
+      server_received_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS devices (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      platform TEXT,
+      version TEXT,
+      last_seen_at TEXT NOT NULL
+    );
+  `);
+}
+
+function metaGet(key: string): string | null {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+function tokenSecret(): string {
+  const env = (process.env.API_TOKEN_SECRET || '').trim();
+  if (env) return env;
+  let saved = metaGet('token_secret');
+  if (!saved) {
+    saved = crypto.randomBytes(48).toString('hex');
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('token_secret', saved);
+  }
+  return saved;
+}
+
+function b64url(buf: Buffer | string): string {
+  return Buffer.from(buf).toString('base64url');
+}
+
+export function signToken(payload: Record<string, unknown>): string {
+  const body = b64url(JSON.stringify({ ...payload, exp: Date.now() + TOKEN_TTL_MS }));
+  const sig = crypto.createHmac('sha256', tokenSecret()).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifyToken(token: string): { sub: string; role: string; exp: number } | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  const expect = crypto.createHmac('sha256', tokenSecret()).update(body).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expect);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (typeof data.exp !== 'number' || data.exp < Date.now()) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function hashPassword(password: string, saltHex: string): string {
+  return crypto.pbkdf2Sync(password, Buffer.from(saltHex, 'hex'), PBKDF2_ITERATIONS, 32, 'sha256').toString('hex');
+}
+
+function verifyPassword(password: string, saltHex: string, expected: string): boolean {
+  const computed = hashPassword(password, saltHex);
+  const a = Buffer.from(computed);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function normalizeUsername(raw: string): string {
+  return String(raw || '').trim().toLowerCase();
+}
+
+type AuthedReq = Request & { user?: { id: string; username: string; role: string; displayName: string } };
+
+function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const header = req.headers.authorization || '';
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const payload = bearer ? verifyToken(bearer) : null;
+  if (!payload) {
+    res.status(401).json({ ok: false, error: 'Token tidak valid atau kedaluwarsa.' });
+    return;
+  }
+  const row = db.prepare('SELECT id, username, role, display_name, status FROM users WHERE id = ?').get(payload.sub) as
+    | { id: string; username: string; role: string; display_name: string; status: string }
+    | undefined;
+  if (!row || row.status !== 'Aktif') {
+    res.status(401).json({ ok: false, error: 'Akun tidak aktif atau tidak ditemukan.' });
+    return;
+  }
+  (req as AuthedReq).user = { id: row.id, username: row.username, role: row.role, displayName: row.display_name };
+  next();
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+// ponytail: satu table JSON generik untuk semua modul. Pecah jadi tabel relasional kalau query/filter berat.
+const COLLECTION_NAME_RE = /^[a-z0-9_]{2,40}$/;
+
+export function registerApi(app: Express) {
+  initDb();
+
+  // Seed admin pertama bila belum ada user (dipanggil user lewat /api/auth/setup).
+  app.get('/api/health', (_req, res) => {
+    const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+    res.json({ ok: true, users, time: nowIso() });
+  });
+
+  app.get('/api/auth/needs-setup', (_req, res) => {
+    const n = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+    res.json({ ok: true, needsSetup: n === 0 });
+  });
+
+  app.post('/api/auth/setup', (req, res) => {
+    const n = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+    if (n > 0) {
+      res.status(409).json({ ok: false, error: 'Akun admin pertama sudah dibuat.' });
+      return;
+    }
+    const { username, password, displayName } = req.body ?? {};
+    const u = normalizeUsername(username);
+    if (!/^[a-z0-9._-]{3,32}$/.test(u)) {
+      res.status(400).json({ ok: false, error: 'Username 3-32 karakter, huruf kecil/angka/titik/garis.' });
+      return;
+    }
+    if (typeof password !== 'string' || password.length < 6) {
+      res.status(400).json({ ok: false, error: 'Kata sandi minimal 6 karakter.' });
+      return;
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const id = `usr_${crypto.randomUUID()}`;
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
+       VALUES (?, ?, ?, 'Admin', '', ?, ?, 'Aktif', ?)`,
+    ).run(id, u, String(displayName || 'Administrator'), hashPassword(password, salt), salt, nowIso());
+    res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || 'Administrator'), role: 'Admin' } });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { username, password } = req.body ?? {};
+    const u = normalizeUsername(username);
+    const row = db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
+      | {
+          id: string; username: string; display_name: string; role: string; status: string;
+          password_hash: string; password_salt: string;
+        }
+      | undefined;
+    if (!row || row.status !== 'Aktif' || !verifyPassword(String(password || ''), row.password_salt, row.password_hash)) {
+      res.status(401).json({ ok: false, error: 'Username atau kata sandi salah.' });
+      return;
+    }
+    db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), row.id);
+    const token = signToken({ sub: row.id, role: row.role });
+    res.json({
+      ok: true,
+      token,
+      user: { id: row.id, username: row.username, displayName: row.display_name, role: row.role },
+    });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req, res) => {
+    res.json({ ok: true, user: (req as AuthedReq).user });
+  });
+
+  app.post('/api/auth/logout', requireAuth, (req, res) => {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    db.prepare('DELETE FROM devices WHERE token = ?').run(token);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/devices', requireAuth, (req, res) => {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const { platform, version } = req.body ?? {};
+    db.prepare(
+      `INSERT INTO devices (token, user_id, platform, version, last_seen_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, version = excluded.version, last_seen_at = excluded.last_seen_at`,
+    ).run(token, (req as AuthedReq).user!.id, String(platform || ''), String(version || ''), nowIso());
+    res.json({ ok: true });
+  });
+
+  // ---- Koleksi generik: /api/collections/:name ----
+  app.get('/api/collections/:name', requireAuth, (req, res) => {
+    const name = String(req.params.name);
+    if (!COLLECTION_NAME_RE.test(name)) {
+      res.status(400).json({ ok: false, error: 'Nama koleksi tidak valid.' });
+      return;
+    }
+    const since = typeof req.query.since === 'string' ? req.query.since : '';
+    const rows = since
+      ? db.prepare('SELECT id, doc, updated_at FROM collections WHERE name = ? AND updated_at > ? ORDER BY updated_at').all(name, since)
+      : db.prepare('SELECT id, doc, updated_at FROM collections WHERE name = ? ORDER BY updated_at').all(name);
+    res.json({
+      ok: true,
+      items: (rows as Array<{ id: string; doc: string; updated_at: string }>).map((r) => ({
+        id: r.id,
+        ...JSON.parse(r.doc),
+        updatedAt: r.updated_at,
+      })),
+    });
+  });
+
+  app.put('/api/collections/:name/:id', requireAuth, (req, res) => {
+    const name = String(req.params.name);
+    const id = String(req.params.id);
+    if (!COLLECTION_NAME_RE.test(name) || !id) {
+      res.status(400).json({ ok: false, error: 'Nama koleksi atau id tidak valid.' });
+      return;
+    }
+    const doc = req.body;
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      res.status(400).json({ ok: false, error: 'Body harus objek JSON.' });
+      return;
+    }
+    const ts = nowIso();
+    db.prepare(
+      `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
+    ).run(name, id, JSON.stringify(doc), ts, ts);
+    res.json({ ok: true, id, updatedAt: ts });
+  });
+
+  app.delete('/api/collections/:name/:id', requireAuth, (req, res) => {
+    const name = String(req.params.name);
+    const id = String(req.params.id);
+    if (!COLLECTION_NAME_RE.test(name)) {
+      res.status(400).json({ ok: false, error: 'Nama koleksi tidak valid.' });
+      return;
+    }
+    db.prepare('DELETE FROM collections WHERE name = ? AND id = ?').run(name, id);
+    res.json({ ok: true });
+  });
+
+  // ---- Absensi idempotent dengan client_uuid ----
+  app.post('/api/attendance', requireAuth, (req, res) => {
+    const user = (req as AuthedReq).user!;
+    const b = req.body ?? {};
+    const employeeId = String(b.employeeId || user.id);
+    const kind = b.kind === 'out' ? 'out' : 'in';
+    const date = String(b.date || '').slice(0, 10);
+    const clock = String(b.clock || '').slice(0, 8);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}(:\d{2})?$/.test(clock)) {
+      res.status(400).json({ ok: false, error: 'Tanggal (YYYY-MM-DD) atau jam (HH:mm) tidak valid.' });
+      return;
+    }
+    const clientUuid = typeof b.clientUuid === 'string' && b.clientUuid ? b.clientUuid.slice(0, 80) : `srv_${crypto.randomUUID()}`;
+    const existing = db.prepare('SELECT id FROM attendance_events WHERE client_uuid = ?').get(clientUuid);
+    if (existing) {
+      res.json({ ok: true, duplicate: true, id: (existing as { id: string }).id });
+      return;
+    }
+    const id = `att_${crypto.randomUUID()}`;
+    db.prepare(
+      `INSERT INTO attendance_events (id, employee_id, date, kind, clock, lat, lng, accuracy, distance_m, label, photo, client_uuid, created_at_device, server_received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id, employeeId, date, kind, clock,
+      typeof b.lat === 'number' ? b.lat : null,
+      typeof b.lng === 'number' ? b.lng : null,
+      typeof b.accuracy === 'number' ? b.accuracy : null,
+      typeof b.distanceM === 'number' ? b.distanceM : null,
+      typeof b.locationLabel === 'string' ? b.locationLabel : null,
+      typeof b.photo === 'string' ? b.photo.slice(0, 600000) : null,
+      clientUuid,
+      typeof b.createdAtDevice === 'string' ? b.createdAtDevice : nowIso(),
+      nowIso(),
+    );
+    res.status(201).json({ ok: true, id });
+  });
+
+  app.get('/api/attendance', requireAuth, (req, res) => {
+    const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId : '';
+    const rows = employeeId
+      ? db.prepare('SELECT * FROM attendance_events WHERE employee_id = ? ORDER BY date DESC, clock DESC LIMIT 200').all(employeeId)
+      : db.prepare('SELECT * FROM attendance_events ORDER BY date DESC, clock DESC LIMIT 200').all();
+    res.json({ ok: true, items: rows });
+  });
+
+  // ---- Geofence config (satu dokumen) ----
+  app.get('/api/geofence', requireAuth, (_req, res) => {
+    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_geofence', 'default') as
+      | { doc: string }
+      | undefined;
+    res.json({ ok: true, config: row ? JSON.parse(row.doc) : null });
+  });
+
+  app.put('/api/geofence', requireAuth, (req, res) => {
+    const doc = req.body ?? {};
+    const ts = nowIso();
+    db.prepare(
+      `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('set_geofence', 'default', ?, ?, ?)
+       ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
+    ).run(JSON.stringify(doc), ts, ts);
+    res.json({ ok: true });
+  });
+
+  // ---- Versi aplikasi Android (cek update) ----
+  app.get('/api/app/version', (_req, res) => {
+    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_app', 'android') as
+      | { doc: string }
+      | undefined;
+    const stored = row ? JSON.parse(row.doc) : {};
+    res.json({
+      ok: true,
+      versionCode: stored.versionCode ?? 1,
+      versionName: stored.versionName ?? '1.0.0',
+      apkUrl: stored.apkUrl ?? '/downloads/netkerja-android-arm64.apk',
+      notes: stored.notes ?? '',
+    });
+  });
+
+  app.put('/api/app/version', requireAuth, (req, res) => {
+    const user = (req as AuthedReq).user!;
+    if (user.role !== 'Admin') {
+      res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat mengubah versi aplikasi.' });
+      return;
+    }
+    const doc = req.body ?? {};
+    const ts = nowIso();
+    db.prepare(
+      `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('set_app', 'android', ?, ?, ?)
+       ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
+    ).run(JSON.stringify(doc), ts, ts);
+    res.json({ ok: true });
+  });
+}

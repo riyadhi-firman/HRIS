@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
-import '../core/data.dart';
+import '../core/api.dart';
+import '../core/repo.dart';
+import '../core/sync.dart';
 import '../core/theme.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -10,32 +12,69 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: NK.surface,
-      body: RefreshIndicator(
-        onRefresh: () async => Future<void>.delayed(const Duration(milliseconds: 600)),
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            _header(context),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _kpiGrid(),
-                  const SizedBox(height: 16),
-                  _quickActions(),
-                  const SizedBox(height: 16),
-                  _trendCard(),
-                  const SizedBox(height: 16),
-                  _announcement(),
-                ],
-              ),
+    return ListenableBuilder(
+      listenable: Repo.I,
+      builder: (context, _) {
+        final r = Repo.I;
+        final activeTasks = r.tasks.where((t) => t['status'] == 'Berjalan').length;
+        final openTickets = r.tickets.where((t) => t['status'] != 'Selesai').length;
+        final p1 = r.tickets.where((t) => t['severity'] == 'P1').length;
+        return Scaffold(
+          backgroundColor: NK.surface,
+          body: RefreshIndicator(
+            onRefresh: () => r.refresh(),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                _header(context),
+                if (SyncQueue.pendingCount > 0) _offlineBanner(),
+                if (r.error != null) _errorBanner(r.error!),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _kpiGrid(activeTasks, openTickets, p1),
+                      const SizedBox(height: 16),
+                      _quickActions(),
+                      const SizedBox(height: 16),
+                      _trendCard(r),
+                      const SizedBox(height: 16),
+                      _announcement(r),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _offlineBanner() {
+    return StreamBuilder<int>(
+      stream: SyncQueue.pendingStream,
+      initialData: SyncQueue.pendingCount,
+      builder: (_, snap) {
+        final n = snap.data ?? 0;
+        if (n == 0) return const SizedBox.shrink();
+        return Container(
+          width: double.infinity,
+          color: NK.warningBg,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text('$n data tertunda · menunggu sinkron', style: const TextStyle(fontSize: 12, color: NK.warning, fontWeight: FontWeight.w600)),
+        );
+      },
+    );
+  }
+
+  Widget _errorBanner(String msg) {
+    return Container(
+      width: double.infinity,
+      color: NK.dangerBg,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Text('Gagal memuat: $msg', style: const TextStyle(fontSize: 12, color: NK.danger)),
     );
   }
 
@@ -51,60 +90,40 @@ class HomeScreen extends StatelessWidget {
         color: NK.navy,
         borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Selamat pagi, ${DemoData.userName}',
-                        style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(color: NK.navyContainer, borderRadius: BorderRadius.circular(8)),
-                          child: Text(DemoData.role,
-                              style: const TextStyle(color: NK.navy, fontSize: 11, fontWeight: FontWeight.w700)),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(DemoData.division,
-                            style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ],
-                    ),
-                  ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Halo, ${Api.displayName ?? 'Pengguna'}',
+                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: NK.navyContainer, borderRadius: BorderRadius.circular(8)),
+                  child: Text(Api.role ?? 'Karyawan',
+                      style: const TextStyle(color: NK.navy, fontSize: 11, fontWeight: FontWeight.w700)),
                 ),
-              ),
-              Stack(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.notifications_outlined, color: Colors.white),
-                    onPressed: () {},
-                  ),
-                  Positioned(
-                    right: 10,
-                    top: 10,
-                    child: Container(
-                      width: 9,
-                      height: 9,
-                      decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
+          IconButton(icon: const Icon(Icons.notifications_outlined, color: Colors.white), onPressed: () {}),
         ],
       ),
     );
   }
 
-  Widget _kpiGrid() {
-    final entries = DemoData.kpi.entries.toList();
+  Widget _kpiGrid(int activeTasks, int openTickets, int p1) {
+    final att = Repo.I.attendance;
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final todayEvents = att.where((a) => (a['date'] ?? '').toString().startsWith(today)).length;
+    final kpi = {
+      'Absensi Hari Ini': todayEvents > 0 ? '$todayEvents' : '—',
+      'Tugas Berjalan': '$activeTasks',
+      'Tiket SLA Aktif': '$openTickets',
+      'Kritis P1': '$p1',
+    };
     return GridView.count(
       crossAxisCount: 2,
       shrinkWrap: true,
@@ -113,7 +132,7 @@ class HomeScreen extends StatelessWidget {
       crossAxisSpacing: 12,
       childAspectRatio: 1.7,
       children: [
-        for (final e in entries)
+        for (final e in kpi.entries)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -122,7 +141,7 @@ class HomeScreen extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(e.key, style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
-                  Text(e.value, style: mono(22, w: FontWeight.w700, c: NK.navy)),
+                  Text(e.value, style: mono(22, w: FontWeight.w700, c: e.key == 'Kritis P1' && p1 > 0 ? NK.danger : NK.navy)),
                 ],
               ),
             ),
@@ -163,14 +182,24 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _trendCard() {
+  Widget _trendCard(Repo r) {
+    // Tren kehadiran 6 hari dari data absensi server (fallback 0 kalau kosong)
+    final now = DateTime.now();
+    final counts = List<int>.filled(6, 0);
+    for (final a in r.attendance) {
+      final d = DateTime.tryParse((a['date'] ?? '').toString());
+      if (d == null) continue;
+      final diff = now.difference(d).inDays;
+      if (diff >= 0 && diff < 6) counts[5 - diff] += 1;
+    }
+    final maxY = counts.fold<int>(1, (a, b) => b > a ? b : a).toDouble() + 1;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Tren Kehadiran Mingguan', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            const Text('Tren Absensi 6 Hari', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
             SizedBox(
               height: 120,
@@ -186,10 +215,9 @@ class HomeScreen extends StatelessWidget {
                         showTitles: true,
                         interval: 1,
                         getTitlesWidget: (v, m) {
-                          const days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
                           final i = v.toInt();
-                          return Text(i >= 0 && i < days.length ? days[i] : '',
-                              style: const TextStyle(fontSize: 10, color: NK.textSecondary));
+                          final d = now.subtract(Duration(days: 5 - i));
+                          return Text('${d.day}', style: const TextStyle(fontSize: 10, color: NK.textSecondary));
                         },
                       ),
                     ),
@@ -197,9 +225,7 @@ class HomeScreen extends StatelessWidget {
                   borderData: FlBorderData(show: false),
                   lineBarsData: [
                     LineChartBarData(
-                      spots: const [
-                        FlSpot(0, 92), FlSpot(1, 88), FlSpot(2, 96), FlSpot(3, 91), FlSpot(4, 97), FlSpot(5, 94),
-                      ],
+                      spots: [for (var i = 0; i < 6; i++) FlSpot(i.toDouble(), counts[i].toDouble())],
                       color: NK.navy,
                       barWidth: 3,
                       isCurved: true,
@@ -207,8 +233,8 @@ class HomeScreen extends StatelessWidget {
                       belowBarData: BarAreaData(show: true, color: NK.navyContainer.withValues(alpha: 0.6)),
                     ),
                   ],
-                  minY: 80,
-                  maxY: 100,
+                  minY: 0,
+                  maxY: maxY,
                 ),
               ),
             ),
@@ -218,7 +244,8 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _announcement() {
+  Widget _announcement(Repo r) {
+    final list = r.announcements;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -231,14 +258,16 @@ class HomeScreen extends StatelessWidget {
               child: const Icon(Icons.campaign_outlined, color: NK.info),
             ),
             const SizedBox(width: 12),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Pengumuman Internal', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  SizedBox(height: 2),
-                  Text('Gangguan backbone segmen Barat dijadwalkan maintenance 19:00 WIB.',
-                      style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+                  const Text('Pengumuman Internal', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(
+                    list.isEmpty ? 'Belum ada pengumuman.' : list.first,
+                    style: const TextStyle(fontSize: 12, color: NK.textSecondary),
+                  ),
                 ],
               ),
             ),

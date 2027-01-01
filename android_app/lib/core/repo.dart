@@ -1,0 +1,122 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'api.dart';
+import 'sync.dart';
+
+/// Cache-first repository + outbox. Semua layar baca lewat sini.
+class Repo extends ChangeNotifier {
+  static final Repo I = Repo._();
+  Repo._();
+
+  List<Map<String, dynamic>> _tasks = [];
+  List<Map<String, dynamic>> _tickets = [];
+  List<Map<String, dynamic>> _attendance = [];
+  Map<String, dynamic>? _geofence;
+  List<String> _announcements = [];
+  Map<String, dynamic> _appVersion = {'versionCode': 1, 'versionName': '1.0.0', 'apkUrl': ''};
+  String? _error;
+
+  List<Map<String, dynamic>> get tasks => _tasks;
+  List<Map<String, dynamic>> get tickets => _tickets;
+  List<Map<String, dynamic>> get attendance => _attendance;
+  Map<String, dynamic>? get geofence => _geofence;
+  List<String> get announcements => _announcements;
+  Map<String, dynamic> get appVersion => _appVersion;
+  String? get error => _error;
+
+  static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver'];
+
+  Future<void> _cache(String key, Object value) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(key, jsonEncode(value));
+  }
+
+  Future<dynamic> _fromCache(String key) async {
+    final p = await SharedPreferences.getInstance();
+    final s = p.getString(key);
+    if (s == null) return null;
+    try {
+      return jsonDecode(s);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Baca cache segera (offline-first), lalu refresh dari server di belakang.
+  Future<void> boot() async {
+    _tasks = ((await _fromCache(_k[0])) as List? ?? []).cast<Map<String, dynamic>>();
+    _tickets = ((await _fromCache(_k[1])) as List? ?? []).cast<Map<String, dynamic>>();
+    _attendance = ((await _fromCache(_k[2])) as List? ?? []).cast<Map<String, dynamic>>();
+    _geofence = (await _fromCache(_k[3]) as Map?)?.cast<String, dynamic>();
+    _announcements = ((await _fromCache(_k[4])) as List? ?? []).cast<String>();
+    final v = await _fromCache(_k[5]);
+    if (v is Map) _appVersion = v.cast<String, dynamic>();
+    notifyListeners();
+
+    if (Api.isLoggedIn) {
+      // tidak di-await: UI langsung tampil dari cache
+      refresh();
+    }
+  }
+
+  Future<void> refresh() async {
+    if (!Api.isLoggedIn) return;
+    _error = null;
+    try {
+      await SyncQueue.flush();
+      final results = await Future.wait([
+        Api.collection('worktasks'),
+        Api.collection('tickets'),
+        Api.collection('attendance_records'),
+        Api.geofence(),
+        Api.appVersion(),
+      ]);
+      _tasks = (results[0] as List).cast<Map<String, dynamic>>();
+      _tickets = (results[1] as List).cast<Map<String, dynamic>>();
+      _attendance = (results[2] as List).cast<Map<String, dynamic>>();
+      _geofence = results[3] as Map<String, dynamic>?;
+      _appVersion = results[4] as Map<String, dynamic>;
+      _announcements = [
+        for (final t in _tasks)
+          if ((t['announcement'] ?? '').toString().isNotEmpty) (t['announcement'] as String),
+      ];
+      await _cache(_k[0], _tasks);
+      await _cache(_k[1], _tickets);
+      await _cache(_k[2], _attendance);
+      if (_geofence != null) await _cache(_k[3], _geofence!);
+      await _cache(_k[4], _announcements);
+      await _cache(_k[5], _appVersion);
+    } catch (e) {
+      _error = e.toString();
+    }
+    notifyListeners();
+  }
+
+  Future<void> saveTask(Map<String, dynamic> task) async {
+    final id = (task['id'] ?? 'task_${DateTime.now().millisecondsSinceEpoch}').toString();
+    task['id'] = id;
+    task['updatedAt'] = DateTime.now().toIso8601String();
+    _tasks = [task, ..._tasks.where((t) => t['id'] != id)];
+    notifyListeners();
+    await _cache(_k[0], _tasks);
+    await SyncQueue.enqueue('doc', {'collection': 'worktasks', 'id': id, 'doc': task});
+  }
+
+  Future<void> saveTicket(Map<String, dynamic> ticket) async {
+    final id = (ticket['id'] ?? 'tkt_${DateTime.now().millisecondsSinceEpoch}').toString();
+    ticket['id'] = id;
+    ticket['updatedAt'] = DateTime.now().toIso8601String();
+    _tickets = [ticket, ..._tickets.where((t) => t['id'] != id)];
+    notifyListeners();
+    await _cache(_k[1], _tickets);
+    await SyncQueue.enqueue('doc', {'collection': 'tickets', 'id': id, 'doc': ticket});
+  }
+
+  Future<void> checkInOut(Map<String, dynamic> payload) async {
+    _attendance = [payload, ..._attendance];
+    notifyListeners();
+    await _cache(_k[2], _attendance);
+    await SyncQueue.enqueue('attendance', payload);
+  }
+}

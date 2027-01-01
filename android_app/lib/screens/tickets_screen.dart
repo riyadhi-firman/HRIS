@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../core/data.dart';
+import '../core/repo.dart';
 import '../core/theme.dart';
 
 class TicketsScreen extends StatefulWidget {
@@ -14,38 +14,55 @@ class _TicketsScreenState extends State<TicketsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final p1 = DemoData.tickets.where((t) => t.severity == 'P1').length;
-    return Scaffold(
-      backgroundColor: NK.surface,
-      appBar: AppBar(title: const Text('Tiket')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: [
-              Expanded(child: _kpi('Kepatuhan', '94%', NK.success)),
-              const SizedBox(width: 10),
-              Expanded(child: _kpi('Terbuka', '${DemoData.tickets.length}', NK.info)),
-              const SizedBox(width: 10),
-              Expanded(child: _kpi('Kritis P1', '$p1', NK.danger)),
-            ],
+    return ListenableBuilder(
+      listenable: Repo.I,
+      builder: (context, _) {
+        final tickets = Repo.I.tickets;
+        final open = tickets.where((t) => (t['status'] ?? '') != 'Selesai').length;
+        final p1 = tickets.where((t) => (t['severity'] ?? '') == 'P1').length;
+        final done = tickets.where((t) => t['status'] == 'Selesai').length;
+        final compliance = tickets.isEmpty ? '—' : '${((done / tickets.length) * 100).round()}%';
+        return Scaffold(
+          backgroundColor: NK.surface,
+          appBar: AppBar(title: const Text('Tiket')),
+          body: RefreshIndicator(
+            onRefresh: () => Repo.I.refresh(),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: _kpi('Kepatuhan', compliance, NK.success)),
+                    const SizedBox(width: 10),
+                    Expanded(child: _kpi('Terbuka', '$open', NK.info)),
+                    const SizedBox(width: 10),
+                    Expanded(child: _kpi('Kritis P1', '$p1', p1 > 0 ? NK.danger : NK.success)),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Tiket SLA')),
+                    ButtonSegment(value: true, label: Text('PM & BAST')),
+                  ],
+                  selected: {_pmMode},
+                  onSelectionChanged: (s) => setState(() => _pmMode = s.first),
+                ),
+                const SizedBox(height: 14),
+                if (_pmMode)
+                  _pmCard()
+                else if (tickets.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: Text('Belum ada tiket.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
+                  )
+                else
+                  for (final t in tickets) _ticketCard(t),
+              ],
+            ),
           ),
-          const SizedBox(height: 14),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('Tiket SLA')),
-              ButtonSegment(value: true, label: Text('PM & BAST')),
-            ],
-            selected: {_pmMode},
-            onSelectionChanged: (s) => setState(() => _pmMode = s.first),
-          ),
-          const SizedBox(height: 14),
-          if (_pmMode)
-            _pmCard()
-          else
-            for (final t in DemoData.tickets) _ticketCard(t),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -64,14 +81,25 @@ class _TicketsScreenState extends State<TicketsScreen> {
     );
   }
 
-  Widget _ticketCard(TicketItem t) {
-    final (fg, bg) = switch (t.severity) {
+  Widget _ticketCard(Map<String, dynamic> t) {
+    final sev = (t['severity'] ?? 'P3').toString();
+    final (fg, bg) = switch (sev) {
       'P1' => (NK.danger, NK.dangerBg),
       'P2' => (NK.warning, NK.warningBg),
       _ => (NK.success, NK.successBg),
     };
-    final h = t.remaining.inHours;
-    final m = t.remaining.inMinutes % 60;
+    final sla = (t['slaTargetMinutes'] as num?)?.toInt() ?? 60;
+    final reported = DateTime.tryParse((t['reportedAt'] ?? '').toString());
+    final status = (t['status'] ?? 'Terbuka').toString();
+    Duration remaining;
+    if (reported != null) {
+      remaining = reported.add(Duration(minutes: sla)).difference(DateTime.now());
+    } else {
+      remaining = Duration(minutes: sla);
+    }
+    final overdue = remaining.isNegative;
+    final h = remaining.abs().inHours;
+    final m = remaining.abs().inMinutes % 60;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Card(
@@ -88,30 +116,42 @@ class _TicketsScreenState extends State<TicketsScreen> {
                     children: [
                       Row(
                         children: [
-                          StatusBadge(label: '${t.severity} - ${t.severity == 'P1' ? 'Kritis' : t.severity == 'P2' ? 'Tinggi' : 'Normal'}', fg: fg, bg: bg, pulse: t.severity == 'P1'),
+                          StatusBadge(
+                            label: '$sev - ${sev == 'P1' ? 'Kritis' : sev == 'P2' ? 'Tinggi' : 'Normal'}',
+                            fg: fg,
+                            bg: bg,
+                            pulse: sev == 'P1',
+                          ),
                           const SizedBox(width: 8),
-                          Text(t.code, style: mono(11, w: FontWeight.w500, c: NK.textSecondary)),
+                          Text((t['ticketNumber'] ?? t['id'] ?? '-').toString(),
+                              style: mono(11, w: FontWeight.w500, c: NK.textSecondary)),
                           const Spacer(),
-                          Text('Sisa ${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}', style: mono(12, w: FontWeight.w700, c: fg)),
+                          Text(
+                            overdue ? 'LEWAT ${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}' : 'Sisa ${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}',
+                            style: mono(12, w: FontWeight.w700, c: overdue ? NK.danger : fg),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
-                      Text(t.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                      Text((t['title'] ?? '-').toString(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
-                      Text('Divisi ${t.division}', style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
+                      Text('Status $status · Divisi ${t['divisionId'] ?? '-'}', style: const TextStyle(fontSize: 12, color: NK.textSecondary)),
                       const SizedBox(height: 12),
                       Row(
                         children: [
                           Expanded(
                             child: OutlinedButton(
-                              onPressed: () {},
+                              onPressed: status == 'Terbuka' || status == 'Menunggu' ? () => _updateStatus(t, 'Ditangani') : null,
                               style: OutlinedButton.styleFrom(minimumSize: const Size(48, 44)),
                               child: const Text('Respon'),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: FilledButton(onPressed: () {}, child: const Text('Detail')),
+                            child: FilledButton(
+                              onPressed: status == 'Selesai' ? null : () => _updateStatus(t, 'Selesai'),
+                              child: const Text('Selesai'),
+                            ),
                           ),
                         ],
                       ),
@@ -124,6 +164,13 @@ class _TicketsScreenState extends State<TicketsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _updateStatus(Map<String, dynamic> t, String status) async {
+    final updated = Map<String, dynamic>.from(t)
+      ..['status'] = status
+      ..[status == 'Selesai' ? 'resolvedAt' : 'respondedAt'] = DateTime.now().toIso8601String();
+    await Repo.I.saveTicket(updated);
   }
 
   Widget _pmCard() {
