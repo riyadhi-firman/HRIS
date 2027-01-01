@@ -111,6 +111,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
           employeeId,
         });
         if (res) setError(res);
+      } catch (err) {
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Gagal membuat akun admin. Silakan coba lagi.',
+        );
       } finally {
         setSubmitting(false);
       }
@@ -126,6 +132,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
     try {
       const res = await onLogin(normalizeUsername(username), password);
       if (res) setError(res);
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal memproses login. Silakan coba lagi.',
+      );
     } finally {
       setSubmitting(false);
     }
