@@ -124,7 +124,7 @@ function normalizeUsername(raw: string): string {
   return String(raw || '').trim().toLowerCase();
 }
 
-type AuthedReq = Request & { user?: { id: string; username: string; role: string; displayName: string } };
+type AuthedReq = Request & { user?: { id: string; username: string; role: string; displayName: string; employeeId: string } };
 
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
@@ -134,14 +134,14 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
     res.status(401).json({ ok: false, error: 'Token tidak valid atau kedaluwarsa.' });
     return;
   }
-  const row = db.prepare('SELECT id, username, role, display_name, status FROM users WHERE id = ?').get(payload.sub) as
-    | { id: string; username: string; role: string; display_name: string; status: string }
+  const row = db.prepare('SELECT id, username, role, display_name, status, employee_id FROM users WHERE id = ?').get(payload.sub) as
+    | { id: string; username: string; role: string; display_name: string; status: string; employee_id: string }
     | undefined;
   if (!row || row.status !== 'Aktif') {
     res.status(401).json({ ok: false, error: 'Akun tidak aktif atau tidak ditemukan.' });
     return;
   }
-  (req as AuthedReq).user = { id: row.id, username: row.username, role: row.role, displayName: row.display_name };
+  (req as AuthedReq).user = { id: row.id, username: row.username, role: row.role, displayName: row.display_name, employeeId: row.employee_id || '' };
   next();
 }
 
@@ -277,7 +277,7 @@ export function registerApi(app: Express) {
     let row = db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
       | {
           id: string; username: string; display_name: string; role: string; status: string;
-          password_hash: string; password_salt: string;
+          password_hash: string; password_salt: string; employee_id: string;
         }
       | undefined;
 
@@ -322,7 +322,7 @@ export function registerApi(app: Express) {
     res.json({
       ok: true,
       token,
-      user: { id: row.id, username: row.username, displayName: row.display_name, role: row.role },
+      user: { id: row.id, username: row.username, displayName: row.display_name, role: row.role, employeeId: row.employee_id || '' },
     });
   });
 
@@ -879,6 +879,91 @@ export function registerApi(app: Express) {
       ? db.prepare('SELECT * FROM attendance_events WHERE employee_id = ? ORDER BY date DESC, clock DESC LIMIT 200').all(employeeId)
       : db.prepare('SELECT * FROM attendance_events ORDER BY date DESC, clock DESC LIMIT 200').all();
     res.json({ ok: true, items: rows });
+  });
+
+  // ---- Profil karyawan milik akun yang login (untuk fitur "lengkapi data") ----
+  const PROFILE_FIELDS = [
+    'photoDataUrl', 'phone', 'email', 'idCardNumber', 'birthPlace', 'birthDate', 'gender',
+    'address', 'emergencyContactName', 'emergencyContactPhone', 'emergencyContactRelation',
+    'bankName', 'bankAccountNumber', 'bankAccountHolder',
+  ] as const;
+
+  function findEmployeeDoc(employeeId: string): { id: string; doc: Record<string, unknown> } | null {
+    if (!employeeId) return null;
+    const row = db.prepare('SELECT id, doc FROM collections WHERE name = ? AND id = ?').get('employees', employeeId) as
+      | { id: string; doc: string }
+      | undefined;
+    if (!row) return null;
+    try {
+      return { id: row.id, doc: JSON.parse(row.doc) as Record<string, unknown> };
+    } catch {
+      return null;
+    }
+  }
+
+  app.get('/api/me/profile', requireAuth, (req, res) => {
+    const user = (req as AuthedReq).user!;
+    const found = findEmployeeDoc(user.employeeId);
+    res.json({
+      ok: true,
+      employeeId: user.employeeId || '',
+      profile: found ? found.doc : null,
+      displayName: user.displayName,
+      role: user.role,
+    });
+  });
+
+  app.put('/api/me/profile', requireAuth, (req, res) => {
+    const user = (req as AuthedReq).user!;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const ts = nowIso();
+    let employeeId = user.employeeId;
+    let doc: Record<string, unknown> = {};
+
+    const existing = findEmployeeDoc(employeeId);
+    if (existing) {
+      doc = { ...existing.doc };
+    } else {
+      // Akun belum tertaut ke data karyawan -> buat record karyawan baru dan tautkan.
+      employeeId = `emp_${crypto.randomUUID()}`;
+      doc = {
+        id: employeeId,
+        nik: '',
+        name: user.displayName,
+        divisionId: '',
+        position: '',
+        phone: '',
+        email: '',
+        joinDate: ts.slice(0, 10),
+        shiftPattern: 'Reguler',
+        annualLeaveQuota: 12,
+        status: 'Aktif',
+        highlighted: false,
+        order: 0,
+        appRole: user.role,
+      };
+    }
+
+    for (const key of PROFILE_FIELDS) {
+      if (key in body) {
+        const v = body[key];
+        if (v === null || v === undefined || v === '') delete doc[key];
+        else doc[key] = typeof v === 'string' ? v.slice(0, 600000) : v;
+      }
+    }
+    if (typeof body.name === 'string' && body.name.trim()) doc.name = body.name.trim();
+    doc.profileCompletedAt = ts;
+    doc.updatedAt = ts;
+
+    db.prepare(
+      `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('employees', ?, ?, ?, ?)
+       ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
+    ).run(employeeId, JSON.stringify(doc), ts, ts);
+
+    if (employeeId !== user.employeeId) {
+      db.prepare('UPDATE users SET employee_id = ? WHERE id = ?').run(employeeId, user.id);
+    }
+    res.json({ ok: true, employeeId, profile: doc });
   });
 
   // ---- RBAC: matriks izin per peran (dibaca dari state web, fallback default) ----

@@ -12,7 +12,8 @@ import 'settings_pages.dart';
 class MoreScreen extends StatelessWidget {
   final VoidCallback onLogout;
   final VoidCallback onToggleTheme;
-  const MoreScreen({super.key, required this.onLogout, required this.onToggleTheme});
+  final VoidCallback onOpenProfile;
+  const MoreScreen({super.key, required this.onLogout, required this.onToggleTheme, required this.onOpenProfile});
 
   @override
   Widget build(BuildContext context) {
@@ -98,6 +99,13 @@ class MoreScreen extends StatelessWidget {
           Card(
             child: Column(
               children: [
+                ListTile(
+                  leading: const Icon(Icons.badge_outlined),
+                  title: const Text('Lengkapi Data Profil'),
+                  subtitle: const Text('Foto, KTP, kontak darurat, rekening'),
+                  onTap: onOpenProfile,
+                ),
+                const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.sync),
                   title: const Text('Sinkronisasi Offline'),

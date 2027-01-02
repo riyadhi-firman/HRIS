@@ -160,6 +160,17 @@ class Api {
   }
 
   /// Halaman yang boleh dilihat peran saat ini (dari matriks RBAC server).
+  /// Profil karyawan milik akun yang login.
+  static Future<Map<String, dynamic>?> myProfile() async {
+    final r = await _get('/api/me/profile');
+    return (r['profile'] as Map?)?.cast<String, dynamic>();
+  }
+
+  static Future<Map<String, dynamic>> saveMyProfile(Map<String, dynamic> profile) async {
+    final r = await _put('/api/me/profile', profile);
+    return (r['profile'] as Map).cast<String, dynamic>();
+  }
+
   static Future<List<String>> rbacPages() async {
     final r = await _get('/api/rbac');
     return ((r['pages'] as List?) ?? const []).map((e) => e.toString()).toList();

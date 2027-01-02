@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netkerja/core/modules.dart';
+import 'package:netkerja/core/profile.dart';
 
 void main() {
   test('menuAllowed: Admin wildcard melihat semua menu', () {
@@ -32,6 +33,37 @@ void main() {
     }
   });
 
+  test('profil: kosong -> belum lengkap, 9 field wajib hilang', () {
+    expect(isProfileComplete({}), isFalse);
+    expect(missingRequiredFields({}).length, 9);
+    expect(profileCompletionPct({}), 0);
+  });
+
+  test('profil: semua wajib terisi -> lengkap 100%', () {
+    final p = {
+      'photoDataUrl': 'data:image/jpeg;base64,${'A' * 80}',
+      'phone': '081234567890',
+      'email': 'user@contoh.id',
+      'idCardNumber': '3201010101010001',
+      'birthDate': '1995-05-20',
+      'gender': 'Laki-laki',
+      'address': 'Jl. Merdeka No. 10, Jakarta',
+      'emergencyContactName': 'Budi',
+      'emergencyContactPhone': '081298765432',
+    };
+    expect(isProfileComplete(p), isTrue);
+    expect(profileCompletionPct(p), 100);
+  });
+
+  test('profil: validasi format (email, KTP, HP, tanggal)', () {
+    expect(profileFieldFilled('email', {'email': 'bukan-email'}), isFalse);
+    expect(profileFieldFilled('idCardNumber', {'idCardNumber': '123'}), isFalse);
+    expect(profileFieldFilled('phone', {'phone': '0812'}), isFalse);
+    expect(profileFieldFilled('birthDate', {'birthDate': '20-05-1995'}), isFalse);
+    expect(profileFieldFilled('gender', {'gender': 'X'}), isFalse);
+    expect(profileFieldFilled('bank', {'bankName': 'BCA', 'bankAccountNumber': '1234567'}), isTrue);
+  });
+
   test('moduleDefs mencakup semua menu kecuali Laporan', () {
     for (final t in menuRbacPage.keys) {
       if (t == 'Laporan & Analitik') continue;
@@ -39,3 +71,5 @@ void main() {
     }
   });
 }
+
+// --- Kelengkapan profil ---

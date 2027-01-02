@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api.dart';
 import 'core/background.dart';
+import 'core/profile.dart';
 import 'core/repo.dart';
 import 'core/sync.dart';
 import 'core/theme.dart';
@@ -12,6 +13,7 @@ import 'screens/attendance_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'screens/tickets_screen.dart';
 import 'screens/more_screen.dart';
+import 'screens/profile_completion_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,11 +41,32 @@ class NetKerjaApp extends StatefulWidget {
 class _NetKerjaAppState extends State<NetKerjaApp> {
   bool _loggedIn = Api.isLoggedIn;
   ThemeMode _mode = ThemeMode.light;
+  Map<String, dynamic>? _profile;
+  bool _profileChecked = false;
 
   @override
   void initState() {
     super.initState();
     NK.dark = _mode == ThemeMode.dark;
+    if (_loggedIn) _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final p = await Api.myProfile();
+      if (!mounted) return;
+      setState(() {
+        _profile = p ?? <String, dynamic>{};
+        _profileChecked = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      // gagal memuat profil (offline) -> jangan blokir aplikasi
+      setState(() {
+        _profile = null;
+        _profileChecked = true;
+      });
+    }
   }
 
   void _toggleTheme() {
@@ -59,6 +82,7 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
     await SyncQueue.init();
     await BackgroundScheduler.start();
     await Repo.I.refresh();
+    await _loadProfile();
     if (mounted) setState(() => _loggedIn = true);
   }
 
@@ -71,14 +95,33 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
       darkTheme: darkTheme(),
       themeMode: _mode,
       home: _loggedIn
-          ? MainShell(
-              onLogout: () async {
-                await BackgroundScheduler.stop();
-                await Api.logout();
-                setState(() => _loggedIn = false);
-              },
-              onToggleTheme: _toggleTheme,
-            )
+          ? (_profileChecked && _profile != null && !isProfileComplete(_profile!)
+              ? ProfileCompletionScreen(
+                  initial: _profile!,
+                  canSkip: false,
+                  onDone: () => _loadProfile(),
+                )
+              : MainShell(
+                  onLogout: () async {
+                    await BackgroundScheduler.stop();
+                    await Api.logout();
+                    setState(() {
+                      _loggedIn = false;
+                      _profile = null;
+                      _profileChecked = false;
+                    });
+                  },
+                  onToggleTheme: _toggleTheme,
+                  onOpenProfile: () async {
+                    final p = _profile ?? <String, dynamic>{};
+                    await Navigator.of(context).push<bool>(
+                      MaterialPageRoute<bool>(
+                        builder: (_) => ProfileCompletionScreen(initial: p, canSkip: true),
+                      ),
+                    );
+                    await _loadProfile();
+                  },
+                ))
           : LoginScreen(onLogin: _afterLogin),
     );
   }
@@ -87,7 +130,8 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
 class MainShell extends StatefulWidget {
   final VoidCallback onLogout;
   final VoidCallback onToggleTheme;
-  const MainShell({super.key, required this.onLogout, required this.onToggleTheme});
+  final VoidCallback onOpenProfile;
+  const MainShell({super.key, required this.onLogout, required this.onToggleTheme, required this.onOpenProfile});
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -98,7 +142,7 @@ class _MainShellState extends State<MainShell> {
   bool _updateDialogOpen = false;
 
   /// Harus sama dengan versionCode di pubspec.yaml (`version: X.Y.Z+N` → N).
-  static const _localVersionCode = 8;
+  static const _localVersionCode = 9;
 
   @override
   void initState() {
@@ -168,7 +212,7 @@ class _MainShellState extends State<MainShell> {
       const AttendanceScreen(),
       const TasksScreen(),
       const TicketsScreen(),
-      MoreScreen(onLogout: widget.onLogout, onToggleTheme: widget.onToggleTheme),
+      MoreScreen(onLogout: widget.onLogout, onToggleTheme: widget.onToggleTheme, onOpenProfile: widget.onOpenProfile),
     ];
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),
