@@ -418,8 +418,27 @@ export default function App() {
 
   // Muat state dari server sekali saat API aktif (timpa cache lokal bila server punya data).
   const [serverHydrated, setServerHydrated] = useState(false);
+  const [hydrateTick, setHydrateTick] = useState(0);
+  // Browser baru (tanpa localStorage) tetap harus tahu akun sudah ada di server
+  // agar tidak disodori form "Buat Akun Admin Pertama".
+  const [serverHasAccounts, setServerHasAccounts] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!isApiEnabled() || serverHydrated) return;
+    if (isApiEnabled()) return;
+    let cancelled = false;
+    void apiNeedsSetup()
+      .then((needs) => {
+        if (!cancelled) setServerHasAccounts(!needs);
+      })
+      .catch(() => {
+        if (!cancelled) setServerHasAccounts(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (!isApiEnabled()) return;
+    if (serverHydrated && hydrateTick === 0) return;
     let cancelled = false;
     void apiFetchState().then((res) => {
       if (cancelled) return;
@@ -435,18 +454,21 @@ export default function App() {
         ...prev,
         ...remote,
       }) as AppState);
-      // Validasi sesi tersimpan terhadap akun hasil hydrate.
-      setCurrentUserId((prevId) => {
-        if (!prevId) return prevId;
-        const accounts = (remote.userAccounts as Array<{ id: string; status?: string }> | undefined) ?? [];
-        const found = accounts.find((a) => a.id === prevId && (a.status ?? 'Aktif') === 'Aktif');
-        return found ? prevId : null;
-      });
+      // Validasi sesi tersimpan terhadap akun hasil hydrate (hanya saat load awal,
+      // bukan setelah login — id akun lokal bisa berbeda dari id di server).
+      if (hydrateTick === 0) {
+        setCurrentUserId((prevId) => {
+          if (!prevId) return prevId;
+          const accounts = (remote.userAccounts as Array<{ id: string; status?: string }> | undefined) ?? [];
+          const found = accounts.find((a) => a.id === prevId && (a.status ?? 'Aktif') === 'Aktif');
+          return found ? prevId : null;
+        });
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [serverHydrated]);
+  }, [serverHydrated, hydrateTick]);
 
   useEffect(() => {
     saveAccessProfile(accessProfile);
@@ -947,6 +969,7 @@ export default function App() {
       ),
     }));
     setCurrentUserId(target.id);
+    setHydrateTick((n) => n + 1);
     setAccessProfile({
       role: target.role,
       employeeId:
@@ -6103,7 +6126,7 @@ export default function App() {
         <LoginView
           company={state.company}
           employees={state.employees}
-          hasAccounts={state.userAccounts.length > 0}
+          hasAccounts={state.userAccounts.length > 0 || serverHasAccounts === true}
           onLogin={handleLogin}
           onSetupFirstAdmin={handleSetupFirstAdmin}
         />

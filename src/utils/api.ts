@@ -134,7 +134,9 @@ export function apiSaveStateDebounced(state: AppState): void {
       const nextVal = (state as unknown as Record<string, unknown>)[k];
       const prevVal = lastSnapshot ? (lastSnapshot as unknown as Record<string, unknown>)[k] : undefined;
       patch[k] = nextVal;
-      if (Array.isArray(nextVal) && Array.isArray(prevVal) && nextVal.length < prevVal.length) {
+      // userAccounts dikelola lewat /api/users; jangan pernah dianggap otoritatif
+      // agar login dari browser baru tidak menghapus daftar akun di server.
+      if (k !== 'userAccounts' && Array.isArray(nextVal) && Array.isArray(prevVal) && nextVal.length < prevVal.length) {
         authoritative.push(k);
       }
     }
