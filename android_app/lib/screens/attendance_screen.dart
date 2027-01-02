@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import '../core/repo.dart';
@@ -147,6 +148,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       'photo': _photoB64,
     };
     await Repo.I.checkInOut(payload);
+    HapticFeedback.mediumImpact();
     if (!mounted) return;
     setState(() => _photoB64 = null);
     ScaffoldMessenger.of(context).showSnackBar(

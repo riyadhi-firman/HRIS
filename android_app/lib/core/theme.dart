@@ -117,7 +117,7 @@ ThemeData darkTheme() {
   );
 }
 
-class StatusBadge extends StatelessWidget {
+class StatusBadge extends StatefulWidget {
   final String label;
   final Color fg;
   final Color bg;
@@ -126,11 +126,37 @@ class StatusBadge extends StatelessWidget {
   const StatusBadge({super.key, required this.label, required this.fg, required this.bg, this.pulse = false});
 
   @override
+  State<StatusBadge> createState() => _StatusBadgeState();
+}
+
+class _StatusBadgeState extends State<StatusBadge> with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.pulse) {
+      _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Container(
+    final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
-      child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
+      decoration: BoxDecoration(color: widget.bg, borderRadius: BorderRadius.circular(8)),
+      child: Text(widget.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: widget.fg)),
+    );
+    if (_ctrl == null) return badge;
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.55, end: 1.0).animate(CurvedAnimation(parent: _ctrl!, curve: Curves.easeInOut)),
+      child: badge,
     );
   }
 }

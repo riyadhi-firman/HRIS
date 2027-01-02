@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:signature/signature.dart';
 import '../core/theme.dart';
 
@@ -38,6 +39,7 @@ class _SignaturePageState extends State<SignaturePage> {
     }
     final bytes = await _controller.toPngBytes();
     if (bytes == null || !mounted) return;
+    HapticFeedback.mediumImpact();
     Navigator.of(context).pop('data:image/png;base64,${base64Encode(bytes)}');
   }
 

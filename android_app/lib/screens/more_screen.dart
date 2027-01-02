@@ -1,4 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:share_plus/share_plus.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../core/api.dart';
 import '../core/data.dart';
@@ -390,6 +395,28 @@ class ReportsPage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _exportReport(context, 'pdf'),
+                        icon: const Icon(Icons.picture_as_pdf_outlined),
+                        label: const Text('Export PDF'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _exportReport(context, 'csv'),
+                        icon: const Icon(Icons.table_chart_outlined),
+                        label: const Text('Export Excel'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
@@ -413,6 +440,73 @@ class ReportsPage extends StatelessWidget {
         );
       },
     );
+  }
+
+  Future<void> _exportReport(BuildContext context, String kind) async {
+    final r = Repo.I;
+    final att = r.attendance;
+    final tickets = r.tickets;
+    final tasks = r.tasks;
+    final days = <String>{};
+    for (final a in att) {
+      final d = (a['date'] ?? '').toString();
+      if (d.isNotEmpty) days.add(d);
+    }
+    final hadir = att.where((a) => (a['kind'] ?? 'in') == 'in').length;
+    final attendancePct = days.isEmpty ? 0 : ((hadir / days.length) * 100).clamp(0, 100).round();
+    final done = tickets.where((t) => (t['status'] ?? '') == 'Selesai').length;
+    final slaPct = tickets.isEmpty ? 0 : ((done / tickets.length) * 100).round();
+    final now = DateTime.now();
+    final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+
+    try {
+      if (kind == 'pdf') {
+        final doc = pw.Document();
+        doc.addPage(pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(36),
+          build: (ctx) => pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text('Laporan & Analitik NetKerja', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+              pw.SizedBox(height: 4),
+              pw.Text('Dibuat: ${now.toIso8601String().substring(0, 16).replaceAll('T', ' ')}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+              pw.SizedBox(height: 16),
+              pw.Text('Kehadiran: $attendancePct%', style: const pw.TextStyle(fontSize: 12)),
+              pw.Text('Kepatuhan SLA: $slaPct%', style: const pw.TextStyle(fontSize: 12)),
+              pw.SizedBox(height: 12),
+              pw.Text('Ringkasan', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+              pw.Text('Total absensi: ${att.length}', style: const pw.TextStyle(fontSize: 11)),
+              pw.Text('Total tiket: ${tickets.length} (selesai $done)', style: const pw.TextStyle(fontSize: 11)),
+              pw.Text('Total tugas: ${tasks.length} (selesai ${tasks.where((t) => t['status'] == 'Selesai').length})', style: const pw.TextStyle(fontSize: 11)),
+            ],
+          ),
+        ));
+        final dir = await getApplicationSupportDirectory();
+        final file = File('${dir.path}/laporan-netkerja-$stamp.pdf');
+        await file.writeAsBytes(await doc.save());
+        await Share.shareXFiles([XFile(file.path)], text: 'Laporan NetKerja $stamp');
+      } else {
+        final rows = <List<String>>[
+          ['Metrik', 'Nilai'],
+          ['Kehadiran', '$attendancePct%'],
+          ['Kepatuhan SLA', '$slaPct%'],
+          ['Total absensi', '${att.length}'],
+          ['Total tiket', '${tickets.length}'],
+          ['Tiket selesai', '$done'],
+          ['Total tugas', '${tasks.length}'],
+          ['Tugas selesai', '${tasks.where((t) => t['status'] == 'Selesai').length}'],
+        ];
+        final csv = rows.map((r) => r.map((c) => '"${c.replaceAll('"', '""')}"').join(',')).join('\n');
+        final dir = await getApplicationSupportDirectory();
+        final file = File('${dir.path}/laporan-netkerja-$stamp.csv');
+        await file.writeAsString(csv);
+        await Share.shareXFiles([XFile(file.path)], text: 'Laporan NetKerja $stamp');
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal export: $e')));
+    }
   }
 
   Widget _row(String label, String value) => Padding(

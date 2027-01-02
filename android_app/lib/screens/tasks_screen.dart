@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../core/api.dart';
@@ -18,6 +19,7 @@ class TasksScreen extends StatefulWidget {
 
 class _TasksScreenState extends State<TasksScreen> {
   String _filter = 'Semua';
+  String _query = '';
   static const _filters = ['Semua', 'Belum Mulai', 'Berjalan', 'Menunggu Review', 'Selesai', 'Ditunda'];
 
   @override
@@ -26,11 +28,18 @@ class _TasksScreenState extends State<TasksScreen> {
       listenable: Repo.I,
       builder: (context, _) {
         final all = Repo.I.tasks;
+        final q = _query.trim().toLowerCase();
         final items = all.where((t) {
           final st = (t['status'] ?? '').toString();
-          if (_filter == 'Semua') return true;
-          if (_filter == 'Menunggu Review') return st == 'Menunggu Review' || st == 'Review';
-          return st == _filter;
+          if (_filter != 'Semua') {
+            if (_filter == 'Menunggu Review') {
+              if (st != 'Menunggu Review' && st != 'Review') return false;
+            } else if (st != _filter) {
+              return false;
+            }
+          }
+          if (q.isEmpty) return true;
+          return t.values.any((v) => v != null && v.toString().toLowerCase().contains(q));
         }).toList();
         return Scaffold(
           backgroundColor: NK.surface,
@@ -56,6 +65,17 @@ class _TasksScreenState extends State<TasksScreen> {
           ),
           body: Column(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: TextField(
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: const InputDecoration(
+                    hintText: 'Cari tugas, pelanggan, lokasi...',
+                    prefixIcon: Icon(Icons.search),
+                    isDense: true,
+                  ),
+                ),
+              ),
               SizedBox(
                 height: 56,
                 child: ListView.separated(
@@ -191,6 +211,12 @@ class _TasksScreenState extends State<TasksScreen> {
     );
     var techSig = (t['techSignatureDataUrl'] ?? '').toString();
     var custSig = (t['customerSignatureDataUrl'] ?? '').toString();
+    final checklist = List<Map<String, dynamic>>.from(
+      ((t['checklist'] as List?) ?? const []).whereType<Map>().map((m) => m.cast<String, dynamic>()),
+    );
+    final serials = List<Map<String, dynamic>>.from(
+      ((t['usedSerialNumbers'] as List?) ?? const []).whereType<Map>().map((m) => m.cast<String, dynamic>()),
+    );
 
     await showModalBottomSheet<void>(
       context: context,
@@ -239,6 +265,92 @@ class _TasksScreenState extends State<TasksScreen> {
                   onChanged: (v) => setSt(() => newProgress = v),
                 ),
                 Text('Progres ${(newProgress * 100).round()}%', style: mono(12, w: FontWeight.w600, c: NK.navy)),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    const Text('Checklist Pekerjaan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final ctl = TextEditingController();
+                        final label = await showDialog<String>(
+                          context: ctx,
+                          builder: (d) => AlertDialog(
+                            title: const Text('Tambah Item Checklist'),
+                            content: TextField(controller: ctl, autofocus: true, decoration: const InputDecoration(labelText: 'Nama pekerjaan')),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.of(d).pop(), child: const Text('Batal')),
+                              FilledButton(onPressed: () => Navigator.of(d).pop(ctl.text.trim()), child: const Text('Tambah')),
+                            ],
+                          ),
+                        );
+                        if (label != null && label.isNotEmpty) {
+                          setSt(() => checklist.add({
+                                'id': 'ck_${DateTime.now().microsecondsSinceEpoch}',
+                                'label': label,
+                                'done': false,
+                              }));
+                        }
+                      },
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('Tambah', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+                if (checklist.isEmpty)
+                  Text('Belum ada checklist.', style: TextStyle(fontSize: 12, color: NK.textSecondary))
+                else
+                  for (var i = 0; i < checklist.length; i++)
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: checklist[i]['done'] == true,
+                      title: Text((checklist[i]['label'] ?? '').toString(), style: const TextStyle(fontSize: 13)),
+                      onChanged: (v) => setSt(() => checklist[i]['done'] = v ?? false),
+                      secondary: IconButton(
+                        icon: const Icon(Icons.close, size: 16),
+                        onPressed: () => setSt(() => checklist.removeAt(i)),
+                      ),
+                    ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Text('Serial Number Terpakai', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final code = await Navigator.of(ctx).push<String>(
+                          MaterialPageRoute<String>(builder: (_) => const _ScanPage()),
+                        );
+                        if (code != null && code.isNotEmpty) {
+                          setSt(() => serials.add({
+                                'itemId': '',
+                                'itemCode': '',
+                                'itemName': 'Alat',
+                                'serialNumber': code,
+                              }));
+                        }
+                      },
+                      icon: const Icon(Icons.qr_code_scanner, size: 16),
+                      label: const Text('Scan', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+                if (serials.isEmpty)
+                  Text('Belum ada SN terpakai.', style: TextStyle(fontSize: 12, color: NK.textSecondary))
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (var i = 0; i < serials.length; i++)
+                        InputChip(
+                          label: Text((serials[i]['serialNumber'] ?? '').toString(), style: mono(11, w: FontWeight.w600)),
+                          onDeleted: () => setSt(() => serials.removeAt(i)),
+                        ),
+                    ],
+                  ),
                 const SizedBox(height: 18),
                 const Text('Foto Bukti', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
@@ -365,7 +477,9 @@ class _TasksScreenState extends State<TasksScreen> {
                         ..['title'] = newTitle
                         ..['status'] = newStatus
                         ..['progress'] = newProgress
-                        ..['evidencePhotos'] = photos;
+                        ..['evidencePhotos'] = photos
+                        ..['checklist'] = checklist
+                        ..['usedSerialNumbers'] = serials;
                       if (techSig.isNotEmpty) updated['techSignatureDataUrl'] = techSig;
                       if (custSig.isNotEmpty) {
                         updated['customerSignatureDataUrl'] = custSig;
@@ -496,6 +610,7 @@ class _ScanPageState extends State<_ScanPage> {
                   onDetect: (capture) {
                     final raw = capture.barcodes.firstOrNull?.rawValue;
                     if (raw != null && _code == null) {
+                      HapticFeedback.mediumImpact();
                       setState(() => _code = raw);
                     }
                   },

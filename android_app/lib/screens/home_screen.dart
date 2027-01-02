@@ -18,7 +18,12 @@ class HomeScreen extends StatelessWidget {
         final r = Repo.I;
         final activeTasks = r.tasks.where((t) => t['status'] == 'Berjalan').length;
         final openTickets = r.tickets.where((t) => t['status'] != 'Selesai').length;
-        final p1 = r.tickets.where((t) => t['severity'] == 'P1').length;
+        final p1 = r.tickets.where((t) => (t['severity'] ?? '').toString().split(' ').first == 'P1').length;
+        final lowStock = r.inventory.where((it) {
+          final stock = (it['stock'] as num?)?.toDouble() ?? 0;
+          final minStock = (it['minStock'] as num?)?.toDouble() ?? 0;
+          return minStock > 0 && stock <= minStock;
+        }).length;
         return Scaffold(
           backgroundColor: NK.surface,
           body: RefreshIndicator(
@@ -34,7 +39,7 @@ class HomeScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _kpiGrid(activeTasks, openTickets, p1),
+                      _kpiGrid(activeTasks, openTickets, p1, lowStock),
                       const SizedBox(height: 16),
                       _quickActions(),
                       const SizedBox(height: 16),
@@ -114,7 +119,7 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _kpiGrid(int activeTasks, int openTickets, int p1) {
+  Widget _kpiGrid(int activeTasks, int openTickets, int p1, int lowStock) {
     final att = Repo.I.attendance;
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final todayEvents = att.where((a) => (a['date'] ?? '').toString().startsWith(today)).length;
@@ -122,7 +127,7 @@ class HomeScreen extends StatelessWidget {
       'Absensi Hari Ini': todayEvents > 0 ? '$todayEvents' : '—',
       'Tugas Berjalan': '$activeTasks',
       'Tiket SLA Aktif': '$openTickets',
-      'Kritis P1': '$p1',
+      'Stok Menipis': '$lowStock',
     };
     return GridView.count(
       crossAxisCount: 2,
@@ -141,7 +146,7 @@ class HomeScreen extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(e.key, style: TextStyle(fontSize: 12, color: NK.textSecondary)),
-                  Text(e.value, style: mono(22, w: FontWeight.w700, c: e.key == 'Kritis P1' && p1 > 0 ? NK.danger : NK.navy)),
+                  Text(e.value, style: mono(22, w: FontWeight.w700, c: e.key == 'Stok Menipis' && lowStock > 0 ? NK.danger : NK.navy)),
                 ],
               ),
             ),
