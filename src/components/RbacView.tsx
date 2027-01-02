@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Eye,
   EyeOff,
-  Info,
   KeyRound,
   Lock,
   Pencil,
@@ -385,14 +384,6 @@ export const RbacView: React.FC<RbacViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Local RBAC info banner */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-xs text-blue-950">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#163A6C]" />
-        <p className="leading-relaxed">
-          <strong>Akun Login & RBAC Lokal (Browser):</strong> Buat akun login di tab <strong>Akun User</strong>, atur izin halaman & aksi di tab <strong>Matriks Hak Akses</strong>, dan simulasikan peran karyawan. Kata sandi disimpan dalam bentuk hash PBKDF2 di browser perangkat ini (tanpa server cloud).
-        </p>
-      </div>
-
       {/* Role KPI Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {RBAC_ROLES.map((role) => {
