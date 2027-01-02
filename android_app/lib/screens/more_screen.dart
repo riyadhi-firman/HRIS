@@ -194,10 +194,10 @@ class MoreScreen extends StatelessWidget {
                       leading: const Icon(Icons.system_update_outlined),
                       title: const Text('Versi Aplikasi'),
                       subtitle: Text(
-                        'Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: 1.6.2'
-                        '${((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 14 ? ' · update tersedia' : ''}',
+                        'Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: 1.7.0'
+                        '${((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 15 ? ' · update tersedia' : ''}',
                       ),
-                      trailing: ((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 14
+                      trailing: ((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 15
                           ? Icon(Icons.arrow_circle_up, color: NK.warning)
                           : null,
                       onTap: () async {
@@ -205,7 +205,7 @@ class MoreScreen extends StatelessWidget {
                         if (!context.mounted) return;
                         final v = Repo.I.appVersion;
                         final remote = (v['versionCode'] as num?)?.toInt() ?? 0;
-                        if (remote <= 14) {
+                        if (remote <= 15) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('Aplikasi sudah versi terbaru.')),
                           );

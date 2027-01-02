@@ -183,6 +183,19 @@ class Api {
     return (r['profile'] as Map).cast<String, dynamic>();
   }
 
+  /// Verifikasi wajah selfie vs foto profil terdaftar (endpoint sama dengan web).
+  static Future<Map<String, dynamic>> verifyFace({
+    required String referencePhotoDataUrl,
+    required String livePhotoDataUrl,
+    String employeeName = '',
+  }) async {
+    return _post('/api/face/verify', {
+      'referencePhotoDataUrl': referencePhotoDataUrl,
+      'livePhotoDataUrl': livePhotoDataUrl,
+      'employeeName': employeeName,
+    });
+  }
+
   static Future<List<String>> rbacPages() async {
     final r = await _get('/api/rbac');
     return ((r['pages'] as List?) ?? const []).map((e) => e.toString()).toList();

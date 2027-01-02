@@ -18,6 +18,7 @@ class Repo extends ChangeNotifier {
   List<String> _rbacPages = ['*'];
   List<Map<String, dynamic>> _pmRecords = [];
   List<Map<String, dynamic>> _inventory = [];
+  Map<String, dynamic>? _profile;
   Map<String, dynamic>? _workHours;
   String? _error;
 
@@ -30,10 +31,11 @@ class Repo extends ChangeNotifier {
   List<String> get rbacPages => _rbacPages;
   List<Map<String, dynamic>> get pmRecords => _pmRecords;
   List<Map<String, dynamic>> get inventory => _inventory;
+  Map<String, dynamic>? get profile => _profile;
   Map<String, dynamic>? get workHours => _workHours;
   String? get error => _error;
 
-  static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver', 'nk_rbac', 'nk_pm', 'nk_wh', 'nk_inv'];
+  static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver', 'nk_rbac', 'nk_pm', 'nk_wh', 'nk_inv', 'nk_prof'];
 
   Future<void> _cache(String key, Object value) async {
     final p = await SharedPreferences.getInstance();
@@ -65,6 +67,7 @@ class Repo extends ChangeNotifier {
     _pmRecords = ((await _fromCache(_k[7])) as List? ?? []).cast<Map<String, dynamic>>();
     _workHours = (await _fromCache(_k[8]) as Map?)?.cast<String, dynamic>();
     _inventory = ((await _fromCache(_k[9])) as List? ?? []).cast<Map<String, dynamic>>();
+    _profile = (await _fromCache(_k[10]) as Map?)?.cast<String, dynamic>();
     notifyListeners();
 
     if (Api.isLoggedIn) {
@@ -99,6 +102,7 @@ class Repo extends ChangeNotifier {
         Api.pmRecords(),
         Api.workHours(),
         Api.collection('inventory_items'),
+        Api.myProfile(),
       ]);
       _tasks = (results[0] as List).cast<Map<String, dynamic>>();
       _tickets = (results[1] as List).cast<Map<String, dynamic>>();
@@ -109,6 +113,7 @@ class Repo extends ChangeNotifier {
       _pmRecords = (results[6] as List).cast<Map<String, dynamic>>();
       _workHours = results[7] as Map<String, dynamic>?;
       _inventory = (results[8] as List).cast<Map<String, dynamic>>();
+      _profile = results[9] as Map<String, dynamic>?;
       _announcements = [
         for (final t in _tasks)
           if ((t['announcement'] ?? '').toString().isNotEmpty) (t['announcement'] as String),
@@ -123,6 +128,7 @@ class Repo extends ChangeNotifier {
       await _cache(_k[7], _pmRecords);
       if (_workHours != null) await _cache(_k[8], _workHours!);
       await _cache(_k[9], _inventory);
+      if (_profile != null) await _cache(_k[10], _profile!);
     } catch (e) {
       _error = e.toString();
     }

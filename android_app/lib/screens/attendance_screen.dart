@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
+import '../core/api.dart';
 import '../core/id_fmt.dart';
 import '../core/repo.dart';
 import '../core/sync.dart';
 import '../core/theme.dart';
+import 'selfie_camera_page.dart';
 
 class AttendanceScreen extends StatefulWidget {
   const AttendanceScreen({super.key});
@@ -27,6 +28,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   String? _photoB64;
   bool _selfiePromptOpen = false;
   bool _autoSelfieTried = false;
+  bool _verifyingFace = false;
+  bool? _faceMatched;
+  String _faceReason = '';
+  int _faceConfidence = 0;
 
   // Default kantor; ditimpa config server (set_geofence) bila ada.
   double _lat = -6.2400;
@@ -117,7 +122,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   bool get _gpsValid => _pos != null && !_mockDetected && _distance != null && _distance! <= _radius;
-  bool get _canSubmit => _gpsValid && _photoB64 != null;
+
+  /// Foto profil terdaftar (referensi verifikasi wajah).
+  String get _referencePhoto => (Repo.I.profile?['photoDataUrl'] ?? '').toString();
+
+  bool get _hasReference => _referencePhoto.startsWith('data:image/');
+
+  /// Wajah harus cocok bila foto referensi tersedia; bila belum ada foto referensi, selfie cukup.
+  bool get _faceValid => !_hasReference || _faceMatched == true;
+
+  bool get _canSubmit => _gpsValid && _photoB64 != null && _faceValid && !_verifyingFace;
 
   Future<void> _selfie({bool auto = false}) async {
     if (_selfiePromptOpen) return;
@@ -139,19 +153,57 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
     _selfiePromptOpen = true;
     try {
-      final picker = ImagePicker();
-      final x = await picker.pickImage(
-        source: ImageSource.camera,
-        preferredCameraDevice: CameraDevice.front,
-        maxWidth: 480,
-        imageQuality: 72,
+      // Kamera depan in-app (bukan aplikasi kamera bawaan yang bisa jadi kamera belakang).
+      final dataUrl = await Navigator.of(context).push<String>(
+        MaterialPageRoute<String>(builder: (_) => const SelfieCameraPage()),
       );
-      if (x == null) return;
-      final bytes = await x.readAsBytes();
-      if (!mounted) return;
-      setState(() => _photoB64 = base64Encode(bytes));
+      if (dataUrl == null || !mounted) return;
+      setState(() {
+        _photoB64 = dataUrl.split(',').last;
+        _faceMatched = null;
+        _faceReason = '';
+        _faceConfidence = 0;
+      });
+      await _verifyFace();
     } finally {
       _selfiePromptOpen = false;
+    }
+  }
+
+  /// Cocokkan selfie dengan foto profil terdaftar (endpoint sama dengan web).
+  Future<void> _verifyFace() async {
+    if (_photoB64 == null) return;
+    if (!_hasReference) {
+      setState(() {
+        _faceMatched = true;
+        _faceReason = 'Belum ada foto profil referensi — verifikasi wajah dilewati.';
+      });
+      return;
+    }
+    setState(() {
+      _verifyingFace = true;
+      _faceReason = '';
+    });
+    try {
+      final res = await Api.verifyFace(
+        referencePhotoDataUrl: _referencePhoto,
+        livePhotoDataUrl: 'data:image/jpeg;base64,$_photoB64',
+        employeeName: (Repo.I.profile?['name'] ?? Api.displayName ?? '').toString(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _faceMatched = res['matched'] == true;
+        _faceConfidence = (res['confidence'] as num?)?.toInt() ?? 0;
+        _faceReason = (res['reason'] ?? '').toString();
+        _verifyingFace = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _faceMatched = false;
+        _faceReason = e.toString().replaceFirst('ApiException: ', '');
+        _verifyingFace = false;
+      });
     }
   }
 
@@ -170,6 +222,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     if (_photoB64 == null) {
       await _selfie();
       if (_photoB64 == null || !mounted) return;
+    }
+    if (!_faceValid) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_faceReason.isEmpty ? 'Wajah belum cocok dengan foto profil.' : _faceReason)),
+      );
+      return;
     }
     final now = DateTime.now();
     final today = '${now.year}-${IdFmt.two(now.month)}-${IdFmt.two(now.day)}';
@@ -192,6 +250,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     setState(() {
       _photoB64 = null;
       _autoSelfieTried = false;
+      _faceMatched = null;
+      _faceReason = '';
+      _faceConfidence = 0;
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -522,6 +583,64 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                         ),
                       ),
                     ],
+                    if (_photoB64 != null && (_verifyingFace || _faceMatched == false || _faceMatched == true)) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: _verifyingFace
+                              ? NK.infoBg
+                              : _faceMatched == true
+                                  ? NK.successBg
+                                  : NK.dangerBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: (_verifyingFace
+                                    ? NK.info
+                                    : _faceMatched == true
+                                        ? NK.success
+                                        : NK.danger)
+                                .withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              _verifyingFace
+                                  ? Icons.face_retouching_natural
+                                  : _faceMatched == true
+                                      ? Icons.verified_user_outlined
+                                      : Icons.gpp_bad_outlined,
+                              size: 18,
+                              color: _verifyingFace
+                                  ? NK.info
+                                  : _faceMatched == true
+                                      ? NK.success
+                                      : NK.danger,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _verifyingFace
+                                    ? 'Memverifikasi wajah dengan foto profil...'
+                                    : _faceMatched == true
+                                        ? 'Wajah cocok${_faceConfidence > 0 ? ' ($_faceConfidence%)' : ''}${_faceReason.isNotEmpty ? ' · $_faceReason' : ''}'
+                                        : (_faceReason.isEmpty ? 'Wajah tidak cocok dengan foto profil.' : _faceReason),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: _verifyingFace
+                                      ? NK.info
+                                      : _faceMatched == true
+                                          ? NK.success
+                                          : NK.danger,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     // 2-Column Selfie & Coordinates row (exact mockup 5.2 layout)
                     Row(
@@ -554,12 +673,28 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                                     const SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
-                                        _photoB64 != null ? 'Selfie\nTerverifikasi' : 'Ambil Foto\nSelfie',
+                                        _verifyingFace
+                                            ? 'Memeriksa\nwajah...'
+                                            : _photoB64 == null
+                                                ? 'Ambil Foto\nSelfie'
+                                                : _faceMatched == true
+                                                    ? 'Selfie\nTerverifikasi'
+                                                    : _faceMatched == false
+                                                        ? 'Wajah tidak\ncocok'
+                                                        : 'Selfie\nTersimpan',
                                         style: TextStyle(
                                           fontSize: 12,
                                           height: 1.25,
                                           fontWeight: FontWeight.w600,
-                                          color: _photoB64 != null ? NK.success : NK.textPrimary,
+                                          color: _verifyingFace
+                                              ? NK.info
+                                              : _photoB64 == null
+                                                  ? NK.textPrimary
+                                                  : _faceMatched == true
+                                                      ? NK.success
+                                                      : _faceMatched == false
+                                                          ? NK.danger
+                                                          : NK.textPrimary,
                                         ),
                                       ),
                                     ),
@@ -635,7 +770,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                                 ? 'Tombol absen nonaktif: menunggu deteksi GPS.'
                                 : !inside
                                     ? 'Tombol absen nonaktif: Anda di luar radius kantor (${_distance!.round()} m).'
-                                    : 'Tombol absen nonaktif: selfie belum diambil.',
+                                    : _photoB64 == null
+                                        ? 'Tombol absen nonaktif: selfie belum diambil.'
+                                        : _verifyingFace
+                                            ? 'Tombol absen nonaktif: memverifikasi wajah...'
+                                            : 'Tombol absen nonaktif: wajah belum cocok dengan foto profil.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600),
                       ),
