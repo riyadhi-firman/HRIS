@@ -384,7 +384,9 @@ export default function App() {
   const lastSyncedAccounts = useRef<string>('');
   useEffect(() => {
     if (!isApiEnabled() || state.userAccounts.length === 0) return;
-    const signature = state.userAccounts.map((a) => `${a.username}:${a.passwordHash}`).join('|');
+    const signature = state.userAccounts
+      .map((a) => `${a.username}:${a.passwordHash}:${a.role}:${a.status}:${a.displayName}`)
+      .join('|');
     if (signature === lastSyncedAccounts.current) return;
     lastSyncedAccounts.current = signature;
     const t = window.setTimeout(() => {
@@ -395,7 +397,15 @@ export default function App() {
           Authorization: `Bearer ${window.localStorage.getItem('nk_api_token') ?? ''}`,
         },
         body: JSON.stringify({ users: state.userAccounts }),
-      }).catch(() => {});
+      })
+        .then((r) => r.json())
+        .then((body) => {
+          if (body && body.ok === false) lastSyncedAccounts.current = '';
+        })
+        .catch(() => {
+          // gagal -> coba lagi pada perubahan berikutnya
+          lastSyncedAccounts.current = '';
+        });
     }, 2000);
     return () => window.clearTimeout(t);
   }, [state.userAccounts]);
@@ -797,6 +807,18 @@ export default function App() {
         payload.displayName,
       ),
     }));
+    // Daftarkan admin pertama ke server agar bisa login di aplikasi Android.
+    try {
+      const { apiLogin, apiSetupAdmin } = await import('./utils/api');
+      try {
+        await apiSetupAdmin(cleanUsername, payload.password, payload.displayName);
+      } catch {
+        // server mungkin sudah punya admin -> lanjut login
+      }
+      await apiLogin(cleanUsername, payload.password);
+    } catch {
+      // server tidak terjangkau; akun tetap tersimpan lokal
+    }
     setCurrentUserId(account.id);
     setAccessProfile({
       role: 'Admin',
@@ -828,6 +850,16 @@ export default function App() {
         target.passwordSalt,
         target.passwordHash,
       );
+    }
+    if (verifiedLocally) {
+      // Sudah terverifikasi lokal; ambil token API agar akun bisa disinkronkan ke server
+      // (dibutuhkan supaya akun buatan web bisa login di aplikasi Android).
+      try {
+        const { apiLogin } = await import('./utils/api');
+        await apiLogin(cleanUsername, password);
+      } catch {
+        // server tidak terjangkau / akun belum ada di server -> sync akan dicoba lagi nanti
+      }
     }
     if (!verifiedLocally) {
       // Coba autentikasi ke server backend (akun dibuat dari aplikasi Android).
