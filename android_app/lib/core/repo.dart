@@ -15,6 +15,7 @@ class Repo extends ChangeNotifier {
   Map<String, dynamic>? _geofence;
   List<String> _announcements = [];
   Map<String, dynamic> _appVersion = {'versionCode': 1, 'versionName': '1.0.0', 'apkUrl': ''};
+  List<String> _rbacPages = ['*'];
   String? _error;
 
   List<Map<String, dynamic>> get tasks => _tasks;
@@ -23,9 +24,10 @@ class Repo extends ChangeNotifier {
   Map<String, dynamic>? get geofence => _geofence;
   List<String> get announcements => _announcements;
   Map<String, dynamic> get appVersion => _appVersion;
+  List<String> get rbacPages => _rbacPages;
   String? get error => _error;
 
-  static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver'];
+  static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver', 'nk_rbac'];
 
   Future<void> _cache(String key, Object value) async {
     final p = await SharedPreferences.getInstance();
@@ -52,6 +54,8 @@ class Repo extends ChangeNotifier {
     _announcements = ((await _fromCache(_k[4])) as List? ?? []).cast<String>();
     final v = await _fromCache(_k[5]);
     if (v is Map) _appVersion = v.cast<String, dynamic>();
+    final rbac = await _fromCache(_k[6]);
+    if (rbac is List) _rbacPages = rbac.map((e) => e.toString()).toList();
     notifyListeners();
 
     if (Api.isLoggedIn) {
@@ -82,12 +86,14 @@ class Repo extends ChangeNotifier {
         Api.collection('attendance_records'),
         Api.geofence(),
         Api.appVersion(),
+        Api.rbacPages(),
       ]);
       _tasks = (results[0] as List).cast<Map<String, dynamic>>();
       _tickets = (results[1] as List).cast<Map<String, dynamic>>();
       _attendance = (results[2] as List).cast<Map<String, dynamic>>();
       _geofence = results[3] as Map<String, dynamic>?;
       _appVersion = results[4] as Map<String, dynamic>;
+      _rbacPages = (results[5] as List).map((e) => e.toString()).toList();
       _announcements = [
         for (final t in _tasks)
           if ((t['announcement'] ?? '').toString().isNotEmpty) (t['announcement'] as String),
@@ -98,6 +104,7 @@ class Repo extends ChangeNotifier {
       if (_geofence != null) await _cache(_k[3], _geofence!);
       await _cache(_k[4], _announcements);
       await _cache(_k[5], _appVersion);
+      await _cache(_k[6], _rbacPages);
     } catch (e) {
       _error = e.toString();
     }

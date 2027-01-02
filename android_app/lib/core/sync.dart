@@ -107,7 +107,29 @@ class SyncQueue {
           'createdAtDevice': item['createdAtDevice'],
         });
       } else if (kind == 'doc') {
-        await Api.putDoc(payload['collection'], payload['id'], (payload['doc'] as Map).cast<String, dynamic>());
+        final doc = Map<String, dynamic>.from((payload['doc'] as Map).cast<String, dynamic>());
+        // Foto bukti yang tersimpan sebagai base64 (dibuat saat offline) diunggah dulu,
+        // lalu diganti path agar dokumen tidak membengkak.
+        final photos = doc['evidencePhotos'];
+        if (photos is List) {
+          final updated = <Map<String, dynamic>>[];
+          for (final raw in photos) {
+            if (raw is! Map) continue;
+            final ph = Map<String, dynamic>.from(raw.cast<String, dynamic>());
+            final dataUrl = (ph['dataUrl'] ?? '').toString();
+            if (dataUrl.startsWith('data:image') && (ph['path'] ?? '').toString().isEmpty) {
+              try {
+                ph['path'] = await Api.uploadImage(dataUrl, name: 'bukti-tugas');
+                ph.remove('dataUrl');
+              } catch (_) {
+                // gagal upload -> biarkan base64, coba lagi nanti
+              }
+            }
+            updated.add(ph);
+          }
+          doc['evidencePhotos'] = updated;
+        }
+        await Api.putDoc(payload['collection'], payload['id'], doc);
       } else {
         return true; // unknown -> drop, jangan blokir antrean
       }

@@ -17,6 +17,8 @@ class _ModuleScreenState extends State<ModuleScreen> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   String? _error;
+  String _query = '';
+  String _statusFilter = 'Semua';
 
   @override
   void initState() {
@@ -249,12 +251,68 @@ class _ModuleScreenState extends State<ModuleScreen> {
               ],
             );
           }
-          return ListView.separated(
+          final statuses = <String>{
+            'Semua',
+            for (final it in _items)
+              if ((it['status'] ?? '').toString().isNotEmpty) (it['status'] ?? '').toString(),
+          }.toList();
+          final q = _query.trim().toLowerCase();
+          final visible = _items.where((it) {
+            if (_statusFilter != 'Semua' && (it['status'] ?? '').toString() != _statusFilter) return false;
+            if (q.isEmpty) return true;
+            return it.values.any((v) => v != null && v.toString().toLowerCase().contains(q));
+          }).toList();
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: TextField(
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: InputDecoration(
+                    hintText: 'Cari ${def.title.toLowerCase()}...',
+                    prefixIcon: const Icon(Icons.search),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              if (statuses.length > 1)
+                SizedBox(
+                  height: 48,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: statuses.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final st = statuses[i];
+                      return ChoiceChip(
+                        label: Text(st),
+                        selected: _statusFilter == st,
+                        onSelected: (_) => setState(() => _statusFilter = st),
+                      );
+                    },
+                  ),
+                ),
+              Expanded(
+                child: visible.isEmpty
+                    ? ListView(
+                        padding: const EdgeInsets.all(24),
+                        children: [
+                          const SizedBox(height: 60),
+                          Center(
+                            child: Text(
+                              _items.isEmpty ? 'Belum ada data.' : 'Tidak ada hasil untuk filter ini.',
+                              style: TextStyle(fontSize: 13, color: NK.textSecondary),
+                            ),
+                          ),
+                        ],
+                      )
+                    : ListView.separated(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-            itemCount: _items.length,
+            itemCount: visible.length,
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (_, i) {
-              final it = _items[i];
+              final it = visible[i];
               final status = (it['status'] ?? '').toString();
               final color = _statusColor(it);
               return Dismissible(
@@ -313,6 +371,9 @@ class _ModuleScreenState extends State<ModuleScreen> {
                 ),
               );
             },
+                    ),
+              ),
+            ],
           );
         }),
       ),

@@ -193,7 +193,7 @@ export const TaskEvidenceModal: React.FC<TaskEvidenceModalProps> = ({
                     className="group relative overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xs"
                   >
                     <img
-                      src={ph.dataUrl}
+                      src={ph.dataUrl || ph.path || ''}
                       alt={ph.caption || ph.label}
                       className="h-32 w-full object-cover"
                     />

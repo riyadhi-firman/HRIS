@@ -26,6 +26,8 @@ export interface TaskEvidencePhoto {
   label: EvidencePhotoLabel;
   caption: string;
   dataUrl: string;
+  /** Path relatif /uploads/... untuk foto yang diunggah dari aplikasi Android. */
+  path?: string;
   timestamp: string; // ISO string
 }
 

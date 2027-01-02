@@ -531,6 +531,47 @@ export function registerApi(app: Express) {
     res.json({ ok: true, items: rows });
   });
 
+  // ---- RBAC: matriks izin per peran (dibaca dari state web, fallback default) ----
+  // Halaman yang boleh dilihat per peran (default, sama dengan web DEFAULT_ROLE_PERMISSIONS).
+  const DEFAULT_VIEW: Record<string, string[]> = {
+    Admin: ['*'],
+    Supervisor: [
+      'ringkasan', 'portal', 'approval', 'jadwal', 'pekerjaan', 'penjualan', 'tiket', 'pm',
+      'lembur', 'reimburse', 'pengajuan_pembelian', 'laporan', 'pelanggan', 'tool', 'preset',
+      'dokumen', 'onboarding', 'kpi', 'cuti', 'absensi', 'armada', 'infrastruktur', 'ipam',
+      'rma', 'upstream', 'k3',
+    ],
+    Karyawan: [
+      'portal', 'jadwal', 'tiket', 'pm', 'lembur', 'reimburse', 'dokumen', 'cuti',
+      'armada', 'infrastruktur', 'ipam', 'rma', 'k3',
+    ],
+  };
+
+  app.get('/api/rbac', requireAuth, (req, res) => {
+    const user = (req as AuthedReq).user!;
+    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('rolePermissions', 'main') as
+      | { doc: string }
+      | undefined;
+    let matrix: Record<string, Record<string, { view?: boolean }>> | null = null;
+    if (row) {
+      try {
+        matrix = JSON.parse(row.doc);
+      } catch {
+        matrix = null;
+      }
+    }
+    const role = user.role;
+    const pages: string[] = [];
+    if (matrix && matrix[role]) {
+      for (const [page, perm] of Object.entries(matrix[role])) {
+        if (perm && perm.view) pages.push(page);
+      }
+    } else {
+      pages.push(...(DEFAULT_VIEW[role] ?? []));
+    }
+    res.json({ ok: true, role, pages, source: matrix ? 'state' : 'default' });
+  });
+
   // ---- Geofence config (satu dokumen) ----
   app.get('/api/geofence', requireAuth, (_req, res) => {
     const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_geofence', 'default') as

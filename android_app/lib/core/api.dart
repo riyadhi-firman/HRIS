@@ -158,4 +158,10 @@ class Api {
   static Future<Map<String, dynamic>> appVersion() async {
     return _get('/api/app/version');
   }
+
+  /// Halaman yang boleh dilihat peran saat ini (dari matriks RBAC server).
+  static Future<List<String>> rbacPages() async {
+    final r = await _get('/api/rbac');
+    return ((r['pages'] as List?) ?? const []).map((e) => e.toString()).toList();
+  }
 }

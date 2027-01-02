@@ -288,3 +288,36 @@ const moduleDefs = <String, ModuleDef>{
 /// Koleksi yang dipakai bersama layar utama.
 const collectionTasks = 'worktasks';
 const collectionTickets = 'tickets';
+
+/// Pemetaan judul menu → id halaman RBAC web (untuk gating menu per peran).
+const menuRbacPage = <String, String>{
+  'Pusat Persetujuan': 'approval',
+  'Jadwal Shift': 'jadwal',
+  'Cuti': 'cuti',
+  'Lembur & Tukar Shift': 'lembur',
+  'KPI & Kontrak': 'kpi',
+  'Reimbursement': 'reimburse',
+  'Payroll': 'payroll',
+  'Pengajuan NOC': 'pekerjaan',
+  'Sales & Proyek': 'penjualan',
+  'Purchase Request': 'pengajuan_pembelian',
+  'Inventory & Aset': 'tool',
+  'Pelanggan / CMDB': 'pelanggan',
+  'Dokumen & SOP': 'dokumen',
+  'Laporan & Analitik': 'laporan',
+  'Armada & BBM': 'armada',
+  'Aset POP / ODP': 'infrastruktur',
+  'IPAM & VLAN': 'ipam',
+  'RMA & Garansi': 'rma',
+  'Kas Operasional': 'kas',
+  'Vendor Upstream': 'upstream',
+  'K3 & Izin Kerja': 'k3',
+};
+
+/// Apakah menu boleh tampil untuk daftar halaman RBAC yang diberikan.
+bool menuAllowed(String title, List<String> allowedPages) {
+  if (allowedPages.contains('*')) return true;
+  final page = menuRbacPage[title];
+  if (page == null) return true;
+  return allowedPages.contains(page);
+}
