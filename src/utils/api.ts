@@ -43,8 +43,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export async function apiLogin(
   username: string,
   password: string,
-): Promise<{ token: string; user: { id: string; username: string; displayName: string; role: string } }> {
-  const r = await request<{ token: string; user: { id: string; username: string; displayName: string; role: string } }>(
+): Promise<{ token: string; user: { id: string; username: string; displayName: string; role: string; roles?: string[] } }> {
+  const r = await request<{ token: string; user: { id: string; username: string; displayName: string; role: string; roles?: string[] } }>(
     '/api/auth/login',
     { method: 'POST', body: JSON.stringify({ username, password }) },
   );
@@ -57,13 +57,14 @@ export async function apiSyncLogin(account: {
   username: string;
   displayName: string;
   role: string;
+  roles?: string[];
   employeeId?: string;
   status?: string;
   passwordHash: string;
   passwordSalt: string;
   createdAt?: string;
-}): Promise<{ token: string; user: { id: string; username: string; displayName: string; role: string } }> {
-  const r = await request<{ token: string; user: { id: string; username: string; displayName: string; role: string } }>(
+}): Promise<{ token: string; user: { id: string; username: string; displayName: string; role: string; roles?: string[] } }> {
+  const r = await request<{ token: string; user: { id: string; username: string; displayName: string; role: string; roles?: string[] } }>(
     '/api/auth/sync-login',
     { method: 'POST', body: JSON.stringify(account) },
   );
@@ -72,7 +73,7 @@ export async function apiSyncLogin(account: {
 }
 
 export async function apiSetupAdmin(username: string, password: string, displayName: string) {
-  return request<{ user: { id: string; username: string; displayName: string; role: string } }>('/api/auth/setup', {
+  return request<{ user: { id: string; username: string; displayName: string; role: string; roles?: string[] } }>('/api/auth/setup', {
     method: 'POST',
     body: JSON.stringify({ username, password, displayName }),
   });
@@ -89,6 +90,7 @@ export async function apiCreateUser(payload: {
   password: string;
   displayName: string;
   role: string;
+  roles?: string[];
   employeeId?: string;
 }): Promise<void> {
   await request('/api/users', { method: 'POST', body: JSON.stringify(payload) });
@@ -101,6 +103,7 @@ export async function apiUpdateUser(
     displayName?: string;
     password?: string;
     role?: string;
+    roles?: string[];
     employeeId?: string;
     status?: string;
     passwordHash?: string;

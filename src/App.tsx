@@ -164,8 +164,13 @@ import {
 import {
   ACTION_LABELS,
   cloneDefaultRolePermissions,
+  formatRolesLabel,
+  getPrimaryRole,
+  getUserRoles,
+  hasAnyPermission,
   hasPermission,
   isLockedPermission,
+  normalizeUserRoles,
   RBAC_PAGES,
 } from './utils/rbac';
 import {
@@ -369,16 +374,37 @@ export default function App() {
     [state.userAccounts, currentUserId],
   );
 
-  // Keep effective role aligned with signed-in account when user is non-Admin
+  const [previewRole, setPreviewRole] = useState<UserRole | null>(null);
+
+  const currentUserRoles = useMemo<UserRole[]>(
+    () => (currentUser ? getUserRoles(currentUser) : [accessProfile.role]),
+    [currentUser, accessProfile.role],
+  );
+  const currentUserIsAdmin = currentUserRoles.includes('Admin');
+  const effectiveRoles = useMemo<UserRole[]>(
+    () => (currentUserIsAdmin && previewRole ? [previewRole] : currentUserRoles),
+    [currentUserIsAdmin, previewRole, currentUserRoles],
+  );
+  const effectiveRoleLabel = useMemo(
+    () => formatRolesLabel(effectiveRoles),
+    [effectiveRoles],
+  );
+  const isOnlyKaryawan =
+    currentUserRoles.length === 1 && currentUserRoles[0] === 'Karyawan';
+
+  // Keep effective primary role aligned with signed-in account when user is non-Admin
   useEffect(() => {
     if (!currentUser) return;
-    if (currentUser.role !== 'Admin' && accessProfile.role !== currentUser.role) {
-      setAccessProfile((prev) => ({
-        role: currentUser.role,
-        employeeId: currentUser.employeeId || prev.employeeId,
-      }));
+    if (!currentUserIsAdmin) {
+      if (previewRole !== null) setPreviewRole(null);
+      if (accessProfile.role !== currentUser.role) {
+        setAccessProfile((prev) => ({
+          role: currentUser.role,
+          employeeId: currentUser.employeeId || prev.employeeId,
+        }));
+      }
     }
-  }, [currentUser, accessProfile.role]);
+  }, [currentUser, currentUserIsAdmin, previewRole, accessProfile.role]);
 
   // Sinkron ke server (debounced) bila login lewat API aktif; localStorage tetap jadi cache offline.
   useEffect(() => {
@@ -391,7 +417,7 @@ export default function App() {
   useEffect(() => {
     if (!isApiEnabled() || state.userAccounts.length === 0) return;
     const signature = state.userAccounts
-      .map((a) => `${a.username}:${a.passwordHash}:${a.role}:${a.status}:${a.displayName}`)
+      .map((a) => `${a.username}:${a.passwordHash}:${getUserRoles(a).join(',')}:${a.status}:${a.displayName}`)
       .join('|');
     if (signature === lastSyncedAccounts.current) return;
     lastSyncedAccounts.current = signature;
@@ -520,14 +546,17 @@ export default function App() {
   const showToast = (msg: string) => setToast(msg);
 
   const allowedNavItems = useMemo(
-    () => getAllowedNavItems(accessProfile.role, state.rolePermissions),
-    [accessProfile.role, state.rolePermissions],
+    () => getAllowedNavItems(effectiveRoles, state.rolePermissions),
+    [effectiveRoles, state.rolePermissions],
   );
 
-  // Automatic division scoping for Supervisor / Leader Divisi
-  const isSupervisorRole = accessProfile.role === 'Supervisor';
+  // Automatic division scoping for Supervisor / Leader Divisi (not applied when Admin or Finance is also held)
+  const isSupervisorRole =
+    effectiveRoles.includes('Supervisor') &&
+    !effectiveRoles.includes('Admin') &&
+    !effectiveRoles.includes('Finance');
   const supervisorEmployeeId =
-    currentUser?.role === 'Supervisor' && currentUser.employeeId
+    currentUserRoles.includes('Supervisor') && currentUser?.employeeId
       ? currentUser.employeeId
       : accessProfile.employeeId;
   const supervisorEmployee = useMemo(
@@ -545,7 +574,7 @@ export default function App() {
     [supervisorEmployee, state.divisions],
   );
   const isSupervisorUnlinked =
-    isSupervisorRole && currentUser?.role === 'Supervisor' && !supervisorRootDivision;
+    isSupervisorRole && currentUserRoles.includes('Supervisor') && !supervisorRootDivision;
 
   const supervisorScopeDivisionIds = useMemo(() => {
     if (!isSupervisorRole) return null;
@@ -790,7 +819,8 @@ export default function App() {
   });
 
   const handleChangeRole = (role: UserRole) => {
-    if (currentUser && currentUser.role !== 'Admin') return;
+    if (currentUser && !currentUserIsAdmin) return;
+    setPreviewRole(role === 'Admin' ? null : role);
     setAccessProfile((prev) => ({
       role,
       employeeId:
@@ -833,6 +863,7 @@ export default function App() {
       username: cleanUsername,
       displayName: payload.displayName,
       role: 'Admin',
+      roles: ['Admin'],
       employeeId: payload.employeeId,
       passwordHash: hash,
       passwordSalt: salt,
@@ -859,6 +890,7 @@ export default function App() {
         username: account.username,
         displayName: account.displayName,
         role: account.role,
+        roles: getUserRoles(account),
         employeeId: account.employeeId,
         status: account.status,
         passwordHash: account.passwordHash,
@@ -868,6 +900,7 @@ export default function App() {
     } catch {
       // server tidak terjangkau / sudah ada admin dengan kredensial lain
     }
+    setPreviewRole(null);
     setCurrentUserId(account.id);
     setAccessProfile({
       role: 'Admin',
@@ -909,6 +942,7 @@ export default function App() {
           username: target.username,
           displayName: target.displayName,
           role: target.role,
+          roles: getUserRoles(target),
           employeeId: target.employeeId,
           status: target.status,
           passwordHash: target.passwordHash,
@@ -927,13 +961,23 @@ export default function App() {
         const salt = generateSalt();
         const hash = await hashPassword(password, salt);
         const nowISO = new Date().toISOString();
+        const serverRoles = normalizeUserRoles(res.user.role, res.user.roles);
+        const primaryServerRole = getPrimaryRole(serverRoles);
         const synced: UserAccount = target
-          ? { ...target, passwordHash: hash, passwordSalt: salt, lastLoginAt: nowISO }
+          ? {
+              ...target,
+              role: primaryServerRole,
+              roles: serverRoles,
+              passwordHash: hash,
+              passwordSalt: salt,
+              lastLoginAt: nowISO,
+            }
           : {
               id: res.user.id,
               username: cleanUsername,
               displayName: res.user.displayName,
-              role: res.user.role as UserRole,
+              role: primaryServerRole,
+              roles: serverRoles,
               employeeId: '',
               passwordHash: hash,
               passwordSalt: salt,
@@ -953,6 +997,9 @@ export default function App() {
       }
     }
     if (!target) return 'Username atau kata sandi tidak sesuai.';
+    const targetRoles = getUserRoles(target);
+    const targetPrimaryRole = getPrimaryRole(targetRoles);
+    const targetRoleLabel = formatRolesLabel(targetRoles);
     const nowISO = new Date().toISOString();
     setState((prev) => ({
       ...prev,
@@ -963,26 +1010,27 @@ export default function App() {
         prev,
         'Sistem',
         'Login Berhasil',
-        `@${target.username} (${target.role}) masuk ke aplikasi.`,
-        target.role,
+        `@${target.username} (${targetRoleLabel}) masuk ke aplikasi.`,
+        targetPrimaryRole,
         target.displayName,
       ),
     }));
+    setPreviewRole(null);
     setCurrentUserId(target.id);
     setHydrateTick((n) => n + 1);
     setAccessProfile({
-      role: target.role,
+      role: targetPrimaryRole,
       employeeId:
         target.employeeId ||
         state.employees.find((e) => e.status === 'Aktif')?.id ||
         '',
     });
-    const allowed = getAllowedNavItems(target.role, state.rolePermissions);
+    const allowed = getAllowedNavItems(targetRoles, state.rolePermissions);
     if (allowed.some((it) => it.id === 'ringkasan')) {
       setActivePage('ringkasan');
     } else if (
-      target.role === 'Karyawan' &&
-      hasPermission(state.rolePermissions, 'Karyawan', 'portal', 'view')
+      targetRoles.includes('Karyawan') &&
+      hasAnyPermission(state.rolePermissions, targetRoles, 'portal', 'view')
     ) {
       setActivePage('portal');
     } else if (allowed.length > 0) {
@@ -1009,6 +1057,7 @@ export default function App() {
       }));
     }
     void apiLogout();
+    setPreviewRole(null);
     setCurrentUserId(null);
     setCommandOpen(false);
     setSettingsOpen(false);
@@ -1020,6 +1069,7 @@ export default function App() {
     displayName: string;
     password: string;
     role: UserRole;
+    roles: UserRole[];
     employeeId: string;
     status: 'Aktif' | 'Nonaktif';
   }): Promise<string | null> => {
@@ -1030,13 +1080,16 @@ export default function App() {
     if (exists) {
       return `Username "@${cleanUsername}" sudah digunakan.`;
     }
+    const normalizedRoles = normalizeUserRoles(payload.role, payload.roles);
+    const primaryRole = getPrimaryRole(normalizedRoles);
     const salt = generateSalt();
     const hash = await hashPassword(payload.password, salt);
     const newAcc: UserAccount = {
       id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       username: cleanUsername,
       displayName: payload.displayName,
-      role: payload.role,
+      role: primaryRole,
+      roles: normalizedRoles,
       employeeId: payload.employeeId,
       passwordHash: hash,
       passwordSalt: salt,
@@ -1050,7 +1103,7 @@ export default function App() {
         prev,
         'Sistem',
         'Buat Akun User',
-        `@${cleanUsername} (${payload.displayName}) — peran ${payload.role}`,
+        `@${cleanUsername} (${payload.displayName}) — peran ${formatRolesLabel(normalizedRoles)}`,
       ),
     }));
     // Daftarkan juga ke server agar akun langsung bisa login di APK.
@@ -1061,7 +1114,8 @@ export default function App() {
           username: cleanUsername,
           password: payload.password,
           displayName: payload.displayName,
-          role: payload.role,
+          role: primaryRole,
+          roles: normalizedRoles,
           employeeId: payload.employeeId,
         });
       } catch {
@@ -1078,6 +1132,7 @@ export default function App() {
     displayName: string;
     password?: string;
     role: UserRole;
+    roles: UserRole[];
     employeeId: string;
     status: 'Aktif' | 'Nonaktif';
   }): Promise<string | null> => {
@@ -1088,6 +1143,8 @@ export default function App() {
     if (conflict) {
       return `Username "@${cleanUsername}" sudah dipakai akun lain.`;
     }
+    const normalizedRoles = normalizeUserRoles(payload.role, payload.roles);
+    const primaryRole = getPrimaryRole(normalizedRoles);
     let nextSalt: string | undefined;
     let nextHash: string | undefined;
     if (payload.password) {
@@ -1102,7 +1159,8 @@ export default function App() {
               ...a,
               username: cleanUsername,
               displayName: payload.displayName,
-              role: payload.role,
+              role: primaryRole,
+              roles: normalizedRoles,
               employeeId: payload.employeeId,
               status: payload.status,
               passwordSalt: nextSalt ?? a.passwordSalt,
@@ -1114,7 +1172,7 @@ export default function App() {
         prev,
         'Sistem',
         payload.password ? 'Edit Akun & Reset Sandi' : 'Edit Akun User',
-        `@${cleanUsername} (${payload.displayName}) — ${payload.role}, ${payload.status}`,
+        `@${cleanUsername} (${payload.displayName}) — ${formatRolesLabel(normalizedRoles)}, ${payload.status}`,
       ),
     }));
     if (isApiEnabled()) {
@@ -1124,7 +1182,8 @@ export default function App() {
           username: cleanUsername,
           displayName: payload.displayName,
           password: payload.password,
-          role: payload.role,
+          role: primaryRole,
+          roles: normalizedRoles,
           employeeId: payload.employeeId,
           status: payload.status,
           ...(nextHash && nextSalt ? { passwordHash: nextHash, passwordSalt: nextSalt } : {}),
@@ -1146,9 +1205,9 @@ export default function App() {
       const target = prev.userAccounts.find((a) => a.id === accountId);
       if (!target) return prev;
       const activeAdmins = prev.userAccounts.filter(
-        (a) => a.role === 'Admin' && a.status === 'Aktif',
+        (a) => getUserRoles(a).includes('Admin') && a.status === 'Aktif',
       ).length;
-      if (target.role === 'Admin' && target.status === 'Aktif' && activeAdmins <= 1) {
+      if (getUserRoles(target).includes('Admin') && target.status === 'Aktif' && activeAdmins <= 1) {
         return prev;
       }
       return {
@@ -1176,25 +1235,29 @@ export default function App() {
   // Gabungkan akun yang hanya ada di server (mis. dibuat/termigrasi dari APK)
   // ke daftar Akun User agar bisa dikelola (edit/hapus) dari web.
   const handleMergeServerAccounts = (users: Array<{
-    id: string; username: string; displayName: string; role: string;
+    id: string; username: string; displayName: string; role: string; roles?: string[];
     employeeId?: string; status: string; createdAt?: string; lastLoginAt?: string | null;
   }>) => {
     setState((prev) => {
       const have = new Set(prev.userAccounts.map((a) => normalizeUsername(a.username)));
       const missing = users.filter((u) => !have.has(normalizeUsername(u.username)));
       if (missing.length === 0) return prev;
-      const merged: UserAccount[] = missing.map((u) => ({
-        id: u.id,
-        username: normalizeUsername(u.username),
-        displayName: u.displayName || u.username,
-        role: (['Admin', 'Supervisor', 'Karyawan'].includes(u.role) ? u.role : 'Karyawan') as UserRole,
-        employeeId: u.employeeId ?? '',
-        passwordHash: '',
-        passwordSalt: '',
-        status: u.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
-        createdAt: u.createdAt ?? new Date().toISOString(),
-        lastLoginAt: u.lastLoginAt ?? undefined,
-      }));
+      const merged: UserAccount[] = missing.map((u) => {
+        const roles = normalizeUserRoles(u.role, u.roles);
+        return {
+          id: u.id,
+          username: normalizeUsername(u.username),
+          displayName: u.displayName || u.username,
+          role: getPrimaryRole(roles),
+          roles,
+          employeeId: u.employeeId ?? '',
+          passwordHash: '',
+          passwordSalt: '',
+          status: u.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+          createdAt: u.createdAt ?? new Date().toISOString(),
+          lastLoginAt: u.lastLoginAt ?? undefined,
+        };
+      });
       return { ...prev, userAccounts: [...prev.userAccounts, ...merged] };
     });
   };
@@ -1344,6 +1407,7 @@ export default function App() {
     todayISO,
     currentUser,
     actorRole: accessProfile.role,
+    actorRoles: effectiveRoles,
     activeActorEmployeeId,
     getEmployeeWorkflow,
   });
@@ -1430,8 +1494,8 @@ export default function App() {
 
   const pendingApprovalCount = useMemo(() => {
     const canApproveRole =
-      hasPermission(state.rolePermissions, accessProfile.role, 'approval', 'approve') ||
-      accessProfile.role !== 'Karyawan';
+      hasAnyPermission(state.rolePermissions, effectiveRoles, 'approval', 'approve') ||
+      effectiveRoles.some((r) => r !== 'Karyawan');
     if (!canApproveRole) return 0;
     const isActionable = (
       module: ApprovalModule,
@@ -1446,7 +1510,7 @@ export default function App() {
       if (!wf.enabled || wf.levels.length === 0) return true;
       const resolved = ensureRequestApprovalSteps(steps, wf, status);
       const active = getActiveApprovalStep(resolved);
-      return canActorApproveStep(active, accessProfile.role, activeActorEmployeeId).allowed;
+      return canActorApproveStep(active, effectiveRoles, activeActorEmployeeId).allowed;
     };
     let count = 0;
     for (const r of scopedLeaveRequests) {
@@ -1487,7 +1551,7 @@ export default function App() {
     return count;
   }, [
     state.rolePermissions,
-    accessProfile.role,
+    effectiveRoles,
     activeActorEmployeeId,
     activeApprovalWorkflows,
     state.employees,
@@ -1511,7 +1575,7 @@ export default function App() {
   );
 
   const notifications = useMemo<NotificationItem[]>(() => {
-    if (accessProfile.role === 'Karyawan') return [];
+    if (effectiveRoles.every((r) => r === 'Karyawan')) return [];
     const list: NotificationItem[] = [];
 
     incomingPendingNocRequests.slice(0, 6).forEach((r) => {
@@ -2351,6 +2415,7 @@ export default function App() {
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
+      actorRoles: effectiveRoles,
       actorName,
       actorEmployeeId: activeActorEmployeeId,
       decision: status,
@@ -2492,6 +2557,7 @@ export default function App() {
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
+      actorRoles: effectiveRoles,
       actorName,
       actorEmployeeId: activeActorEmployeeId,
       decision: status,
@@ -2602,6 +2668,7 @@ export default function App() {
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
+      actorRoles: effectiveRoles,
       actorName,
       actorEmployeeId: activeActorEmployeeId,
       decision: status,
@@ -2987,7 +3054,7 @@ export default function App() {
   };
 
   const handleUpdateGeofenceSettings = (geofenceSettings: GeofenceSettings) => {
-    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit')) {
+    if (!hasAnyPermission(state.rolePermissions, effectiveRoles, 'absensi', 'edit')) {
       showToast('Akses ditolak: Anda tidak memiliki izin mengubah pengaturan absensi.');
       return;
     }
@@ -3025,9 +3092,9 @@ export default function App() {
   };
 
   const handleUpdateWorkHourSettings = (workHourSettings: WorkHourSettings) => {
-    const canEditAbsensi = hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit');
-    const canEditJadwal = hasPermission(state.rolePermissions, accessProfile.role, 'jadwal', 'edit');
-    if (!canEditAbsensi && !canEditJadwal && accessProfile.role !== 'Admin') {
+    const canEditAbsensi = hasAnyPermission(state.rolePermissions, effectiveRoles, 'absensi', 'edit');
+    const canEditJadwal = hasAnyPermission(state.rolePermissions, effectiveRoles, 'jadwal', 'edit');
+    if (!canEditAbsensi && !canEditJadwal && !effectiveRoles.includes('Admin')) {
       showToast('Akses ditolak: Anda tidak memiliki izin mengubah pengaturan jam kerja & piket.');
       return;
     }
@@ -3075,7 +3142,7 @@ export default function App() {
   };
 
   const handleImportAttendanceRecords = (records: AttendanceRecord[], summary: string) => {
-    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'edit')) {
+    if (!hasAnyPermission(state.rolePermissions, effectiveRoles, 'absensi', 'edit')) {
       showToast('Akses ditolak: Anda tidak memiliki izin mengimpor absensi.');
       return;
     }
@@ -3145,7 +3212,7 @@ export default function App() {
     note?: string,
   ) => {
     if (status === 'Menunggu') return;
-    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'approve')) {
+    if (!hasAnyPermission(state.rolePermissions, effectiveRoles, 'absensi', 'approve')) {
       showToast('Akses ditolak: Anda tidak memiliki izin menyetujui koreksi absensi.');
       return;
     }
@@ -3169,6 +3236,7 @@ export default function App() {
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
+      actorRoles: effectiveRoles,
       actorName,
       actorEmployeeId: activeActorEmployeeId,
       decision: status,
@@ -3244,7 +3312,7 @@ export default function App() {
   };
 
   const handleDeleteAttendanceCorrection = (id: string) => {
-    if (!hasPermission(state.rolePermissions, accessProfile.role, 'absensi', 'delete')) {
+    if (!hasAnyPermission(state.rolePermissions, effectiveRoles, 'absensi', 'delete')) {
       showToast('Akses ditolak: Anda tidak memiliki izin menghapus koreksi absensi.');
       return;
     }
@@ -4841,6 +4909,7 @@ export default function App() {
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
+      actorRoles: effectiveRoles,
       actorName,
       actorEmployeeId: activeActorEmployeeId,
       decision,
@@ -4945,6 +5014,7 @@ export default function App() {
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
+      actorRoles: effectiveRoles,
       actorName,
       actorEmployeeId: activeActorEmployeeId,
       decision,
@@ -5106,6 +5176,7 @@ export default function App() {
       existingSteps: current.approvalSteps,
       workflow: wf,
       actorRole: accessProfile.role,
+      actorRoles: effectiveRoles,
       actorName,
       actorEmployeeId: activeActorEmployeeId,
       decision,
@@ -6146,7 +6217,7 @@ export default function App() {
   const activeEmployeeCount = state.employees.filter((e) => e.status === 'Aktif').length;
 
   const canDo = (page: NavPage, action: PermissionAction): boolean =>
-    hasPermission(state.rolePermissions, accessProfile.role, page, action);
+    hasAnyPermission(state.rolePermissions, effectiveRoles, page, action);
 
   const guardAction = <T extends unknown[]>(
     page: NavPage,
@@ -6156,7 +6227,7 @@ export default function App() {
   ) => {
     return (...args: T) => {
       if (!canDo(page, action)) {
-        showToast(`Akses ditolak: peran ${accessProfile.role} tidak diizinkan ${label}.`);
+        showToast(`Akses ditolak: peran ${effectiveRoleLabel} tidak diizinkan ${label}.`);
         return;
       }
       fn(...args);
@@ -6186,7 +6257,7 @@ export default function App() {
   }
 
   const linkedEmployee =
-    currentUser.role === 'Karyawan' && currentUser.employeeId
+    isOnlyKaryawan && currentUser.employeeId
       ? state.employees.find((e) => e.id === currentUser.employeeId) ?? null
       : null;
   const requiresEmployeeOnboarding =
@@ -6246,9 +6317,10 @@ export default function App() {
           pendingApprovalCount={pendingApprovalCount}
           activeOnboardingCount={activeOnboardingCount}
           role={accessProfile.role}
+          roles={effectiveRoles}
           rolePermissions={state.rolePermissions}
           currentUser={currentUser}
-          canSwitchRole={currentUser.role === 'Admin'}
+          canSwitchRole={currentUserIsAdmin}
           onChangeRole={handleChangeRole}
           onLogout={handleLogout}
           collapsed={sidebarCollapsed}
@@ -6297,7 +6369,7 @@ export default function App() {
 
               <PWAInstallButton />
 
-              {accessProfile.role !== 'Karyawan' && (
+              {effectiveRoles.some((r) => r !== 'Karyawan') && (
                 <NotificationBell
                   items={notifications}
                   onNavigate={(page, category) => {
@@ -6334,7 +6406,7 @@ export default function App() {
                 <span className="hidden sm:inline">Panduan</span>
               </button>
 
-              {accessProfile.role === 'Admin' && (
+              {effectiveRoles.includes('Admin') && (
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
@@ -6350,7 +6422,7 @@ export default function App() {
                 onClick={() =>
                   setActivePage(
                     activePage === 'jadwal'
-                      ? accessProfile.role === 'Karyawan'
+                      ? effectiveRoles.every((r) => r === 'Karyawan')
                         ? 'portal'
                         : 'cuti'
                       : 'jadwal',
@@ -6359,7 +6431,7 @@ export default function App() {
                 className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap cursor-pointer sm:inline-flex"
               >
                 {activePage === 'jadwal'
-                  ? accessProfile.role === 'Karyawan'
+                  ? effectiveRoles.every((r) => r === 'Karyawan')
                     ? 'Portal Saya'
                     : 'Kelola Cuti'
                   : 'Lihat Jadwal'}
@@ -6410,6 +6482,7 @@ export default function App() {
             {activePage === 'approval' && (
               <ApprovalCenterView
                 role={accessProfile.role}
+                roles={effectiveRoles}
                 activeEmployeeId={activeActorEmployeeId}
                 canApprove={canDo('approval', 'approve')}
                 canEditConfig={canDo('approval', 'edit')}
@@ -6525,11 +6598,11 @@ export default function App() {
                 employees={state.employees}
                 divisions={state.divisions}
                 selectedEmployeeId={
-                  currentUser.role === 'Karyawan' && currentUser.employeeId
+                  isOnlyKaryawan && currentUser.employeeId
                     ? currentUser.employeeId
                     : accessProfile.employeeId
                 }
-                lockProfileSelect={currentUser.role === 'Karyawan' && Boolean(currentUser.employeeId)}
+                lockProfileSelect={isOnlyKaryawan && Boolean(currentUser.employeeId)}
                 onSelectEmployee={(employeeId) =>
                   setAccessProfile((prev) => ({ ...prev, employeeId }))
                 }
@@ -7110,7 +7183,7 @@ export default function App() {
               <ReimbursementView
                 role={accessProfile.role}
                 activeEmployeeId={
-                  currentUser.role === 'Karyawan' && currentUser.employeeId
+                  isOnlyKaryawan && currentUser.employeeId
                     ? currentUser.employeeId
                     : accessProfile.employeeId
                 }
@@ -7148,6 +7221,7 @@ export default function App() {
             {activePage === 'pengajuan_pembelian' && (
               <PurchaseRequestsView
                 role={accessProfile.role}
+                roles={effectiveRoles}
                 activeEmployeeId={activeActorEmployeeId}
                 divisions={scopedDivisions}
                 allDivisions={state.divisions}

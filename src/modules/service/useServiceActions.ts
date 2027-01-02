@@ -18,6 +18,7 @@ export interface UseServiceActionsDeps extends ModuleActionDeps {
   todayISO: string;
   currentUser: UserAccount | null;
   actorRole: UserRole;
+  actorRoles?: UserRole[];
   activeActorEmployeeId?: string;
   getEmployeeWorkflow: (module: ApprovalModule, employeeId: string) => ApprovalWorkflowConfig;
 }
@@ -30,6 +31,7 @@ export function useServiceActions({
   todayISO,
   currentUser,
   actorRole,
+  actorRoles,
   activeActorEmployeeId,
   getEmployeeWorkflow,
 }: UseServiceActionsDeps) {
@@ -240,6 +242,7 @@ export function useServiceActions({
         existingSteps: current.approvalSteps,
         workflow: wf,
         actorRole,
+        actorRoles,
         actorName,
         actorEmployeeId: activeActorEmployeeId,
         decision: status,

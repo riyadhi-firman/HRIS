@@ -25,8 +25,12 @@ import {
 import {
   ACTION_LABELS,
   countAccessiblePages,
+  countAccessiblePagesForRoles,
+  getPrimaryRole,
+  getUserRoles,
   hasPermission,
   isLockedPermission,
+  normalizeUserRoles,
   RBAC_PAGES,
   RBAC_ROLES,
 } from '../utils/rbac';
@@ -56,6 +60,7 @@ interface RbacViewProps {
     displayName: string;
     password: string;
     role: UserRole;
+    roles: UserRole[];
     employeeId: string;
     status: 'Aktif' | 'Nonaktif';
   }) => Promise<string | null>;
@@ -65,12 +70,13 @@ interface RbacViewProps {
     displayName: string;
     password?: string;
     role: UserRole;
+    roles: UserRole[];
     employeeId: string;
     status: 'Aktif' | 'Nonaktif';
   }) => Promise<string | null>;
   onDeleteAccount: (accountId: string) => void;
   /** Gabungkan akun yang hanya ada di server (mis. dibuat dari APK) ke daftar lokal. */
-  onMergeServerAccounts: (users: Array<{ id: string; username: string; displayName: string; role: string; employeeId?: string; status: string; createdAt?: string; lastLoginAt?: string | null }>) => void;
+  onMergeServerAccounts: (users: Array<{ id: string; username: string; displayName: string; role: string; roles?: string[]; employeeId?: string; status: string; createdAt?: string; lastLoginAt?: string | null }>) => void;
 }
 
 const ALL_ACTIONS: PermissionAction[] = [
@@ -125,7 +131,7 @@ export const RbacView: React.FC<RbacViewProps> = ({
   const [editingAccount, setEditingAccount] = useState<UserAccount | null>(null);
   const [accUsername, setAccUsername] = useState('');
   const [accDisplayName, setAccDisplayName] = useState('');
-  const [accRole, setAccRole] = useState<UserRole>('Karyawan');
+  const [accRoles, setAccRoles] = useState<UserRole[]>(['Karyawan']);
   const [accEmployeeId, setAccEmployeeId] = useState('');
   const [accStatus, setAccStatus] = useState<'Aktif' | 'Nonaktif'>('Aktif');
   const [accPassword, setAccPassword] = useState('');
@@ -208,14 +214,17 @@ export const RbacView: React.FC<RbacViewProps> = ({
     const emp = empMap.get(empId);
     if (!emp || editingAccount) return;
     setAccDisplayName(emp.name);
-    setAccRole(emp.appRole ?? 'Karyawan');
+    setAccRoles([emp.appRole ?? 'Karyawan']);
     setAccUsername(suggestUsernameFromEmployee(emp));
     setAccStatus(emp.status === 'Aktif' ? 'Aktif' : 'Nonaktif');
     setAccError('');
   };
 
   const activeAdminCount = useMemo(
-    () => userAccounts.filter((a) => a.role === 'Admin' && a.status === 'Aktif').length,
+    () =>
+      userAccounts.filter(
+        (a) => getUserRoles(a).includes('Admin') && a.status === 'Aktif',
+      ).length,
     [userAccounts],
   );
 
@@ -225,10 +234,11 @@ export const RbacView: React.FC<RbacViewProps> = ({
       .filter((a) => {
         if (!q) return true;
         const empName = empMap.get(a.employeeId)?.name ?? '';
+        const rolesText = getUserRoles(a).join(' ').toLowerCase();
         return (
           a.username.toLowerCase().includes(q) ||
           a.displayName.toLowerCase().includes(q) ||
-          a.role.toLowerCase().includes(q) ||
+          rolesText.includes(q) ||
           empName.toLowerCase().includes(q)
         );
       })
@@ -244,13 +254,13 @@ export const RbacView: React.FC<RbacViewProps> = ({
     if (preselectEmployee) {
       setAccEmployeeId(preselectEmployee.id);
       setAccDisplayName(preselectEmployee.name);
-      setAccRole(preselectEmployee.appRole ?? 'Karyawan');
+      setAccRoles([preselectEmployee.appRole ?? 'Karyawan']);
       setAccUsername(suggestUsernameFromEmployee(preselectEmployee));
       setAccStatus(preselectEmployee.status === 'Aktif' ? 'Aktif' : 'Nonaktif');
     } else {
       setAccUsername('');
       setAccDisplayName('');
-      setAccRole('Karyawan');
+      setAccRoles(['Karyawan']);
       setAccEmployeeId('');
       setAccStatus('Aktif');
     }
@@ -261,13 +271,24 @@ export const RbacView: React.FC<RbacViewProps> = ({
     setEditingAccount(acc);
     setAccUsername(acc.username);
     setAccDisplayName(acc.displayName);
-    setAccRole(acc.role);
+    setAccRoles(getUserRoles(acc));
     setAccEmployeeId(acc.employeeId);
     setAccStatus(acc.status);
     setAccPassword('');
     setAccShowPassword(false);
     setAccError('');
     setAccountModalOpen(true);
+  };
+
+  const toggleAccRole = (role: UserRole) => {
+    setAccRoles((prev) => {
+      const exists = prev.includes(role);
+      if (exists) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((r) => r !== role);
+      }
+      return normalizeUserRoles(undefined, [...prev, role]);
+    });
   };
 
   const handleSaveAccount = async (e: React.FormEvent) => {
@@ -283,6 +304,10 @@ export const RbacView: React.FC<RbacViewProps> = ({
       setAccError('Nama tampilan wajib diisi.');
       return;
     }
+    if (accRoles.length === 0) {
+      setAccError('Pilih minimal 1 peran untuk akun ini.');
+      return;
+    }
     if (!editingAccount || accPassword.length > 0) {
       const pErr = validatePassword(accPassword);
       if (pErr) {
@@ -290,12 +315,15 @@ export const RbacView: React.FC<RbacViewProps> = ({
         return;
       }
     }
+    const normalizedRoles = normalizeUserRoles(undefined, accRoles);
+    const primaryRole = getPrimaryRole(normalizedRoles);
+    const editingHadAdmin = editingAccount ? getUserRoles(editingAccount).includes('Admin') : false;
     if (
       editingAccount &&
-      editingAccount.role === 'Admin' &&
+      editingHadAdmin &&
       editingAccount.status === 'Aktif' &&
       activeAdminCount <= 1 &&
-      (accRole !== 'Admin' || accStatus !== 'Aktif')
+      (!normalizedRoles.includes('Admin') || accStatus !== 'Aktif')
     ) {
       setAccError('Minimal harus ada 1 akun Admin aktif.');
       return;
@@ -309,7 +337,8 @@ export const RbacView: React.FC<RbacViewProps> = ({
             username: normalizeUsername(accUsername),
             displayName: accDisplayName.trim(),
             password: accPassword || undefined,
-            role: accRole,
+            role: primaryRole,
+            roles: normalizedRoles,
             employeeId: accEmployeeId,
             status: accStatus,
           })
@@ -317,7 +346,8 @@ export const RbacView: React.FC<RbacViewProps> = ({
             username: normalizeUsername(accUsername),
             displayName: accDisplayName.trim(),
             password: accPassword,
-            role: accRole,
+            role: primaryRole,
+            roles: normalizedRoles,
             employeeId: accEmployeeId,
             status: accStatus,
           });
@@ -374,7 +404,7 @@ export const RbacView: React.FC<RbacViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Role KPI Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {RBAC_ROLES.map((role) => {
           const pagesAllowed = countAccessiblePages(rolePermissions, role);
           const isSelected = tab === 'matrix' && selectedRole === role;
@@ -529,7 +559,7 @@ export const RbacView: React.FC<RbacViewProps> = ({
                     <th className="border-b border-slate-200 px-3 py-2.5">Username</th>
                     <th className="border-b border-slate-200 px-3 py-2.5">Nama Tampilan</th>
                     <th className="border-b border-slate-200 px-3 py-2.5">Tautan Karyawan</th>
-                    <th className="w-28 border-b border-slate-200 px-3 py-2.5 text-center">Peran</th>
+                    <th className="w-44 border-b border-slate-200 px-3 py-2.5 text-center">Peran</th>
                     <th className="w-24 border-b border-slate-200 px-3 py-2.5 text-center">Status</th>
                     <th className="w-36 border-b border-slate-200 px-3 py-2.5">Login Terakhir</th>
                     <th className="w-36 border-b border-slate-200 px-3 py-2.5 text-center">Aksi</th>
@@ -545,8 +575,9 @@ export const RbacView: React.FC<RbacViewProps> = ({
                   ) : (
                     filteredAccounts.map((acc, idx) => {
                       const isSelf = acc.id === currentUserId;
+                      const accRoleList = getUserRoles(acc);
                       const isLastActiveAdmin =
-                        acc.role === 'Admin' && acc.status === 'Aktif' && activeAdminCount <= 1;
+                        accRoleList.includes('Admin') && acc.status === 'Aktif' && activeAdminCount <= 1;
                       const linkedEmp = empMap.get(acc.employeeId);
                       const lastLoginText = acc.lastLoginAt
                         ? new Date(acc.lastLoginAt).toLocaleString('id-ID', {
@@ -580,11 +611,16 @@ export const RbacView: React.FC<RbacViewProps> = ({
                             {linkedEmp ? `${linkedEmp.name} (${linkedEmp.nik || '-'})` : '—'}
                           </td>
                           <td className="px-3 py-2.5 text-center">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${ROLE_BADGE[acc.role]}`}
-                            >
-                              {acc.role}
-                            </span>
+                            <div className="flex flex-wrap items-center justify-center gap-1">
+                              {accRoleList.map((r) => (
+                                <span
+                                  key={r}
+                                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${ROLE_BADGE[r]}`}
+                                >
+                                  {r}
+                                </span>
+                              ))}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-center">
                             <span
@@ -1059,35 +1095,58 @@ export const RbacView: React.FC<RbacViewProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-700">Username</span>
-                  <input
-                    type="text"
-                    value={accUsername}
-                    onChange={(e) => setAccUsername(e.target.value)}
-                    placeholder="cth: budi.santoso"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    required
-                    className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
-                  />
-                </label>
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">Username</span>
+                <input
+                  type="text"
+                  value={accUsername}
+                  onChange={(e) => setAccUsername(e.target.value)}
+                  placeholder="cth: budi.santoso"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 font-mono focus:border-[#163A6C] focus:outline-none"
+                />
+              </label>
 
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-700">Peran RBAC</span>
-                  <select
-                    value={accRole}
-                    onChange={(e) => setAccRole(e.target.value as UserRole)}
-                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 font-semibold focus:border-[#163A6C] focus:outline-none cursor-pointer"
-                  >
-                    {RBAC_ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">
+                    Peran RBAC (bisa pilih lebih dari 1)
+                  </span>
+                  <span className="font-mono text-[10px] font-semibold text-[#163A6C]">
+                    {countAccessiblePagesForRoles(rolePermissions, accRoles)}/{RBAC_PAGES.length} menu
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {RBAC_ROLES.map((r) => {
+                    const checked = accRoles.includes(r);
+                    const isOnlySelected = checked && accRoles.length === 1;
+                    return (
+                      <label
+                        key={r}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                          checked
+                            ? 'border-[#163A6C] bg-[#163A6C]/5 text-slate-900'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        } ${isOnlySelected ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={isOnlySelected}
+                          onChange={() => toggleAccRole(r)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-[#163A6C]"
+                        />
+                        <span className="text-xs font-semibold">{r}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Hak akses akun adalah gabungan semua peran yang dipilih. Peran utama:{' '}
+                  <strong className="text-slate-700">{getPrimaryRole(accRoles)}</strong>
+                </p>
               </div>
 
               <label className="block">

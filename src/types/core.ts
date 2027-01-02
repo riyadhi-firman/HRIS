@@ -45,6 +45,7 @@ export interface UserAccount {
   username: string;
   displayName: string;
   role: UserRole;
+  roles?: UserRole[];
   employeeId: string;
   passwordHash: string;
   passwordSalt: string;

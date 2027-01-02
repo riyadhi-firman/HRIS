@@ -405,18 +405,24 @@ export function getActiveApprovalStep(
 
 export function canActorApproveStep(
   step: ApprovalStepRecord | null,
-  actorRole: UserRole,
+  actorRole: UserRole | UserRole[],
   actorEmployeeId?: string,
-): { allowed: boolean; isOverride: boolean; reason?: string } {
+): { allowed: boolean; isOverride: boolean; matchedRole?: UserRole; reason?: string } {
+  const roles = Array.isArray(actorRole)
+    ? (actorRole.length > 0 ? actorRole : (['Karyawan'] as UserRole[]))
+    : [actorRole];
+  const hasAdmin = roles.includes('Admin');
+
   if (!step) {
     return { allowed: false, isOverride: false, reason: 'Tidak ada tahap yang menunggu.' };
   }
   if (step.requiredEmployeeId) {
     if (actorEmployeeId && actorEmployeeId === step.requiredEmployeeId) {
-      return { allowed: true, isOverride: false };
+      const matched = roles.includes(step.requiredRole) ? step.requiredRole : roles[0];
+      return { allowed: true, isOverride: false, matchedRole: matched };
     }
-    if (actorRole === 'Admin') {
-      return { allowed: true, isOverride: true };
+    if (hasAdmin) {
+      return { allowed: true, isOverride: true, matchedRole: 'Admin' };
     }
     return {
       allowed: false,
@@ -424,14 +430,14 @@ export function canActorApproveStep(
       reason: `Tahap ${step.level} (${step.label}) harus disetujui oleh ${step.requiredEmployeeName || 'karyawan yang ditunjuk'}.`,
     };
   }
-  if (actorRole === 'Karyawan') {
+  if (roles.every((r) => r === 'Karyawan')) {
     return { allowed: false, isOverride: false, reason: 'Peran Karyawan tidak dapat menyetujui.' };
   }
-  if (step.requiredRole === actorRole) {
-    return { allowed: true, isOverride: false };
+  if (roles.includes(step.requiredRole)) {
+    return { allowed: true, isOverride: false, matchedRole: step.requiredRole };
   }
-  if (actorRole === 'Admin' && (step.requiredRole === 'Supervisor' || step.requiredRole === 'Finance')) {
-    return { allowed: true, isOverride: true };
+  if (hasAdmin && (step.requiredRole === 'Supervisor' || step.requiredRole === 'Finance')) {
+    return { allowed: true, isOverride: true, matchedRole: 'Admin' };
   }
   return {
     allowed: false,
@@ -457,6 +463,7 @@ export function advanceApprovalSteps(params: {
   existingSteps?: ApprovalStepRecord[];
   workflow: ApprovalWorkflowConfig;
   actorRole: UserRole;
+  actorRoles?: UserRole[];
   actorName: string;
   actorEmployeeId?: string;
   decision: 'Disetujui' | 'Ditolak';
@@ -467,18 +474,22 @@ export function advanceApprovalSteps(params: {
     existingSteps,
     workflow,
     actorRole,
+    actorRoles,
     actorName,
     actorEmployeeId,
     decision,
     note,
     timestamp = new Date().toISOString(),
   } = params;
+  const effectiveRoles =
+    actorRoles && actorRoles.length > 0 ? actorRoles : [actorRole];
+  const canApproveAny = effectiveRoles.some((r) => r !== 'Karyawan');
 
   // If workflow is disabled, single-step direct approval/rejection
   if (!workflow.enabled || workflow.levels.length === 0) {
     return {
-      allowed: actorRole !== 'Karyawan',
-      denyReason: actorRole === 'Karyawan' ? 'Peran Karyawan tidak dapat menyetujui.' : undefined,
+      allowed: canApproveAny,
+      denyReason: canApproveAny ? undefined : 'Peran Karyawan tidak dapat menyetujui.',
       nextSteps: [],
       nextLevel: 0,
       finalStatus: decision,
@@ -508,7 +519,7 @@ export function advanceApprovalSteps(params: {
   }
 
   const activeStep = steps[activeIdx];
-  const check = canActorApproveStep(activeStep, actorRole, actorEmployeeId);
+  const check = canActorApproveStep(activeStep, effectiveRoles, actorEmployeeId);
   if (!check.allowed) {
     return {
       allowed: false,
@@ -524,6 +535,7 @@ export function advanceApprovalSteps(params: {
   }
 
   const cleanNote = note?.trim();
+  const recordedRole: UserRole = check.matchedRole ?? actorRole;
   const bypassTarget = activeStep.requiredEmployeeName
     ? `${activeStep.requiredEmployeeName}`
     : `${activeStep.requiredRole}`;
@@ -531,12 +543,12 @@ export function advanceApprovalSteps(params: {
     ...activeStep,
     status: decision,
     actorName,
-    actorRole,
+    actorRole: recordedRole,
     timestamp,
     note:
       cleanNote ||
       (check.isOverride && decision === 'Disetujui'
-        ? `Disetujui langsung oleh ${actorRole} (bypass tahap ${bypassTarget})`
+        ? `Disetujui langsung oleh ${recordedRole} (bypass tahap ${bypassTarget})`
         : undefined),
   };
 

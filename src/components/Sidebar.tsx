@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { NavPage, RolePermissionMatrix, UserAccount, UserRole } from '../types';
-import { hasPermission } from '../utils/rbac';
+import { formatRolesLabel, getUserRoles, hasAnyPermission } from '../utils/rbac';
 
 export interface NavItemConfig {
   id: NavPage;
@@ -369,13 +369,14 @@ export const NAV_GROUPS: NavGroupConfig[] = [
 export const NAV_ITEMS: NavItemConfig[] = NAV_GROUPS.flatMap((g) => g.items);
 
 export function getAllowedNavItems(
-  role: UserRole,
+  role: UserRole | UserRole[],
   rolePermissions?: RolePermissionMatrix,
 ): NavItemConfig[] {
+  const roleList = Array.isArray(role) ? role : [role];
   return NAV_ITEMS.filter((item) =>
     rolePermissions
-      ? hasPermission(rolePermissions, role, item.id, 'view')
-      : item.roles.includes(role),
+      ? hasAnyPermission(rolePermissions, roleList, item.id, 'view')
+      : roleList.some((r) => item.roles.includes(r)),
   );
 }
 
@@ -398,6 +399,7 @@ interface SidebarProps {
   pendingApprovalCount?: number;
   activeOnboardingCount?: number;
   role: UserRole;
+  roles?: UserRole[];
   rolePermissions: RolePermissionMatrix;
   currentUser: UserAccount;
   canSwitchRole: boolean;
@@ -430,6 +432,7 @@ interface SidebarContentProps {
   pendingApprovalCount?: number;
   activeOnboardingCount?: number;
   role: UserRole;
+  roles: UserRole[];
   rolePermissions: RolePermissionMatrix;
   currentUser: UserAccount;
   canSwitchRole: boolean;
@@ -463,6 +466,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   pendingApprovalCount = 0,
   activeOnboardingCount = 0,
   role,
+  roles,
   rolePermissions,
   currentUser,
   canSwitchRole,
@@ -515,7 +519,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
   const visibleGroups = NAV_GROUPS.map((g) => ({
     ...g,
-    items: g.items.filter((it) => hasPermission(rolePermissions, role, it.id, 'view')),
+    items: g.items.filter((it) => hasAnyPermission(rolePermissions, roles, it.id, 'view')),
   })).filter((g) => g.items.length > 0);
 
   return (
@@ -668,7 +672,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                   {currentUser.displayName}
                 </p>
                 <p className="truncate font-mono text-[10px] text-slate-500">
-                  @{currentUser.username} · {currentUser.role}
+                  @{currentUser.username} · {formatRolesLabel(getUserRoles(currentUser))}
                 </p>
               </div>
               <button
@@ -767,6 +771,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pendingApprovalCount = 0,
   activeOnboardingCount = 0,
   role,
+  roles,
   rolePermissions,
   currentUser,
   canSwitchRole,
@@ -811,6 +816,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onOpenSettings();
   };
 
+  const effectiveRoles = roles && roles.length > 0 ? roles : [role];
+
   return (
     <>
       <aside
@@ -838,6 +845,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           pendingApprovalCount={pendingApprovalCount}
           activeOnboardingCount={activeOnboardingCount}
           role={role}
+          roles={effectiveRoles}
           rolePermissions={rolePermissions}
           currentUser={currentUser}
           canSwitchRole={canSwitchRole}
@@ -882,6 +890,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               pendingApprovalCount={pendingApprovalCount}
               activeOnboardingCount={activeOnboardingCount}
               role={role}
+              roles={effectiveRoles}
               rolePermissions={rolePermissions}
               currentUser={currentUser}
               canSwitchRole={canSwitchRole}

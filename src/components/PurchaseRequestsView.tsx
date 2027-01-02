@@ -41,6 +41,7 @@ import { ApprovalStepsBadge } from './ApprovalStepsBadge';
 
 interface PurchaseRequestsViewProps {
   role: UserRole;
+  roles?: UserRole[];
   activeEmployeeId?: string;
   divisions: Division[];
   allDivisions?: Division[];
@@ -114,6 +115,7 @@ const makeEmptyLine = (): DraftLineItem => ({
 
 export const PurchaseRequestsView: React.FC<PurchaseRequestsViewProps> = ({
   role,
+  roles,
   activeEmployeeId,
   divisions,
   allDivisions,
@@ -425,17 +427,18 @@ export const PurchaseRequestsView: React.FC<PurchaseRequestsViewProps> = ({
         reason: undefined as string | undefined,
       };
     }
+    const effectiveRoles = roles && roles.length > 0 ? roles : [role];
     if (!eff.workflow.enabled || eff.workflow.levels.length === 0) {
       return {
         eff,
         steps,
         activeStep,
-        allowed: role !== 'Karyawan',
+        allowed: effectiveRoles.some((r) => r !== 'Karyawan'),
         isOverride: false,
         reason: undefined as string | undefined,
       };
     }
-    const check = canActorApproveStep(activeStep, role, activeEmployeeId);
+    const check = canActorApproveStep(activeStep, effectiveRoles, activeEmployeeId);
     return {
       eff,
       steps,

@@ -1,9 +1,9 @@
 # Product Requirements Document (PRD) — KelolaKerja
 
-> **Versi Dokumen:** 1.3  
-> **Tanggal:** 1 Januari 2027  
-> **Status:** Aktif / Production-Ready (Local-First PWA, Tanpa Data Simulasi)  
-> **Nama Aplikasi:** KelolaKerja — Manajemen Perusahaan, SDM, Penjadwalan & Operasional ISP  
+> **Versi Dokumen:** 1.4  
+> **Tanggal:** 2 Januari 2027  
+> **Status:** Aktif / Production-Ready (PWA + Backend Express/PostgreSQL, Tanpa Data Simulasi)  
+> **Nama Aplikasi:** KelolaKerja — Manajemen Perusahaan, SDM, Penjadwalan, Keuangan & Operasional ISP  
 
 ---
 
@@ -38,11 +38,12 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 
 | Peran | Deskripsi | Hak Akses Utama |
 | --- | --- | --- |
-| **Admin** | Manajemen / HR / Administrator sistem | Akses penuh ke seluruh modul, RBAC, Log Audit, pengaturan perusahaan, workflow approval, dan konfigurasi Telegram. |
+| **Admin** | Manajemen / HR / Administrator sistem | Akses penuh ke seluruh modul, RBAC, Log Audit, pengaturan perusahaan, workflow approval, manajemen akun, dan konfigurasi Telegram. |
 | **Supervisor** | Leader Divisi / Koordinator Operasional / NOC Lead | Mengelola jadwal kerja & pekerjaan divisi, menindaklanjuti pengajuan NOC, approval tahap awal, absensi, tiket SLA, inventaris, dan laporan. |
+| **Finance** | Akuntan / Staf Keuangan | Akses penuh **Akuntansi** (termasuk izin Tutup Buku / Buka Kembali Periode), **Kas Operasional**, **Rekap Payroll**, penagihan invoice proyek, verifikasi Reimbursement/PR, dan ekspor laporan keuangan tanpa akses pengaturan Admin/RBAC. |
 | **Karyawan** | Teknisi Lapangan / Staf | Mengakses **Portal Karyawan**, melihat jadwal & tugas pribadi, mengajukan cuti/lembur/tukar shift/reimbursement, memperbarui checklist & bukti lapangan. |
 
-> Seluruh hak akses (`view`, `create`, `edit`, `delete`, `export`) dapat dikustomisasi per peran melalui menu **Hak Akses (RBAC)**.
+> Seluruh hak akses (`view`, `create`, `edit`, `delete`, `approve`, `export`) dapat dikustomisasi per peran melalui menu **Hak Akses (RBAC)**.
 
 ---
 
@@ -52,7 +53,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 - **Ringkasan (Dashboard):** KPI ringkas harian/bulanan, pengumuman internal, ringkasan jadwal, stok kritis, tugas jatuh tempo, pintasan cepat, serta **ekspor PDF Ringkasan Eksekutif Dashboard** berformat tabel rapi. Menjadi **halaman utama setelah login** (dan setelah pembuatan akun Admin pertama) bagi seluruh peran yang memiliki izin lihat `ringkasan` (Admin & Supervisor secara default).
 - **Portal Karyawan:** Self-service bagi karyawan untuk melihat jadwal shift, daftar tugas lapangan, saldo cuti, slip/ringkasan lembur, dan status pengajuan. Akun berperan **Karyawan** yang terhubung ke data karyawan **wajib melengkapi profil terlebih dahulu** (foto selfie kamera langsung atau unggah foto, no. HP/WhatsApp, email, no. KTP, tanggal lahir, jenis kelamin, alamat domisili, dan kontak darurat; rekening bank opsional) sebelum masuk ke aplikasi. Setelah masuk, karyawan dapat memperbarui datanya kapan saja lewat tombol **Ubah Profil**.
 - **Pusat Persetujuan (Approval Center):** Persetujuan berjenjang terpadu untuk Cuti, Lembur, Tukar Shift, Reimbursement, Pembelian Perangkat (PR), dan Penawaran (Quotation) di atas ambang nominal, dilengkapi **animasi pulse & transisi halus** pada lencana status.
-- **Panduan Aplikasi Interaktif:** Modal panduan lengkap yang dapat diakses dari tombol **Panduan** di header atas pada seluruh halaman. Mencakup mulai cepat berbasis peran (`Admin`, `Supervisor`, `Karyawan`), panduan seluruh **32 modul** per kelompok menu dengan tombol buka langsung (terfilter izin RBAC), 4 alur kerja terpadu, kolom pencarian langsung, FAQ, dan daftar pintasan keyboard.
+- **Panduan Aplikasi Interaktif:** Modal panduan lengkap yang dapat diakses dari tombol **Panduan** di header atas pada seluruh halaman. Mencakup mulai cepat berbasis peran (`Admin`, `Supervisor`, `Finance`, `Karyawan`), panduan seluruh **33 modul** per kelompok menu dengan tombol buka langsung (terfilter izin RBAC), 5 alur kerja terpadu, kolom pencarian langsung, FAQ, dan daftar pintasan keyboard.
 - **Command Palette & Notifikasi:** Pencarian cepat lintas menu (`Ctrl+K`) dan lonceng notifikasi real-time di dalam aplikasi.
 
 ### 5.2 Operasional
@@ -75,7 +76,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 - **Reimbursement:** Klaim biaya operasional lapangan terhubung ke proyek/PO untuk perhitungan HPP.
 - **Pembelian Perangkat (PR):** Pengajuan pengadaan barang/perangkat terintegrasi ke approval dan stok gudang.
 - **Rekap Payroll:** Pengaturan aturan gaji/lembur, override per karyawan, rekap kehadiran/cuti/lembur bulanan.
-- **Modul Operasional ISP (7 Modul):**
+- **Modul Operasional ISP (7 Modul) & Akuntansi:**
   1. **Armada & BBM:** Inventaris kendaraan, log BBM, dan jadwal servis/pajak.
   2. **Aset POP / ODP:** Inventaris infrastruktur jaringan lapangan (POP, OLT, ODP, tiang/closure).
   3. **IPAM & VLAN:** Pencatatan blok IP, subnet, alokasi IP, dan VLAN.
@@ -83,6 +84,14 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
   5. **Kas Operasional:** Pencatatan kas masuk/keluar operasional dan saldo berjalan.
   6. **Vendor Upstream:** Daftar provider upstream/transit, kapasitas bandwidth, kontrak, dan kontak NOC.
   7. **K3 & Izin Kerja:** Permit kerja berisiko, APD, dan checklist keselamatan lapangan.
+  8. **Akuntansi (Double-Entry, 9 Tab):**
+     - **Daftar Akun (COA):** 27 akun standar ISP (`1xxx–5xxx`, termasuk kontra-aset `1202 Akumulasi Penyusutan` dan `1106 PPN Masukan`) serta CRUD akun kustom.
+     - **Jurnal Umum:** Input manual dengan validasi keseimbangan Debit/Kredit dan tombol **Sinkron Otomatis** idempoten (Kas Operasional, Invoice Proyek, Reimbursement Dibayar, Arsip Payroll Final/Dibayar, Penyusutan Aset, PO/GRN & Retur, serta Pemakaian Stok/Opname HPP).
+     - **Buku Besar, Neraca Saldo, Laba Rugi & Neraca:** Saldo berjalan sesuai saldo normal akun, ekspor CSV per tab, dan dukungan cetak.
+     - **Rekonsiliasi Bank:** Impor mutasi CSV (koma/titik koma & format Rupiah), pencocokan otomatis terhadap jurnal bank (±5 hari), tandai abaikan/batal cocok, dan posting mutasi langsung ke jurnal.
+     - **Anggaran vs Realisasi:** Target bulanan per akun Pendapatan/Beban, salin bulan sebelumnya, selisih, dan indikator persentase serapan.
+     - **Pajak (PPN & PPh 21):** Rekap PPN Keluaran (invoice), PPN Masukan (`1106`), kurang/lebih bayar PPN, PPh 21 (Payroll), serta jurnal setoran/kompensasi pajak.
+     - **Tutup Buku & Kunci Periode:** Jurnal penutup otomatis ke `3201 Laba Ditahan` (menjaga historis Laba Rugi tanpa menggandakan laba berjalan di Neraca), penguncian edit/hapus/sinkron periode final, serta opsi **Buka Kembali** dengan konfirmasi.
 
 ### 5.3 Master Data
 - **Data Pelanggan:** Master pelanggan, kontak PIC, lokasi Maps, layanan, dan aset perangkat terpasang (CMDB ringan).
@@ -99,7 +108,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 - **Onboarding:** Checklist onboarding/offboarding karyawan.
 - **KPI & Kontrak:** Pemantauan masa berlaku PKWT, sertifikasi teknis (MTCNA/CCNA/K3), dan skor KPI otomatis.
 - **Manajemen Cuti:** Pengajuan, saldo cuti, persetujuan otomatis terintegrasi ke jadwal kerja.
-- **Absensi:** Pencatatan harian tersinkron jadwal, normalizer impor Excel/CSV, geofence, rekap bulanan, serta **ekspor PDF Rekapitulasi Absensi Bulanan** berformat tabel rapi lengkap dengan metadata periode dan baris total.
+- **Absensi:** Pencatatan harian tersinkron jadwal, kamera depan otomatis & verifikasi pencocokan wajah (`POST /api/face/verify`), normalizer impor Excel/CSV, geofence, rekap bulanan, serta **ekspor PDF Rekapitulasi Absensi Bulanan** berformat tabel rapi lengkap dengan metadata periode dan baris total.
 - **Log Audit:** Pencatatan otomatis aktivitas perubahan data penting di seluruh modul.
 - **Hak Akses (RBAC):** Konfigurasi matriks izin dan penentuan peran pengguna.
 
@@ -109,40 +118,36 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 
 | Aspek | Target / Implementasi |
 | --- | --- |
-| **Performa** | *Code-splitting* melalui `React.lazy()` + `Suspense` pada **32 halaman fitur** (25 halaman utama + 7 modul ISP) agar muatan awal ringan. |
+| **Performa** | *Code-splitting* melalui `React.lazy()` + `Suspense` pada **33 halaman fitur** (25 halaman utama + 7 modul ISP + Akuntansi) agar muatan awal ringan. |
 | **Ketersediaan Offline** | Dukungan **PWA** (`vite-plugin-pwa` + Workbox) untuk caching aset dan indikator status offline. |
-| **Keamanan** | Token Telegram (`TELEGRAM_BOT_TOKEN`) hanya disimpan di server (`server.ts`) dan tidak pernah dikirim ke browser; validasi input ketat pada endpoint proxy; header `x-powered-by` dinonaktifkan; pembatasan ukuran payload JSON (`64kb`). |
-| **Penyimpanan & State Awal** | `localStorage` browser (`src/utils/storage.ts`, skema `v12`) dengan ekspor/impor backup JSON. Seluruh master data & transaksi dimulai kosong (**tanpa data simulasi hardcoded**); tanggal awal mengikuti waktu sistem secara dinamis. |
-| **Kompatibilitas** | Browser modern desktop & mobile (Chrome, Edge, Firefox, Safari) serta dukungan tata letak cetak (`@media print` untuk SPK, matriks jadwal, laporan, dan invoice). |
+| **Keamanan** | Token Telegram (`TELEGRAM_BOT_TOKEN`), kunci API Gemini (`GEMINI_API_KEY`), dan `API_TOKEN_SECRET` hanya disimpan di server; validasi peran (`Admin`, `Supervisor`, `Finance`, `Karyawan`) ditegakkan di sisi server dan UI; penguncian periode akuntansi mencegah mutasi data final. |
+| **Penyimpanan & State Awal** | Backend PostgreSQL (`server/pgdb.ts`) dengan fallback in-memory otomatis saat PostgreSQL belum aktif di lingkungan preview, ditambah ekspor/impor backup JSON. Seluruh master data & transaksi dimulai kosong (**tanpa data simulasi hardcoded**). |
+| **Kompatibilitas** | Browser modern desktop & mobile (Chrome, Edge, Firefox, Safari) serta dukungan tata letak cetak (`@media print` untuk SPK, matriks jadwal, laporan, pajak, dan invoice). |
 | **UX & Umpan Balik Visual** | Animasi pulse halus dan efek transisi pada lencana status persetujuan (approval) serta indikator tingkat keparahan tiket di seluruh tampilan daftar, plus panduan interaktif kontekstual di dalam aplikasi. |
-| **Maintainability** | Arsitektur modular berbasis domain (`src/types/*`, `src/modules/*`, `src/utils/*Analytics.ts`) yang terdokumentasi di `ARCHITECTURE.md`. |
+| **Maintainability** | Arsitektur modular berbasis domain (`src/types/*`, `src/modules/*`, `src/components/accounting/*`, `src/utils/*`) yang terdokumentasi di `ARCHITECTURE.md`. |
 
 ---
 
 ## 7. Arsitektur Teknis & Integrasi
 
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, Leaflet, jsPDF + AutoTable, SheetJS (`xlsx`), `qrcode`, `html5-qrcode`.
-- **Backend Proxy:** Express (`server.ts`) pada port default `3000` (dapat diubah via `PORT`), melayani frontend (Vite middleware di mode dev dengan transport WS HMR no-op yang aman di proxy single-port, `dist/` di mode production) dan endpoint Telegram:
-  - `GET /api/telegram/status` — memeriksa status konfigurasi bot Telegram tanpa mengekspos token.
-  - `GET /api/telegram/recent-chats` — mengambil daftar chat terbaru yang berinteraksi dengan bot.
-  - `POST /api/telegram/send` — mengirim pesan Telegram tervalidasi (maks. 4.096 karakter).
-- **Variabel Lingkungan (`.env`):**
-  - `TELEGRAM_BOT_TOKEN` *(opsional)* — token bot dari `@BotFather`.
-  - `TELEGRAM_DEFAULT_CHAT_ID` *(opsional)* — ID grup/chat default untuk digest & pengingat.
-  - `GEMINI_API_KEY` *(opsional / cadangan environment)* — lihat `.env.example`.
-  - `PORT` *(opsional, default: `3000`)* — port server HTTP.
-  - `DISABLE_HMR` *(opsional, default otomatis `true` di `server.ts` dev mode)* — menonaktifkan watcher & HMR WebSocket.
-- **Deployment Domain & SSL Otomatis (`install.sh`):** Script instalasi Linux VPS mendukung flag `--domain`, `--email`, `--www`, `--port`, dan `--service` untuk mengonfigurasi reverse proxy **Nginx**, menerbitkan sertifikat HTTPS **Let's Encrypt (Certbot)**, mengaktifkan **auto-renewal** otomatis (`certbot.timer` atau cron 2x sehari beserta deploy hook reload Nginx), membuka port 80/443 di UFW bila aktif, serta menjalankan server via **systemd**.
+- **Backend API & Proxy:** Express (`server.ts`, `server/api.ts`, `server/pgdb.ts`, `server/faceVerify.ts`) pada port default `3000`:
+  - `GET /api/health` — status server.
+  - `/api/auth/*`, `/api/users`, `/api/rbac` — autentikasi akun, manajemen peran (`Admin`, `Supervisor`, `Finance`, `Karyawan`), dan sinkronisasi matriks izin.
+  - `POST /api/face/verify` — pencocokan wajah selfie otomatis terhadap foto profil terdaftar (Gemini / 9Router).
+  - `GET /api/telegram/status`, `GET /api/telegram/recent-chats`, `POST /api/telegram/send` — proxy notifikasi Telegram tervalidasi.
+- **Variabel Lingkungan (`.env`):** `DATABASE_URL`, `API_TOKEN_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEFAULT_CHAT_ID`, `GEMINI_API_KEY`, `NINE_ROUTER_BASE_URL`, `NINE_ROUTER_API_KEY`, `NINE_ROUTER_MODEL`, `DATA_DB_PATH`, `UPLOAD_DIR`, `PORT`, `DISABLE_HMR`.
+- **Deployment Domain & SSL Otomatis (`install.sh`):** Script instalasi Linux VPS mendukung flag `--domain`, `--email`, `--www`, `--port`, dan `--service` untuk mengonfigurasi reverse proxy **Nginx**, sertifikat HTTPS **Let's Encrypt (Certbot)**, auto-renewal, dan **systemd**.
 
 ---
 
 ## 8. Batasan Saat Ini & Rencana Pengembangan (Roadmap)
 
-**Batasan saat ini:**
-- Seluruh data disimpan secara lokal pada masing-masing browser (`localStorage`), sehingga perubahan data antar perangkat belum tersinkron otomatis secara real-time.
+**Catatan operasional saat ini:**
+- Jika server dijalankan tanpa `DATABASE_URL`/PostgreSQL aktif, `server/pgdb.ts` beralih otomatis ke penyimpanan in-memory (data sementara hilang saat restart). Untuk produksi, wajib aktifkan PostgreSQL permanen.
+- Verifikasi wajah selfie membutuhkan `GEMINI_API_KEY` (atau gateway 9Router) yang aktif di environment server.
 
 **Rencana pengembangan berikutnya:**
-1. **Database Terpusat & Sinkronisasi Real-Time:** Migrasi penyimpanan ke backend database (PostgreSQL / Firestore) agar tim NOC, gudang, teknisi, dan finance melihat data yang sama dari berbagai perangkat.
-2. **Autentikasi Terpusat & Session Server:** Login aman berbasis server (JWT/OAuth) dengan audit IP dan perangkat.
-3. **Notifikasi Multi-Kanal Otomatis:** Integrasi webhook WhatsApp Business API dan SMTP email untuk penagihan invoice & pembaruan tiket pelanggan.
-4. **Aplikasi Mobile Teknisi (Android / Flutter):** Spesifikasi lengkap dan mockup Material 3 telah didokumentasikan pada [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md) (offline-first `Drift/SQLite`, absensi GPS+selfie, SPK/TTD, scanner QR, tiket SLA, dan analitik).
+1. **Notifikasi Multi-Kanal Otomatis:** Integrasi webhook WhatsApp Business API dan SMTP email untuk penagihan invoice & pembaruan tiket pelanggan.
+2. **Laporan Konsolidasi Multi-Cabang:** Pemisahan pusat biaya (cost center) dan laba rugi per cabang/regional.
+3. **Aplikasi Mobile Teknisi (Android / Flutter):** Spesifikasi dan implementasi tersedia di `android_app/` serta [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md).

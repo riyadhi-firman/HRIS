@@ -57,7 +57,7 @@ class MemoryStore {
     const upper = sql.toUpperCase();
 
     // Schema DDL is a no-op in memory
-    if (upper.startsWith('CREATE TABLE') || upper.startsWith('CREATE INDEX')) {
+    if (upper.startsWith('CREATE TABLE') || upper.startsWith('CREATE INDEX') || upper.startsWith('ALTER TABLE')) {
       return { rows: [], rowCount: 0 };
     }
 
@@ -113,6 +113,7 @@ class MemoryStore {
         username: String(params[1] ?? ''),
         display_name: String(params[2] ?? ''),
         role: 'Admin',
+        roles_json: '["Admin"]',
         employee_id: '',
         password_hash: '',
         password_salt: '',
@@ -120,18 +121,48 @@ class MemoryStore {
         created_at: '',
         last_login_at: null,
       };
-      if (upper.includes("VALUES ($1, $2, $3, 'ADMIN', '', $4, $5, 'AKTIF', $6)")) {
+      if (upper.includes("VALUES ($1, $2, $3, 'ADMIN', '[\"ADMIN\"]', '', $4, $5, 'AKTIF', $6)")) {
+        row.password_hash = String(params[3] ?? '');
+        row.password_salt = String(params[4] ?? '');
+        row.created_at = String(params[5] ?? '');
+      } else if (upper.includes("VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'AKTIF', $9)")) {
+        row.role = String(params[3] ?? 'Karyawan');
+        row.roles_json = String(params[4] ?? JSON.stringify([row.role]));
+        row.employee_id = String(params[5] ?? '');
+        row.password_hash = String(params[6] ?? '');
+        row.password_salt = String(params[7] ?? '');
+        row.created_at = String(params[8] ?? '');
+      } else if (upper.includes('VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)')) {
+        row.role = String(params[3] ?? 'Karyawan');
+        row.roles_json = String(params[4] ?? JSON.stringify([row.role]));
+        row.employee_id = String(params[5] ?? '');
+        row.password_hash = String(params[6] ?? '');
+        row.password_salt = String(params[7] ?? '');
+        row.status = String(params[8] ?? 'Aktif');
+        row.created_at = String(params[9] ?? '');
+        row.last_login_at = params[10] ?? null;
+      } else if (upper.includes('ROLES_JSON') && params.length === 10) {
+        row.role = String(params[3] ?? 'Karyawan');
+        row.roles_json = String(params[4] ?? JSON.stringify([row.role]));
+        row.employee_id = String(params[5] ?? '');
+        row.password_hash = String(params[6] ?? '');
+        row.password_salt = String(params[7] ?? '');
+        row.status = String(params[8] ?? 'Aktif');
+        row.created_at = String(params[9] ?? '');
+      } else if (upper.includes("VALUES ($1, $2, $3, 'ADMIN', '', $4, $5, 'AKTIF', $6)")) {
         row.password_hash = String(params[3] ?? '');
         row.password_salt = String(params[4] ?? '');
         row.created_at = String(params[5] ?? '');
       } else if (upper.includes("VALUES ($1, $2, $3, $4, $5, $6, $7, 'AKTIF', $8)")) {
         row.role = String(params[3] ?? 'Karyawan');
+        row.roles_json = JSON.stringify([row.role]);
         row.employee_id = String(params[4] ?? '');
         row.password_hash = String(params[5] ?? '');
         row.password_salt = String(params[6] ?? '');
         row.created_at = String(params[7] ?? '');
       } else if (upper.includes('VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)')) {
         row.role = String(params[3] ?? 'Karyawan');
+        row.roles_json = JSON.stringify([row.role]);
         row.employee_id = String(params[4] ?? '');
         row.password_hash = String(params[5] ?? '');
         row.password_salt = String(params[6] ?? '');
@@ -140,6 +171,7 @@ class MemoryStore {
         row.last_login_at = params[9] ?? null;
       } else {
         row.role = String(params[3] ?? 'Karyawan');
+        row.roles_json = JSON.stringify([row.role]);
         row.employee_id = String(params[4] ?? '');
         row.password_hash = String(params[5] ?? '');
         row.password_salt = String(params[6] ?? '');
@@ -168,11 +200,47 @@ class MemoryStore {
       row.password_salt = String(params[1] ?? '');
       return { rows: [], rowCount: 1 };
     }
+    if (upper.startsWith('UPDATE USERS SET DISPLAY_NAME = $1, ROLE = $2, ROLES_JSON = $3, EMPLOYEE_ID = $4, LAST_LOGIN_AT = $5 WHERE ID = $6')) {
+      const row = this.users.get(String(params[5] ?? ''));
+      if (!row) return { rows: [], rowCount: 0 };
+      row.display_name = String(params[0] ?? '');
+      row.role = String(params[1] ?? '');
+      row.roles_json = String(params[2] ?? JSON.stringify([row.role]));
+      row.employee_id = String(params[3] ?? '');
+      row.last_login_at = params[4] ?? null;
+      return { rows: [], rowCount: 1 };
+    }
+    if (upper.startsWith('UPDATE USERS SET DISPLAY_NAME = $1, ROLE = $2, ROLES_JSON = $3, EMPLOYEE_ID = $4, STATUS = $5, PASSWORD_HASH = $6, PASSWORD_SALT = $7 WHERE ID = $8')) {
+      const row = this.users.get(String(params[7] ?? ''));
+      if (!row) return { rows: [], rowCount: 0 };
+      row.display_name = String(params[0] ?? '');
+      row.role = String(params[1] ?? '');
+      row.roles_json = String(params[2] ?? JSON.stringify([row.role]));
+      row.employee_id = String(params[3] ?? '');
+      row.status = String(params[4] ?? '');
+      row.password_hash = String(params[5] ?? '');
+      row.password_salt = String(params[6] ?? '');
+      return { rows: [], rowCount: 1 };
+    }
+    if (upper.startsWith('UPDATE USERS SET USERNAME = $1, DISPLAY_NAME = $2, ROLE = $3, ROLES_JSON = $4, EMPLOYEE_ID = $5, STATUS = $6, PASSWORD_HASH = $7, PASSWORD_SALT = $8 WHERE ID = $9')) {
+      const row = this.users.get(String(params[8] ?? ''));
+      if (!row) return { rows: [], rowCount: 0 };
+      row.username = String(params[0] ?? '');
+      row.display_name = String(params[1] ?? '');
+      row.role = String(params[2] ?? '');
+      row.roles_json = String(params[3] ?? JSON.stringify([row.role]));
+      row.employee_id = String(params[4] ?? '');
+      row.status = String(params[5] ?? '');
+      row.password_hash = String(params[6] ?? '');
+      row.password_salt = String(params[7] ?? '');
+      return { rows: [], rowCount: 1 };
+    }
     if (upper.startsWith('UPDATE USERS SET DISPLAY_NAME = $1, ROLE = $2, EMPLOYEE_ID = $3, LAST_LOGIN_AT = $4 WHERE ID = $5')) {
       const row = this.users.get(String(params[4] ?? ''));
       if (!row) return { rows: [], rowCount: 0 };
       row.display_name = String(params[0] ?? '');
       row.role = String(params[1] ?? '');
+      row.roles_json = JSON.stringify([row.role]);
       row.employee_id = String(params[2] ?? '');
       row.last_login_at = params[3] ?? null;
       return { rows: [], rowCount: 1 };
@@ -182,6 +250,7 @@ class MemoryStore {
       if (!row) return { rows: [], rowCount: 0 };
       row.display_name = String(params[0] ?? '');
       row.role = String(params[1] ?? '');
+      row.roles_json = JSON.stringify([row.role]);
       row.employee_id = String(params[2] ?? '');
       row.status = String(params[3] ?? '');
       row.password_hash = String(params[4] ?? '');
@@ -194,6 +263,7 @@ class MemoryStore {
       row.username = String(params[0] ?? '');
       row.display_name = String(params[1] ?? '');
       row.role = String(params[2] ?? '');
+      row.roles_json = JSON.stringify([row.role]);
       row.employee_id = String(params[3] ?? '');
       row.status = String(params[4] ?? '');
       row.password_hash = String(params[5] ?? '');

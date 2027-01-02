@@ -422,11 +422,11 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     group: 'Operasional',
     title: 'Kas Operasional',
     summary: 'Buku kas kecil & arus kas operasional non-proyek (utilitas, upstream, BBM, reimbursement) dengan saldo berjalan otomatis.',
-    roles: ['Admin'],
+    roles: ['Admin', 'Finance'],
     steps: [
       'Catat setiap pemasukan dan pengeluaran kas lengkap dengan kategori, tanggal, dan keterangan.',
       'Pantau saldo berjalan, ringkasan kas masuk vs keluar per periode.',
-      'Ekspor laporan arus kas untuk pembukuan bulanan.',
+      'Ekspor laporan arus kas untuk pembukuan bulanan atau sinkronkan ke Jurnal Umum di menu Akuntansi.',
     ],
     tips: [
       'Pisahkan pencatatan berdasarkan kategori agar mudah dievaluasi tiap akhir bulan.',
@@ -436,15 +436,17 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     id: 'akuntansi',
     group: 'Operasional',
     title: 'Akuntansi & Laporan Keuangan',
-    summary: 'Sistem akuntansi double-entry lengkap: Daftar Akun (COA), Jurnal Umum, Buku Besar, Neraca Saldo, Laporan Laba Rugi, dan Neraca yang tersinkron otomatis.',
-    roles: ['Admin'],
+    summary: 'Sistem akuntansi double-entry lengkap (9 tab): COA, Jurnal Umum, Buku Besar, Neraca Saldo, Laba Rugi & Neraca, Rekonsiliasi Bank (CSV), Anggaran vs Realisasi, Pajak (PPN/PPh 21), dan Tutup Buku.',
+    roles: ['Admin', 'Finance'],
     steps: [
-      'Klik Sinkron Otomatis untuk membuat jurnal debit-kredit dari Kas Operasional, Invoice Proyek, Reimbursement Dibayar, Arsip Payroll, dan Penyusutan Aset.',
-      'Tambahkan Jurnal Manual untuk transaksi penyesuaian, setoran modal, atau pembelian aset.',
-      'Pantau Buku Besar per akun, Neraca Saldo, serta Laba Rugi & Neraca dengan status keseimbangan otomatis.',
+      'Atur Daftar Akun (COA) dan input saldo awal melalui Jurnal Manual (Debit = Kredit).',
+      'Klik Sinkron Otomatis untuk menarik jurnal dari Kas Operasional, Invoice Proyek, Reimbursement Dibayar, Arsip Payroll, Penyusutan Aset, PO/GRN & Retur, serta Pemakaian Stok (HPP).',
+      'Gunakan tab Rekonsiliasi Bank untuk mengimpor mutasi CSV & mencocokkan otomatis dengan jurnal, tab Anggaran untuk target vs realisasi, dan tab Pajak untuk rekap & setoran PPN/PPh 21.',
+      'Review Buku Besar, Neraca Saldo, Laba Rugi & Neraca, lalu tutup & kunci bulan final melalui tab Tutup Buku.',
     ],
     tips: [
-      'Sinkronisasi bersifat anti-duplikat sehingga aman dijalankan kembali kapan saja setelah ada transaksi baru.',
+      'Sinkronisasi bersifat anti-duplikat dan otomatis melewati periode yang sudah ditutup/dikunci.',
+      'Catat faktur pajak pembelian dengan mendebit akun 1106 PPN Masukan agar otomatis dikreditkan terhadap PPN Keluaran.',
     ],
   },
   {
@@ -676,11 +678,12 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     summary: 'Pengaturan matriks izin (Lihat, Tambah, Ubah, Hapus, Setujui, Export) per peran serta manajemen akun pengguna.',
     roles: ['Admin'],
     steps: [
-      'Centang atau hapus centang izin tiap modul untuk peran Admin, Supervisor, dan Karyawan.',
+      'Centang atau hapus centang izin tiap modul untuk peran Admin, Supervisor, Finance, dan Karyawan.',
       'Kelola daftar akun login dan tautkan tiap akun ke profil karyawan & divisinya.',
     ],
     tips: [
-      'Admin dapat memakai dropdown Pratinjau Peran di bagian bawah sidebar untuk menguji tampilan Supervisor/Karyawan.',
+      'Gunakan peran Finance untuk staf akuntansi agar memiliki akses penuh keuangan & Tutup Buku tanpa akses pengaturan Admin/RBAC.',
+      'Admin dapat memakai dropdown Pratinjau Peran di bagian bawah sidebar untuk menguji tampilan Supervisor/Finance/Karyawan.',
     ],
   },
 ];
@@ -733,6 +736,18 @@ export const GUIDE_WORKFLOWS: GuideWorkflowItem[] = [
       { pageId: 'approval', label: '3. Review Penawaran', detail: 'Persetujuan harga bila diperlukan.' },
       { pageId: 'penjualan', label: '4. PO & Invoice', detail: 'Catat PO pelanggan & tagih termin.' },
       { pageId: 'penjualan', label: '5. Laba vs HPP', detail: 'Evaluasi margin bersih tiap proyek.' },
+    ],
+  },
+  {
+    id: 'accounting-cycle',
+    title: 'Alur Keuangan, Akuntansi & Tutup Buku',
+    subtitle: 'Dari transaksi operasional hingga laporan keuangan final bulanan',
+    steps: [
+      { pageId: 'akuntansi', label: '1. Sinkron Otomatis', detail: 'Tarik Kas, Invoice, Reimbursement, Payroll, PO & HPP.' },
+      { pageId: 'akuntansi', label: '2. Rekonsiliasi Bank', detail: 'Impor CSV mutasi bank & cocokkan otomatis.' },
+      { pageId: 'akuntansi', label: '3. Anggaran & Pajak', detail: 'Cek serapan budget serta rekap PPN & PPh 21.' },
+      { pageId: 'akuntansi', label: '4. Laba Rugi & Neraca', detail: 'Pastikan Neraca Saldo & Neraca seimbang.' },
+      { pageId: 'akuntansi', label: '5. Tutup Buku', detail: 'Buat jurnal penutup & kunci periode.' },
     ],
   },
 ];
@@ -792,5 +807,20 @@ export const GUIDE_FAQS: GuideFaqItem[] = [
     category: 'Inventory & Keuangan',
     q: 'Metode perhitungan HPP apa saja yang tersedia?',
     a: 'Pada laporan biaya Inventory & Aset, Anda dapat memilih metode valuasi Statis (harga master), Moving Average (rata-rata bergerak), FIFO (First-In First-Out), atau LIFO (Last-In First-Out).',
+  },
+  {
+    category: 'Inventory & Keuangan',
+    q: 'Apa yang terjadi saat saya melakukan Tutup Buku bulanan?',
+    a: 'Sistem membuat jurnal penutup otomatis yang memindahkan saldo Pendapatan (4xxx) dan Beban (5xxx) ke Laba Ditahan (3201) tanpa menghapus histori Laba Rugi bulan tersebut, lalu mengunci bulan itu dari perubahan. Hanya peran dengan izin Setujui pada Akuntansi (Admin/Finance) yang dapat membuka kembali periode.',
+  },
+  {
+    category: 'Inventory & Keuangan',
+    q: 'Format CSV apa yang didukung di tab Rekonsiliasi Bank?',
+    a: 'Mendukung pemisah koma atau titik koma, nominal format Indonesia (1.500.000,00) maupun standar, serta kolom Debit/Kredit atau kolom tunggal Jumlah/Nominal. Gunakan tombol Template CSV di tab Rekonsiliasi Bank sebagai contoh.',
+  },
+  {
+    category: 'Inventory & Keuangan',
+    q: 'Bagaimana cara mencatat PPN Masukan dan setoran pajak?',
+    a: 'Catat faktur pajak pembelian melalui Jurnal Manual dengan mendebit akun 1106 PPN Masukan. Tab Pajak (PPN/PPh) akan otomatis menghitung PPN Keluaran dikurangi PPN Masukan serta menyediakan tombol Setor PPN dan Setor PPh 21.',
   },
 ];

@@ -25,6 +25,7 @@ async function initDb() {
       username TEXT NOT NULL UNIQUE,
       display_name TEXT NOT NULL,
       role TEXT NOT NULL,
+      roles_json TEXT NOT NULL DEFAULT '[]',
       employee_id TEXT NOT NULL DEFAULT '',
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
@@ -32,6 +33,7 @@ async function initDb() {
       created_at TEXT NOT NULL,
       last_login_at TEXT
     );
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS roles_json TEXT NOT NULL DEFAULT '[]';
     CREATE TABLE IF NOT EXISTS collections (
       name TEXT NOT NULL,
       id TEXT NOT NULL,
@@ -125,7 +127,43 @@ function normalizeUsername(raw: string): string {
   return String(raw || '').trim().toLowerCase();
 }
 
-type AuthedReq = Request & { user?: { id: string; username: string; role: string; displayName: string; employeeId: string } };
+const VALID_ROLES = ['Admin', 'Supervisor', 'Finance', 'Karyawan'] as const;
+type ServerRole = (typeof VALID_ROLES)[number];
+
+function normalizeServerRoles(primaryRole?: unknown, rawRoles?: unknown): ServerRole[] {
+  const picked = new Set<ServerRole>();
+  let list: unknown[] = [];
+  if (Array.isArray(rawRoles)) {
+    list = rawRoles;
+  } else if (typeof rawRoles === 'string' && rawRoles.trim()) {
+    try {
+      const parsed = JSON.parse(rawRoles);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = [];
+    }
+  }
+  for (const r of list) {
+    if (typeof r === 'string' && (VALID_ROLES as readonly string[]).includes(r)) {
+      picked.add(r as ServerRole);
+    }
+  }
+  if (typeof primaryRole === 'string' && (VALID_ROLES as readonly string[]).includes(primaryRole)) {
+    picked.add(primaryRole as ServerRole);
+  }
+  if (picked.size === 0) return ['Karyawan'];
+  return VALID_ROLES.filter((r) => picked.has(r));
+}
+
+function primaryServerRole(roles: ServerRole[]): ServerRole {
+  return roles[0] ?? 'Karyawan';
+}
+
+function isAdminUser(user: { role: string; roles: string[] }): boolean {
+  return user.roles.includes('Admin') || user.role === 'Admin';
+}
+
+type AuthedReq = Request & { user?: { id: string; username: string; role: string; roles: ServerRole[]; displayName: string; employeeId: string } };
 
 async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
@@ -136,15 +174,17 @@ async function requireAuth(req: Request, res: Response, next: NextFunction) {
     return;
   }
   const row = (await db
-    .prepare('SELECT id, username, role, display_name, status, employee_id FROM users WHERE id = ?')
+    .prepare('SELECT id, username, role, roles_json, display_name, status, employee_id FROM users WHERE id = ?')
     .get(payload.sub)) as
-    | { id: string; username: string; role: string; display_name: string; status: string; employee_id: string }
+    | { id: string; username: string; role: string; roles_json?: string; display_name: string; status: string; employee_id: string }
     | undefined;
   if (!row || row.status !== 'Aktif') {
     res.status(401).json({ ok: false, error: 'Akun tidak aktif atau tidak ditemukan.' });
     return;
   }
-  (req as AuthedReq).user = { id: row.id, username: row.username, role: row.role, displayName: row.display_name, employeeId: row.employee_id || '' };
+  const roles = normalizeServerRoles(row.role, row.roles_json);
+  const role = primaryServerRole(roles);
+  (req as AuthedReq).user = { id: row.id, username: row.username, role, roles, displayName: row.display_name, employeeId: row.employee_id || '' };
   next();
 }
 
@@ -268,10 +308,10 @@ export async function registerApi(app: Express) {
     const salt = crypto.randomBytes(16).toString('hex');
     const id = `usr_${crypto.randomUUID()}`;
     await db.prepare(
-      `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
-       VALUES (?, ?, ?, 'Admin', '', ?, ?, 'Aktif', ?)`,
+      `INSERT INTO users (id, username, display_name, role, roles_json, employee_id, password_hash, password_salt, status, created_at)
+       VALUES (?, ?, ?, 'Admin', '["Admin"]', '', ?, ?, 'Aktif', ?)`,
     ).run(id, u, String(displayName || 'Administrator'), hashPassword(password, salt), salt, nowIso());
-    res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || 'Administrator'), role: 'Admin' } });
+    res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || 'Administrator'), role: 'Admin', roles: ['Admin'] } });
   });
 
   app.post('/api/auth/login', async (req, res) => {
@@ -279,7 +319,7 @@ export async function registerApi(app: Express) {
     const u = normalizeUsername(username);
     let row = await db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
       | {
-          id: string; username: string; display_name: string; role: string; status: string;
+          id: string; username: string; display_name: string; role: string; roles_json?: string; status: string;
           password_hash: string; password_salt: string; employee_id: string;
         }
       | undefined;
@@ -305,12 +345,13 @@ export async function registerApi(app: Express) {
           res.status(401).json({ ok: false, error: 'Akun ini sedang dinonaktifkan. Hubungi Administrator.' });
           return;
         }
-        const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(acc.role)) ? String(acc.role) : 'Karyawan';
+        const roles = normalizeServerRoles(acc.role, acc.roles);
+        const role = primaryServerRole(roles);
         const newId = `usr_${crypto.randomUUID()}`;
         await db.prepare(
-          `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
-        ).run(newId, u, String(acc.displayName ?? u), role, String(acc.employeeId ?? ''), hash, salt, String(acc.createdAt ?? nowIso()));
+          `INSERT INTO users (id, username, display_name, role, roles_json, employee_id, password_hash, password_salt, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
+        ).run(newId, u, String(acc.displayName ?? u), role, JSON.stringify(roles), String(acc.employeeId ?? ''), hash, salt, String(acc.createdAt ?? nowIso()));
         row = await db.prepare('SELECT * FROM users WHERE id = ?').get(newId) as typeof row;
         break;
       }
@@ -320,12 +361,14 @@ export async function registerApi(app: Express) {
       res.status(401).json({ ok: false, error: 'Username atau kata sandi salah.' });
       return;
     }
+    const roles = normalizeServerRoles(row.role, row.roles_json);
+    const primaryRole = primaryServerRole(roles);
     await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), row.id);
-    const token = await signToken({ sub: row.id, role: row.role });
+    const token = await signToken({ sub: row.id, role: primaryRole, roles });
     res.json({
       ok: true,
       token,
-      user: { id: row.id, username: row.username, displayName: row.display_name, role: row.role, employeeId: row.employee_id || '' },
+      user: { id: row.id, username: row.username, displayName: row.display_name, role: primaryRole, roles, employeeId: row.employee_id || '' },
     });
   });
 
@@ -340,10 +383,11 @@ export async function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Data akun tidak valid.' });
       return;
     }
-    const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(b.role)) ? String(b.role) : 'Karyawan';
+    const roles = normalizeServerRoles(b.role, b.roles);
+    const role = primaryServerRole(roles);
     const status = b.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
     let row = await db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
-      | { id: string; username: string; display_name: string; role: string; status: string; password_hash: string; password_salt: string }
+      | { id: string; username: string; display_name: string; role: string; roles_json?: string; status: string; password_hash: string; password_salt: string }
       | undefined;
     if (row) {
       if (row.password_hash !== hash || row.password_salt !== salt) {
@@ -354,22 +398,25 @@ export async function registerApi(app: Express) {
         res.status(401).json({ ok: false, error: 'Akun ini sedang dinonaktifkan.' });
         return;
       }
-      await db.prepare('UPDATE users SET display_name = ?, role = ?, employee_id = ?, last_login_at = ? WHERE id = ?').run(
-        String(b.displayName ?? row.display_name), role, String(b.employeeId ?? ''), nowIso(), row.id,
+      await db.prepare('UPDATE users SET display_name = ?, role = ?, roles_json = ?, employee_id = ?, last_login_at = ? WHERE id = ?').run(
+        String(b.displayName ?? row.display_name), role, JSON.stringify(roles), String(b.employeeId ?? ''), nowIso(), row.id,
       );
+      row = { ...row, role, roles_json: JSON.stringify(roles), display_name: String(b.displayName ?? row.display_name) };
     } else {
       const id = `usr_${crypto.randomUUID()}`;
       await db.prepare(
-        `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at, last_login_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, u, String(b.displayName ?? u), role, String(b.employeeId ?? ''), hash, salt, status, String(b.createdAt ?? nowIso()), nowIso());
+        `INSERT INTO users (id, username, display_name, role, roles_json, employee_id, password_hash, password_salt, status, created_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, u, String(b.displayName ?? u), role, JSON.stringify(roles), String(b.employeeId ?? ''), hash, salt, status, String(b.createdAt ?? nowIso()), nowIso());
       row = await db.prepare('SELECT * FROM users WHERE id = ?').get(id) as typeof row;
     }
-    const token = await signToken({ sub: row!.id, role: row!.role });
+    const finalRoles = normalizeServerRoles(row!.role, row!.roles_json);
+    const finalRole = primaryServerRole(finalRoles);
+    const token = await signToken({ sub: row!.id, role: finalRole, roles: finalRoles });
     res.json({
       ok: true,
       token,
-      user: { id: row!.id, username: row!.username, displayName: row!.display_name, role: row!.role },
+      user: { id: row!.id, username: row!.username, displayName: row!.display_name, role: finalRole, roles: finalRoles },
     });
   });
 
@@ -500,36 +547,40 @@ export async function registerApi(app: Express) {
   // ---- Daftar akun di server (dipakai web untuk menampilkan akun Android) ----
   app.get('/api/users', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
-    if (actor.role !== 'Admin') {
+    if (!isAdminUser(actor)) {
       res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat melihat daftar akun.' });
       return;
     }
-    const rows = await db.prepare('SELECT id, username, display_name, role, employee_id, status, created_at, last_login_at FROM users ORDER BY created_at').all() as Array<{
-      id: string; username: string; display_name: string; role: string; employee_id: string; status: string; created_at: string; last_login_at: string | null;
+    const rows = await db.prepare('SELECT id, username, display_name, role, roles_json, employee_id, status, created_at, last_login_at FROM users ORDER BY created_at').all() as Array<{
+      id: string; username: string; display_name: string; role: string; roles_json?: string; employee_id: string; status: string; created_at: string; last_login_at: string | null;
     }>;
     res.json({
       ok: true,
-      users: rows.map((r) => ({
-        id: r.id,
-        username: r.username,
-        displayName: r.display_name,
-        role: r.role,
-        employeeId: r.employee_id,
-        status: r.status,
-        createdAt: r.created_at,
-        lastLoginAt: r.last_login_at,
-      })),
+      users: rows.map((r) => {
+        const roles = normalizeServerRoles(r.role, r.roles_json);
+        return {
+          id: r.id,
+          username: r.username,
+          displayName: r.display_name,
+          role: primaryServerRole(roles),
+          roles,
+          employeeId: r.employee_id,
+          status: r.status,
+          createdAt: r.created_at,
+          lastLoginAt: r.last_login_at,
+        };
+      }),
     });
   });
 
   // ---- Kelola akun (admin) agar akun web bisa dipakai login Android ----
   app.post('/api/users', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
-    if (actor.role !== 'Admin') {
+    if (!isAdminUser(actor)) {
       res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat membuat akun.' });
       return;
     }
-    const { username, password, displayName, role, employeeId } = req.body ?? {};
+    const { username, password, displayName, role, roles: rawRoles, employeeId } = req.body ?? {};
     const u = normalizeUsername(username);
     if (!/^[a-z0-9._-]{3,32}$/.test(u)) {
       res.status(400).json({ ok: false, error: 'Username 3-32 karakter, huruf kecil/angka/titik/garis.' });
@@ -543,29 +594,31 @@ export async function registerApi(app: Express) {
       res.status(409).json({ ok: false, error: `Username "@${u}" sudah digunakan.` });
       return;
     }
+    const roles = normalizeServerRoles(role, rawRoles);
+    const primaryRole = primaryServerRole(roles);
     const salt = crypto.randomBytes(16).toString('hex');
     const id = `usr_${crypto.randomUUID()}`;
     await db.prepare(
-      `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
+      `INSERT INTO users (id, username, display_name, role, roles_json, employee_id, password_hash, password_salt, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
     ).run(
-      id, u, String(displayName || u), ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(role)) ? String(role) : 'Karyawan',
+      id, u, String(displayName || u), primaryRole, JSON.stringify(roles),
       String(employeeId || ''), hashPassword(password, salt), salt, nowIso(),
     );
-    res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || u), role: String(role || 'Karyawan') } });
+    res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || u), role: primaryRole, roles } });
   });
 
   // ---- Ubah akun (admin) ----
   app.put('/api/users/:id', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
-    if (actor.role !== 'Admin') {
+    if (!isAdminUser(actor)) {
       res.status(403).json({ ok: false, error: 'Hanya Admin.' });
       return;
     }
     const id = String(req.params.id);
     const b = req.body ?? {};
     const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
-      | { id: string; username: string; display_name: string; role: string; employee_id: string; status: string; password_hash: string; password_salt: string }
+      | { id: string; username: string; display_name: string; role: string; roles_json?: string; employee_id: string; status: string; password_hash: string; password_salt: string }
       | undefined;
     if (!row) {
       res.status(404).json({ ok: false, error: 'Akun tidak ditemukan.' });
@@ -581,8 +634,23 @@ export async function registerApi(app: Express) {
       res.status(409).json({ ok: false, error: `Username "@${username}" sudah dipakai.` });
       return;
     }
-    const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(b.role)) ? String(b.role) : row.role;
+    const existingRoles = normalizeServerRoles(row.role, row.roles_json);
+    const hasRoleUpdate = b.role !== undefined || b.roles !== undefined;
+    const roles = hasRoleUpdate ? normalizeServerRoles(b.role, b.roles) : existingRoles;
+    const role = primaryServerRole(roles);
     const status = b.status === 'Nonaktif' ? 'Nonaktif' : b.status === 'Aktif' ? 'Aktif' : row.status;
+    if (existingRoles.includes('Admin') && row.status === 'Aktif' && (!roles.includes('Admin') || status !== 'Aktif')) {
+      const allUsers = await db.prepare('SELECT id, role, roles_json, status FROM users ORDER BY created_at').all() as Array<{
+        id: string; role: string; roles_json?: string; status: string;
+      }>;
+      const otherActiveAdmins = allUsers.filter(
+        (u) => u.id !== id && u.status === 'Aktif' && normalizeServerRoles(u.role, u.roles_json).includes('Admin'),
+      ).length;
+      if (otherActiveAdmins === 0) {
+        res.status(400).json({ ok: false, error: 'Minimal harus ada 1 akun Admin aktif.' });
+        return;
+      }
+    }
     let hash = row.password_hash;
     let salt = row.password_salt;
     if (typeof b.password === 'string' && b.password.length >= 6) {
@@ -593,18 +661,18 @@ export async function registerApi(app: Express) {
       salt = b.passwordSalt;
     }
     await db.prepare(
-      `UPDATE users SET username = ?, display_name = ?, role = ?, employee_id = ?, status = ?, password_hash = ?, password_salt = ? WHERE id = ?`,
+      `UPDATE users SET username = ?, display_name = ?, role = ?, roles_json = ?, employee_id = ?, status = ?, password_hash = ?, password_salt = ? WHERE id = ?`,
     ).run(
-      username, String(b.displayName ?? row.display_name), role,
+      username, String(b.displayName ?? row.display_name), role, JSON.stringify(roles),
       String(b.employeeId ?? row.employee_id), status, hash, salt, id,
     );
-    res.json({ ok: true, id });
+    res.json({ ok: true, id, role, roles });
   });
 
   // ---- Hapus akun (admin) ----
   app.delete('/api/users/:id', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
-    if (actor.role !== 'Admin') {
+    if (!isAdminUser(actor)) {
       res.status(403).json({ ok: false, error: 'Hanya Admin.' });
       return;
     }
@@ -613,6 +681,21 @@ export async function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Tidak dapat menghapus akun yang sedang dipakai.' });
       return;
     }
+    const target = await db.prepare('SELECT id, role, roles_json, status FROM users WHERE id = ?').get(id) as
+      | { id: string; role: string; roles_json?: string; status: string }
+      | undefined;
+    if (target && target.status === 'Aktif' && normalizeServerRoles(target.role, target.roles_json).includes('Admin')) {
+      const allUsers = await db.prepare('SELECT id, role, roles_json, status FROM users ORDER BY created_at').all() as Array<{
+        id: string; role: string; roles_json?: string; status: string;
+      }>;
+      const otherActiveAdmins = allUsers.filter(
+        (u) => u.id !== id && u.status === 'Aktif' && normalizeServerRoles(u.role, u.roles_json).includes('Admin'),
+      ).length;
+      if (otherActiveAdmins === 0) {
+        res.status(400).json({ ok: false, error: 'Minimal harus ada 1 akun Admin aktif.' });
+        return;
+      }
+    }
     await db.prepare('DELETE FROM users WHERE id = ?').run(id);
     res.json({ ok: true });
   });
@@ -620,7 +703,7 @@ export async function registerApi(app: Express) {
   // ---- Sinkron akun web -> server (hash PBKDF2 web) ----
   app.post('/api/users/sync', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
-    if (actor.role !== 'Admin') {
+    if (!isAdminUser(actor)) {
       res.status(403).json({ ok: false, error: 'Hanya Admin.' });
       return;
     }
@@ -632,33 +715,37 @@ export async function registerApi(app: Express) {
       const hash = typeof item?.passwordHash === 'string' ? item.passwordHash : '';
       const salt = typeof item?.passwordSalt === 'string' ? item.passwordSalt : '';
       if (!/^[a-z0-9._-]{3,32}$/.test(u) || hash.length !== 64 || salt.length !== 32) continue;
-      const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(item.role)) ? String(item.role) : 'Karyawan';
+      const roles = normalizeServerRoles(item.role, item.roles);
+      const role = primaryServerRole(roles);
+      const rolesJson = JSON.stringify(roles);
       const status = item.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
-      const existing = await db.prepare('SELECT id, password_hash, role, status, display_name FROM users WHERE username = ?').get(u) as
-        | { id: string; password_hash: string; role: string; status: string; display_name: string }
+      const existing = await db.prepare('SELECT id, password_hash, role, roles_json, status, display_name FROM users WHERE username = ?').get(u) as
+        | { id: string; password_hash: string; role: string; roles_json?: string; status: string; display_name: string }
         | undefined;
       if (existing) {
+        const existingRolesJson = JSON.stringify(normalizeServerRoles(existing.role, existing.roles_json));
         // Upsert: perbarui hash/peran/status bila berubah (reset sandi, ubah peran, nonaktifkan).
         if (
           existing.password_hash !== hash ||
           existing.role !== role ||
+          existingRolesJson !== rolesJson ||
           existing.status !== status ||
           existing.display_name !== String(item.displayName || u)
         ) {
           await db.prepare(
-            'UPDATE users SET display_name = ?, role = ?, employee_id = ?, status = ?, password_hash = ?, password_salt = ? WHERE id = ?',
+            'UPDATE users SET display_name = ?, role = ?, roles_json = ?, employee_id = ?, status = ?, password_hash = ?, password_salt = ? WHERE id = ?',
           ).run(
-            String(item.displayName || u), role, String(item.employeeId || ''), status, hash, salt, existing.id,
+            String(item.displayName || u), role, rolesJson, String(item.employeeId || ''), status, hash, salt, existing.id,
           );
           updated += 1;
         }
         continue;
       }
       await db.prepare(
-        `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO users (id, username, display_name, role, roles_json, employee_id, password_hash, password_salt, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
-        `usr_${crypto.randomUUID()}`, u, String(item.displayName || u), role,
+        `usr_${crypto.randomUUID()}`, u, String(item.displayName || u), role, rolesJson,
         String(item.employeeId || ''), hash, salt, status, String(item.createdAt || nowIso()),
       );
       created += 1;
@@ -962,6 +1049,7 @@ export async function registerApi(app: Express) {
       profile: found ? found.doc : null,
       displayName: user.displayName,
       role: user.role,
+      roles: user.roles,
     });
   });
 
@@ -1052,16 +1140,31 @@ export async function registerApi(app: Express) {
         matrix = null;
       }
     }
+    const roles = user.roles;
     const role = user.role;
-    const pages: string[] = [];
-    if (matrix && matrix[role]) {
-      for (const [page, perm] of Object.entries(matrix[role])) {
-        if (perm && perm.view) pages.push(page);
+    const pageSet = new Set<string>();
+    if (matrix) {
+      let matchedAny = false;
+      for (const r of roles) {
+        const roleMatrix = matrix[r];
+        if (!roleMatrix) continue;
+        matchedAny = true;
+        for (const [page, perm] of Object.entries(roleMatrix)) {
+          if (perm && perm.view) pageSet.add(page);
+        }
+      }
+      if (!matchedAny) {
+        for (const r of roles) {
+          for (const p of DEFAULT_VIEW[r] ?? []) pageSet.add(p);
+        }
       }
     } else {
-      pages.push(...(DEFAULT_VIEW[role] ?? []));
+      for (const r of roles) {
+        for (const p of DEFAULT_VIEW[r] ?? []) pageSet.add(p);
+      }
     }
-    res.json({ ok: true, role, pages, source: matrix ? 'state' : 'default' });
+    const pages = Array.from(pageSet);
+    res.json({ ok: true, role, roles, pages, source: matrix ? 'state' : 'default' });
   });
 
   // ---- Geofence config (satu dokumen) ----
@@ -1115,7 +1218,7 @@ export async function registerApi(app: Express) {
 
   app.put('/api/app/version', requireAuth, async (req, res) => {
     const user = (req as AuthedReq).user!;
-    if (user.role !== 'Admin') {
+    if (!isAdminUser(user)) {
       res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat mengubah versi aplikasi.' });
       return;
     }

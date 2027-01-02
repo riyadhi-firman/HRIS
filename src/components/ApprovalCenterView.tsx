@@ -80,6 +80,7 @@ interface UnifiedApprovalItem {
 
 interface ApprovalCenterViewProps {
   role: UserRole;
+  roles?: UserRole[];
   activeEmployeeId?: string;
   canApprove: boolean;
   canEditConfig: boolean;
@@ -126,6 +127,7 @@ const GENERIC_LEVEL_LABELS = new Set([
 
 export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
   role,
+  roles,
   activeEmployeeId,
   canApprove,
   canEditConfig,
@@ -220,13 +222,14 @@ export const ApprovalCenterView: React.FC<ApprovalCenterViewProps> = ({
       if (status !== 'Menunggu' && status !== 'Draft') {
         return { canApproveNow: false, isOverride: false };
       }
+      const effectiveRoles = roles && roles.length > 0 ? roles : [role];
       if (!workflow.enabled || workflow.levels.length === 0) {
         return {
-          canApproveNow: role !== 'Karyawan',
+          canApproveNow: effectiveRoles.some((r) => r !== 'Karyawan'),
           isOverride: false,
         };
       }
-      const check = canActorApproveStep(activeStep, role, activeEmployeeId);
+      const check = canActorApproveStep(activeStep, effectiveRoles, activeEmployeeId);
       return {
         canApproveNow: check.allowed,
         isOverride: check.isOverride,

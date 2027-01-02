@@ -277,6 +277,47 @@ export function isLockedPermission(
   return role === 'Admin' && page === 'rbac' && (action === 'view' || action === 'edit');
 }
 
+export function isValidRole(value: unknown): value is UserRole {
+  return typeof value === 'string' && RBAC_ROLES.includes(value as UserRole);
+}
+
+/**
+ * Mengembalikan daftar peran unik yang valid dalam urutan prioritas RBAC
+ * (Admin > Supervisor > Finance > Karyawan). Minimal selalu berisi 1 peran.
+ */
+export function normalizeUserRoles(
+  primaryRole?: unknown,
+  extraRoles?: unknown,
+): UserRole[] {
+  const picked = new Set<UserRole>();
+  if (Array.isArray(extraRoles)) {
+    for (const r of extraRoles) {
+      if (isValidRole(r)) picked.add(r);
+    }
+  }
+  if (isValidRole(primaryRole)) {
+    picked.add(primaryRole);
+  }
+  if (picked.size === 0) return ['Karyawan'];
+  return RBAC_ROLES.filter((r) => picked.has(r));
+}
+
+export function getPrimaryRole(roles: UserRole[]): UserRole {
+  const normalized = normalizeUserRoles(undefined, roles);
+  return normalized[0] ?? 'Karyawan';
+}
+
+export function getUserRoles(
+  user?: { role?: UserRole | string; roles?: UserRole[] | string[] } | null,
+): UserRole[] {
+  if (!user) return ['Karyawan'];
+  return normalizeUserRoles(user.role, user.roles);
+}
+
+export function formatRolesLabel(roles: UserRole[]): string {
+  return normalizeUserRoles(undefined, roles).join(' + ');
+}
+
 export function hasPermission(
   matrix: RolePermissionMatrix | undefined,
   role: UserRole,
@@ -291,9 +332,28 @@ export function hasPermission(
   return Boolean(target[action]);
 }
 
+export function hasAnyPermission(
+  matrix: RolePermissionMatrix | undefined,
+  roles: UserRole | UserRole[],
+  page: NavPage,
+  action: PermissionAction,
+): boolean {
+  const list = Array.isArray(roles) ? roles : [roles];
+  const effective = list.length > 0 ? list : (['Karyawan'] as UserRole[]);
+  return effective.some((r) => hasPermission(matrix, r, page, action));
+}
+
 export function countAccessiblePages(
   matrix: RolePermissionMatrix,
   role: UserRole,
 ): number {
   return RBAC_PAGES.filter((p) => hasPermission(matrix, role, p.id, 'view')).length;
 }
+
+export function countAccessiblePagesForRoles(
+  matrix: RolePermissionMatrix,
+  roles: UserRole[],
+): number {
+  return RBAC_PAGES.filter((p) => hasAnyPermission(matrix, roles, p.id, 'view')).length;
+}
+

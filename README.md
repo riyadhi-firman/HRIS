@@ -8,16 +8,17 @@ Aplikasi web **HRIS & Operasional ISP** berbasis **React 19 + TypeScript + Vite 
 
 ## Fitur Utama
 
-- **Utama:** Ringkasan (Dashboard — halaman awal setelah login, lengkap dengan ekspor **PDF Ringkasan Eksekutif**), **Portal Karyawan** (dengan **wajib lengkapi profil & foto selfie** saat login pertama akun Karyawan serta fitur **Ubah Profil**), Pusat Persetujuan Berjenjang, **Panduan Aplikasi Interaktif** (tombol *Panduan* di bar atas), Command Palette, Notifikasi.
+- **Utama:** Ringkasan (Dashboard — halaman awal setelah login, lengkap dengan ekspor **PDF Ringkasan Eksekutif**), **Portal Karyawan** (wajib lengkapi profil & foto selfie kamera depan otomatis saat login pertama akun Karyawan, **verifikasi pencocokan wajah otomatis**, serta fitur **Ubah Profil**), Pusat Persetujuan Berjenjang, **Panduan Aplikasi Interaktif** (tombol *Panduan* di bar atas), Command Palette, Notifikasi.
 - **Operasional:**
   - Jadwal Kerja (Shift) matriks bulanan & sinkron cuti/libur nasional.
   - Jadwal Pekerjaan (Tabel, Matriks, Kanban, Kalender Bulanan/Mingguan, Pengajuan NOC, Peta Operasional, Heatmap Beban Kerja, Checklist, Foto Bukti & TTD, Cetak SPK).
   - Penjualan & Proyek (**BoQ → Penawaran → PO Pelanggan → SPK → Invoice & Termin → Umur Piutang / AR Aging → Laba Proyek & HPP lengkap**).
   - Tiket & SLA (dengan animasi indikator severity & transisi status halus), PM & BAST Digital, Reimbursement, Pembelian Perangkat (PR), Rekap Payroll.
+  - **Akuntansi (Double-Entry, 9 Tab):** Daftar Akun (COA standar ISP incl. `1106 PPN Masukan`), Jurnal Umum (manual & **Sinkron Otomatis** dari Kas Operasional, Invoice Proyek, Reimbursement Dibayar, Arsip Payroll, Penyusutan Aset, PO/GRN & Retur, serta HPP Stok/Opname), Buku Besar, Neraca Saldo, Laba Rugi & Neraca, **Rekonsiliasi Bank (Impor CSV & Auto-Match)**, **Anggaran vs Realisasi**, **Pajak (PPN Keluaran/Masukan & PPh 21)**, serta **Tutup Buku & Kunci Periode** (jurnal penutup otomatis ke Laba Ditahan).
   - **Laporan & Analitik:** Rekap pekerjaan & beban tim, **Analisis Komparatif Tiket SLA & PM per Divisi** (grafik kepatuhan, MTTR vs target, skor komposit), serta **Analisis Tren Absensi & Tingkat Kedisiplinan per Divisi** (tren harian/bulanan, ketepatan waktu, skor disiplin 0–100) — lengkap dengan ekspor **Excel (`.xlsx`)** multi-sheet dan **PDF**.
   - **7 Modul Operasional ISP:** Armada & BBM, Aset POP / ODP, IPAM & VLAN, RMA & Garansi, Kas Operasional, Vendor Upstream, serta K3 & Izin Kerja.
 - **Master Data:** Data Pelanggan (+ aset terpasang / CMDB), Inventory & Aset (multi-gudang dengan **Zone / Rack / Bin**, **Batch & Expired**, Serial Number tersinkron saat transfer & RMA, QR Label & Scanner, Stock Opname, PO dengan **penerimaan parsial / GRN & retur**, Restock, Kartu Stok, **valuasi FIFO / LIFO / Moving Average**, serta **penyusutan & disposal aset**), Preset Jadwal Rutin, Dokumen & SOP.
-- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan (dilengkapi **thumbnail foto selfie & indikator kelengkapan profil**), Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi (termasuk ekspor **PDF Rekapitulasi Bulanan** berformat tabel dengan metadata & total), Log Audit, dan Hak Akses (RBAC).
+- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan (dilengkapi **thumbnail foto selfie & indikator kelengkapan profil**), Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi (kamera depan otomatis + verifikasi wajah, termasuk ekspor **PDF Rekapitulasi Bulanan** berformat tabel dengan metadata & total), Log Audit, dan Hak Akses (RBAC 4 peran: **Admin, Supervisor, Finance, Karyawan**).
 - **UI & Pengalaman Pengguna:** Animasi pulse halus dan transisi hover pada lencana status persetujuan (approval) serta indikator keparahan tiket di seluruh tampilan daftar.
 
 ---
@@ -36,8 +37,8 @@ Aplikasi dimulai dalam kondisi **bersih tanpa data simulasi hardcoded**:
 ## Teknologi
 
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, Leaflet, jsPDF, SheetJS (`xlsx`), `qrcode`, `html5-qrcode`, `vite-plugin-pwa`.
-- **Server:** Express (`server.ts`) dengan middleware Vite di mode development (WebSocket HMR dinonaktifkan secara aman pada single-port/proxy environment menggunakan no-op transport agar tidak memicu error koneksi WebSocket) dan static serving `dist/` di mode production.
-- **Penyimpanan:** `localStorage` browser (dengan fitur ekspor/impor backup JSON).
+- **Server:** Express (`server.ts`, `server/api.ts`, `server/faceVerify.ts`) dengan middleware Vite di mode development (WebSocket HMR dinonaktifkan secara aman pada single-port/proxy environment) dan static serving `dist/` di mode production.
+- **Penyimpanan:** PostgreSQL (`pg` melalui `server/pgdb.ts`) dengan fallback in-memory otomatis saat PostgreSQL belum aktif di lingkungan preview, serta fitur ekspor/impor backup JSON.
 
 ---
 
@@ -125,13 +126,24 @@ Isi nilai berikut sesuai kebutuhan (semua bersifat opsional jika tidak memakai i
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_DEFAULT_CHAT_ID=
 GEMINI_API_KEY=
+API_TOKEN_SECRET=
+DATA_DB_PATH=
+UPLOAD_DIR=
+DATABASE_URL=
+NINE_ROUTER_BASE_URL=
+NINE_ROUTER_API_KEY=
+NINE_ROUTER_MODEL=gemini-2.5-flash
 ```
 
 | Variabel | Wajib | Keterangan |
 | --- | --- | --- |
+| `DATABASE_URL` | Disarankan (Produksi) | Koneksi PostgreSQL permanen (`server/pgdb.ts`). Jika kosong/tidak terjangkau, server memakai penyimpanan in-memory sementara. |
+| `API_TOKEN_SECRET` | Disarankan (Produksi) | Kunci penandatanganan token sesi server. Jika kosong, server menggunakan kunci acak per restart. |
 | `TELEGRAM_BOT_TOKEN` | Opsional | Token bot Telegram dari `@BotFather` (hanya dipakai di server proxy `server.ts`, tidak pernah dikirim ke browser). |
 | `TELEGRAM_DEFAULT_CHAT_ID` | Opsional | Chat ID default grup/channel untuk digest harian & pengingat (mis. `-1001234567890` atau `@nama_channel`). |
-| `GEMINI_API_KEY` | Opsional | Cadangan environment jika menambahkan fitur berbasis Gemini API di sisi server. |
+| `GEMINI_API_KEY` | Opsional | Kunci API Gemini sisi server untuk fitur **verifikasi pencocokan wajah selfie** (`POST /api/face/verify`). |
+| `NINE_ROUTER_BASE_URL` / `NINE_ROUTER_API_KEY` / `NINE_ROUTER_MODEL` | Opsional | Gateway alternatif kompatibel OpenAI untuk verifikasi wajah. |
+| `DATA_DB_PATH` / `UPLOAD_DIR` | Opsional | Path penyimpanan data lokal dan unggahan lampiran server. |
 | `PORT` | Opsional | Port server HTTP (default: `3000`). |
 | `DISABLE_HMR` | Opsional | Otomatis disetel ke `true` pada mode development `server.ts` agar aman di lingkungan proxy single-port. |
 
@@ -175,14 +187,18 @@ NODE_ENV=production npx tsx server.ts
 
 ```text
 .
-├── server.ts            # Express server, middleware Vite (no-op WS HMR), & proxy Telegram API
+├── server.ts            # Express server, middleware Vite & proxy Telegram API
+├── server/
+│   ├── api.ts           # API autentikasi, manajemen akun, RBAC, sinkron state & absensi
+│   ├── pgdb.ts          # Adapter PostgreSQL (pg) dengan fallback in-memory otomatis
+│   └── faceVerify.ts    # Endpoint verifikasi wajah selfie sisi server (Gemini / 9Router)
 ├── src/
 │   ├── App.tsx          # Shell aplikasi, state utama, routing (default login → Ringkasan) & lazy loading
 │   ├── data/
 │   │   ├── seed.ts      # Skema initial state kosong & default aturan sistem (tanpa data simulasi)
-│   │   └── userGuideData.ts # Konten panduan interaktif (peran, 32 modul, alur kerja & FAQ)
+│   │   └── userGuideData.ts # Konten panduan interaktif (4 peran, 33 modul, alur kerja & FAQ)
 │   ├── types.ts         # Barrel re-export tipe data dari src/types/
-│   ├── types/           # Definisi tipe TypeScript per domain (10 file)
+│   ├── types/           # Definisi tipe TypeScript per domain (termasuk accounting.ts)
 │   ├── modules/         # Logika hook, helper, tabs, modals & views per domain
 │   │   ├── shared/      # Tipe kontrak lintas modul & helper tanggal lokal
 │   │   ├── hr/          # SDM, KPI, payroll & helper absensi
@@ -191,11 +207,11 @@ NODE_ENV=production npx tsx server.ts
 │   │   ├── sales/       # BoQ, quotation, PO, invoice, aging & laba proyek
 │   │   ├── service/     # Tiket SLA, PM/BAST, reimbursement & dokumen
 │   │   ├── customers/   # Master pelanggan & aset terpasang (CMDB)
-│   │   ├── isp-ops/     # 7 modul operasional ISP (lazy loaded)
+│   │   ├── isp-ops/     # Modul operasional ISP & Akuntansi (lazy loaded)
 │   │   ├── notifications/ # Digest Telegram otomatis
 │   │   └── system/      # Pengumuman, pengaturan & fallback loading modul
-│   ├── components/      # Komponen tampilan & modal (termasuk AppGuideModal, EmployeeProfileOnboardingModal, ReportsSlaPmSection, ReportsAttendanceSection)
-│   └── utils/           # Utilitas localStorage, employeeProfile.ts, Excel, PDF (pdfExport.ts), analitik (slaPmAnalytics.ts, attendanceAnalytics.ts), QR, dll.
+│   ├── components/      # Komponen tampilan & modal (termasuk AccountingView + components/accounting/*, AppGuideModal, LiveCameraCaptureModal)
+│   └── utils/           # Utilitas accounting.ts, faceVerify.ts, rbac.ts, Excel, PDF, analitik, QR, dll.
 ├── PRD.md               # Product Requirements Document (Web)
 ├── PRD_FLUTTER_ANDROID.md # PRD & konsep desain Material 3 aplikasi Android (Flutter)
 ├── ARCHITECTURE.md      # Peta arsitektur modular aplikasi
@@ -208,6 +224,10 @@ NODE_ENV=production npx tsx server.ts
 
 ## Endpoint API Server
 
+- `GET /api/health` — cek kesehatan server & jumlah akun terdaftar.
+- `GET /api/auth/needs-setup`, `POST /api/auth/login`, `/api/users` — autentikasi & manajemen akun peran (`Admin`, `Supervisor`, `Finance`, `Karyawan`).
+- `GET /api/rbac` — matriks izin halaman per peran.
+- `POST /api/face/verify` — verifikasi kecocokan foto selfie terhadap foto profil terdaftar (sisi server).
 - `GET /api/telegram/status` — cek status koneksi bot Telegram (tanpa mengembalikan token).
 - `GET /api/telegram/recent-chats` — daftar chat terbaru yang pernah mengirim pesan ke bot.
 - `POST /api/telegram/send` — kirim pesan ke Chat ID tertentu atau `TELEGRAM_DEFAULT_CHAT_ID`.
