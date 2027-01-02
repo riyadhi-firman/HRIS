@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   CalendarDays,
@@ -60,6 +60,7 @@ import {
   findNearestGeofenceLocation,
   formatDistanceMeters,
   getAllowedGeofenceLocations,
+  getCheckOutAvailability,
   getShiftDisplayName,
   hasAttendanceGps,
   hasAttendancePhoto,
@@ -198,10 +199,16 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     [activeEmployees, selectedEmployeeId],
   );
 
-  const todayISO = useMemo(() => {
-    const now = new Date();
-    return formatDateISO(now.getFullYear(), now.getMonth(), now.getDate());
+  const [nowDate, setNowDate] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowDate(new Date()), 15000);
+    return () => window.clearInterval(id);
   }, []);
+
+  const todayISO = useMemo(
+    () => formatDateISO(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()),
+    [nowDate],
+  );
 
   const [leaveType, setLeaveType] = useState<LeaveType>('Cuti Tahunan');
   const [leaveStart, setLeaveStart] = useState(todayISO);
@@ -466,9 +473,17 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     (allowedLocations.length === 0 || isOutsideGeofence);
   const hasRegisteredPhoto = isSafeImageDataUrl(employee.photoDataUrl);
   const hasVerifiedFace = !hasRegisteredPhoto || Boolean(selfieVerification?.matched);
-  const canSubmitPresence = hasLiveSelfie && hasVerifiedFace && hasLiveGps && !geofenceBlocked;
+  const checkOutAvailability = getCheckOutAvailability(
+    todayISO,
+    todayShiftCode,
+    workHourSettings,
+    nowDate,
+  );
+  const canSubmitCheckIn = hasLiveSelfie && hasVerifiedFace && hasLiveGps && !geofenceBlocked;
+  const canSubmitCheckOut =
+    hasLiveSelfie && hasVerifiedFace && hasLiveGps && checkOutAvailability.allowed;
 
-  const validatePresenceProof = (): boolean => {
+  const validatePresenceProof = (mode: 'checkIn' | 'checkOut'): boolean => {
     if (!hasLiveSelfie) {
       setCheckError('Wajib ambil foto kamera depan langsung terlebih dahulu.');
       return false;
@@ -480,6 +495,13 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
     if (!hasLiveGps || !gpsCoords) {
       setCheckError('Wajib ambil lokasi GPS terlebih dahulu.');
       return false;
+    }
+    if (mode === 'checkOut') {
+      if (!checkOutAvailability.allowed) {
+        setCheckError(checkOutAvailability.reason);
+        return false;
+      }
+      return true;
     }
     if (geofenceSettings.enabled) {
       if (allowedLocations.length === 0) {
@@ -510,7 +532,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   };
 
   const handleCheckIn = () => {
-    if (!validatePresenceProof() || !gpsCoords) return;
+    if (!validatePresenceProof('checkIn') || !gpsCoords) return;
     const nowTime = getNowHHMM();
     const isLate =
       computeLateMinutes(
@@ -551,7 +573,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   };
 
   const handleCheckOut = () => {
-    if (!validatePresenceProof() || !gpsCoords) return;
+    if (!validatePresenceProof('checkOut') || !gpsCoords) return;
     const nowTime = getNowHHMM();
     const matchedLabel = gpsCoords.locationLabel;
     const hasExistingCheckIn = Boolean(todayRecord?.checkIn);
@@ -935,13 +957,13 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
           </div>
 
           <p className="mt-2 text-[10px] text-slate-500">
-            Absensi hadir wajib menggunakan foto kamera langsung &amp; GPS aktif.
+            Absen masuk wajib di dalam radius kantor. Absen pulang dapat dilakukan di mana saja setelah jam kerja berakhir.
           </p>
 
           <div className="mt-2.5 grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              disabled={!canSubmitPresence}
+              disabled={!canSubmitCheckIn}
               onClick={handleCheckIn}
               className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
             >
@@ -950,14 +972,20 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={!canSubmitPresence}
+              disabled={!canSubmitCheckOut}
               onClick={handleCheckOut}
+              title={!checkOutAvailability.allowed ? checkOutAvailability.reason : 'Check Out dapat dilakukan di mana saja'}
               className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#163A6C] px-3 text-xs font-bold text-white hover:bg-[#0F2A50] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
               Check Out
             </button>
           </div>
+          {!checkOutAvailability.allowed && (
+            <p className="mt-2 text-center text-[11px] font-medium text-amber-700">
+              {checkOutAvailability.reason}
+            </p>
+          )}
           {checkError && (
             <p className="mt-2 text-center text-[11px] font-semibold text-rose-600">
               {checkError}

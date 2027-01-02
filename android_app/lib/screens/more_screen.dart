@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../core/api.dart';
+import '../core/app_updater.dart';
 import '../core/id_fmt.dart';
 import '../core/modules.dart';
 import '../core/repo.dart';
@@ -33,6 +34,15 @@ class MoreScreen extends StatefulWidget {
 class _MoreScreenState extends State<MoreScreen> {
   final _searchCtrl = TextEditingController();
   String _query = '';
+  LocalAppVersion _localVersion = const LocalAppVersion(versionCode: 16, versionName: '1.7.1');
+
+  @override
+  void initState() {
+    super.initState();
+    AppUpdater.getLocalVersion().then((v) {
+      if (mounted) setState(() => _localVersion = v);
+    });
+  }
 
   @override
   void dispose() {
@@ -227,42 +237,16 @@ class _MoreScreenState extends State<MoreScreen> {
                       leading: const Icon(Icons.system_update_outlined),
                       title: const Text('Versi Aplikasi'),
                       subtitle: Text(
-                        'Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: 1.8.0'
-                        '${((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 17 ? ' · update tersedia' : ''}',
+                        'Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: ${_localVersion.versionName}'
+                        '${((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > _localVersion.versionCode ? ' · update tersedia' : ''}',
                       ),
-                      trailing: ((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 17
+                      trailing: ((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > _localVersion.versionCode
                           ? Icon(Icons.arrow_circle_up, color: NK.warning)
                           : null,
                       onTap: () async {
                         await Repo.I.refresh();
                         if (!context.mounted) return;
-                        final v = Repo.I.appVersion;
-                        final remote = (v['versionCode'] as num?)?.toInt() ?? 0;
-                        if (remote <= 17) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Aplikasi sudah versi terbaru.')),
-                          );
-                          return;
-                        }
-                        showDialog<void>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Versi baru tersedia'),
-                            content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: ${Api.baseUrl}${v['apkUrl'] ?? ''}'),
-                            actions: [
-                              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Tutup')),
-                              FilledButton(
-                                onPressed: () {
-                                  Navigator.of(ctx).pop();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Buka di browser: ${Api.baseUrl}${v['apkUrl'] ?? ''}')),
-                                  );
-                                },
-                                child: const Text('Unduh'),
-                              ),
-                            ],
-                          ),
-                        );
+                        await AppUpdater.checkAndPrompt(context, manual: true);
                       },
                     ),
                     const Divider(height: 1),

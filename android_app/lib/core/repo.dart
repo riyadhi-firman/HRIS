@@ -20,6 +20,7 @@ class Repo extends ChangeNotifier {
   List<Map<String, dynamic>> _inventory = [];
   Map<String, dynamic>? _profile;
   Map<String, dynamic>? _workHours;
+  Map<String, dynamic>? _myShift;
   String? _error;
 
   List<Map<String, dynamic>> get tasks => _tasks;
@@ -33,9 +34,10 @@ class Repo extends ChangeNotifier {
   List<Map<String, dynamic>> get inventory => _inventory;
   Map<String, dynamic>? get profile => _profile;
   Map<String, dynamic>? get workHours => _workHours;
+  Map<String, dynamic>? get myShift => _myShift;
   String? get error => _error;
 
-  static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver', 'nk_rbac', 'nk_pm', 'nk_wh', 'nk_inv', 'nk_prof'];
+  static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver', 'nk_rbac', 'nk_pm', 'nk_wh', 'nk_inv', 'nk_prof', 'nk_shift'];
 
   Future<void> _cache(String key, Object value) async {
     final p = await SharedPreferences.getInstance();
@@ -68,6 +70,7 @@ class Repo extends ChangeNotifier {
     _workHours = (await _fromCache(_k[8]) as Map?)?.cast<String, dynamic>();
     _inventory = ((await _fromCache(_k[9])) as List? ?? []).cast<Map<String, dynamic>>();
     _profile = (await _fromCache(_k[10]) as Map?)?.cast<String, dynamic>();
+    _myShift = (await _fromCache(_k[11]) as Map?)?.cast<String, dynamic>();
     notifyListeners();
 
     if (Api.isLoggedIn) {
@@ -92,6 +95,9 @@ class Repo extends ChangeNotifier {
     _error = null;
     try {
       await SyncQueue.flush();
+      final now = DateTime.now();
+      final todayIso =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
       final results = await Future.wait([
         Api.collection('worktasks'),
         Api.collection('tickets'),
@@ -103,6 +109,7 @@ class Repo extends ChangeNotifier {
         Api.workHours(),
         Api.collection('inventory_items'),
         Api.myProfile(),
+        Api.myShift(date: todayIso).then<Map<String, dynamic>?>((v) => v, onError: (_) => null),
       ]);
       _tasks = (results[0] as List).cast<Map<String, dynamic>>();
       _tickets = (results[1] as List).cast<Map<String, dynamic>>();
@@ -114,6 +121,8 @@ class Repo extends ChangeNotifier {
       _workHours = results[7] as Map<String, dynamic>?;
       _inventory = (results[8] as List).cast<Map<String, dynamic>>();
       _profile = results[9] as Map<String, dynamic>?;
+      final shiftResult = results[10] as Map<String, dynamic>?;
+      if (shiftResult != null) _myShift = shiftResult;
       _announcements = [
         for (final t in _tasks)
           if ((t['announcement'] ?? '').toString().isNotEmpty) (t['announcement'] as String),
@@ -129,6 +138,7 @@ class Repo extends ChangeNotifier {
       if (_workHours != null) await _cache(_k[8], _workHours!);
       await _cache(_k[9], _inventory);
       if (_profile != null) await _cache(_k[10], _profile!);
+      if (_myShift != null) await _cache(_k[11], _myShift!);
     } catch (e) {
       _error = e.toString();
     }

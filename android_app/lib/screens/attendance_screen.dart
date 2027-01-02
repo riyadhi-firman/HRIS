@@ -107,8 +107,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         _mockDetected = p.isMocked;
         _loading = false;
       });
-      // GPS valid (dalam radius, bukan mock) -> otomatis buka kamera selfie sekali.
-      if (!p.isMocked && d <= _radius && _photoB64 == null && !_autoSelfieTried) {
+      // GPS valid (untuk check-out boleh dari mana saja setelah jam kerja berakhir).
+      final isOut = _isCheckOutToday(_now);
+      final outStatus = _checkOutStatus(_now);
+      final canAutoSelfie = !p.isMocked &&
+          (isOut ? outStatus.allowed : d <= _radius) &&
+          _photoB64 == null &&
+          !_autoSelfieTried;
+      if (canAutoSelfie) {
         _autoSelfieTried = true;
         await _selfie(auto: true);
       }
@@ -121,7 +127,107 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
-  bool get _gpsValid => _pos != null && !_mockDetected && _distance != null && _distance! <= _radius;
+  String _isoDate(DateTime dt) => '${dt.year}-${IdFmt.two(dt.month)}-${IdFmt.two(dt.day)}';
+
+  bool _isCheckOutToday(DateTime now) {
+    final today = _isoDate(now);
+    return Repo.I.attendance.any((a) => (a['date'] ?? '').toString() == today && (a['kind'] ?? 'in') == 'in');
+  }
+
+  int? _parseHhmmMinutes(String raw) {
+    final parts = raw.trim().split(':');
+    if (parts.length < 2) return null;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return h * 60 + m;
+  }
+
+  ({bool allowed, String label, String reason}) _checkOutStatus(DateTime now) {
+    final todayIso = _isoDate(now);
+    final yesterdayIso = _isoDate(now.subtract(const Duration(days: 1)));
+    final shift = Repo.I.myShift;
+    final nowMin = now.hour * 60 + now.minute;
+
+    // 1. Cek shift malam dari kemarin yang mungkin sedang diselesaikan pagi ini
+    if (shift != null && shift['date']?.toString() == todayIso && shift['yesterdayOvernight'] is Map) {
+      final yShift = (shift['yesterdayOvernight'] as Map).cast<String, dynamic>();
+      final hasYIn = Repo.I.attendance.any(
+        (a) => (a['date'] ?? '').toString() == yesterdayIso && (a['kind'] ?? 'in') == 'in',
+      );
+      if (hasYIn && nowMin < 12 * 60) {
+        final yEnd = (yShift['end'] ?? '').toString();
+        final yEndMin = _parseHhmmMinutes(yEnd);
+        final yLabel = (yShift['label'] ?? 'Shift Malam').toString();
+        if (yEndMin != null && nowMin < yEndMin) {
+          return (
+            allowed: false,
+            label: yLabel,
+            reason: 'Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul $yEnd · $yLabel).',
+          );
+        }
+        return (allowed: true, label: yLabel, reason: '');
+      }
+    }
+
+    // 2. Gunakan shift resmi hari ini dari server bila tersedia
+    if (shift != null && shift['date']?.toString() == todayIso) {
+      if (shift['isOff'] == true) {
+        return (allowed: true, label: (shift['label'] ?? 'Libur').toString(), reason: '');
+      }
+      final endStr = (shift['end'] ?? '').toString();
+      final label = (shift['label'] ?? 'Shift').toString();
+      final overnight = shift['overnight'] == true;
+      final endMin = _parseHhmmMinutes(endStr);
+      if (endMin != null) {
+        final endDt = DateTime(now.year, now.month, now.day + (overnight ? 1 : 0), endMin ~/ 60, endMin % 60);
+        if (now.isBefore(endDt)) {
+          final nextDayHint = overnight ? ' hari berikutnya' : '';
+          return (
+            allowed: false,
+            label: label,
+            reason: 'Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul $endStr$nextDayHint · $label).',
+          );
+        }
+        return (allowed: true, label: label, reason: '');
+      }
+    }
+
+    // 3. Fallback ke konfigurasi workHourSettings (default reguler 08:00 - 17:00)
+    final wh = Repo.I.workHours;
+    String startStr = '08:00';
+    String endStr = '17:00';
+    String label = 'Reguler (08:00–17:00)';
+    if (wh != null) {
+      final reg = wh['reguler'];
+      if (reg is Map) {
+        final s = (reg['start'] ?? '08:00').toString();
+        final e = (reg['end'] ?? '17:00').toString();
+        final lbl = (reg['label'] ?? 'Reguler').toString();
+        startStr = s;
+        endStr = e;
+        label = '$lbl ($s–$e)';
+      }
+    }
+    final startMin = _parseHhmmMinutes(startStr) ?? 8 * 60;
+    final endMin = _parseHhmmMinutes(endStr) ?? 17 * 60;
+    final overnight = endMin <= startMin;
+    final endDt = DateTime(now.year, now.month, now.day + (overnight ? 1 : 0), endMin ~/ 60, endMin % 60);
+    if (now.isBefore(endDt)) {
+      final nextDayHint = overnight ? ' hari berikutnya' : '';
+      return (
+        allowed: false,
+        label: label,
+        reason: 'Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul $endStr$nextDayHint · $label).',
+      );
+    }
+    return (allowed: true, label: label, reason: '');
+  }
+
+  bool get _gpsValidInRadius => _pos != null && !_mockDetected && _distance != null && _distance! <= _radius;
+
+  bool get _gpsValidForCurrentAction =>
+      _isCheckOutToday(_now) ? (_pos != null && !_mockDetected) : _gpsValidInRadius;
 
   /// Foto profil terdaftar (referensi verifikasi wajah).
   String get _referencePhoto => (Repo.I.profile?['photoDataUrl'] ?? '').toString();
@@ -131,7 +237,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   /// Wajah harus cocok bila foto referensi tersedia; bila belum ada foto referensi, selfie cukup.
   bool get _faceValid => !_hasReference || _faceMatched == true;
 
-  bool get _canSubmit => _gpsValid && _photoB64 != null && _faceValid && !_verifyingFace;
+  bool get _canSubmit {
+    final isOut = _isCheckOutToday(_now);
+    final timeOk = !isOut || _checkOutStatus(_now).allowed;
+    return _gpsValidForCurrentAction && timeOk && _photoB64 != null && _faceValid && !_verifyingFace;
+  }
 
   Future<void> _selfie({bool auto = false}) async {
     if (_selfiePromptOpen) return;
@@ -143,10 +253,26 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       }
       return;
     }
-    if (!_gpsValid) {
+    final isOut = _isCheckOutToday(_now);
+    if (isOut) {
+      final outStatus = _checkOutStatus(_now);
+      if (!outStatus.allowed) {
+        if (!auto) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(outStatus.reason)));
+        }
+        return;
+      }
+    }
+    if (!_gpsValidForCurrentAction) {
       if (!auto) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('GPS belum valid (di luar radius / belum terdeteksi).')),
+          SnackBar(
+            content: Text(
+              isOut
+                  ? 'GPS belum terdeteksi. Pastikan lokasi aktif.'
+                  : 'GPS belum valid (di luar radius / belum terdeteksi).',
+            ),
+          ),
         );
       }
       return;
@@ -230,9 +356,22 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       return;
     }
     final now = DateTime.now();
-    final today = '${now.year}-${IdFmt.two(now.month)}-${IdFmt.two(now.day)}';
+    final today = _isoDate(now);
     final clock = '${IdFmt.two(now.hour)}:${IdFmt.two(now.minute)}';
     final existing = Repo.I.attendance.any((a) => (a['date'] ?? '').toString() == today && (a['kind'] ?? 'in') == 'in');
+    if (existing) {
+      final outStatus = _checkOutStatus(now);
+      if (!outStatus.allowed) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(outStatus.reason)));
+        return;
+      }
+    }
+    final insideNow = _distance != null && _distance! <= _radius;
+    final locLabel = insideNow
+        ? _label
+        : existing && _distance != null
+            ? 'Di luar kantor (${_distance!.round()} m dari $_label)'
+            : _label;
     final payload = {
       'kind': existing ? 'out' : 'in',
       'date': today,
@@ -241,7 +380,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       'lng': _pos!.longitude,
       'accuracy': _pos!.accuracy,
       'distanceM': _distance,
-      'locationLabel': _label,
+      'locationLabel': locLabel,
       'photo': _photoB64,
     };
     await Repo.I.checkInOut(payload);
@@ -268,6 +407,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   /// Label shift dari konfigurasi jam kerja server (fallback: Shift 1 08:00 - 17:00).
   String _shiftLabel() {
+    final shift = Repo.I.myShift;
+    final todayIso = _isoDate(_now);
+    if (shift != null && shift['date']?.toString() == todayIso) {
+      final lbl = (shift['label'] ?? '').toString().trim();
+      if (lbl.isNotEmpty) return lbl;
+    }
     final wh = Repo.I.workHours;
     if (wh == null) return 'Shift 1 (08:00 - 17:00)';
     final now = DateTime.now();
@@ -419,6 +564,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         builder: (context, _) {
           final todayEvents = Repo.I.attendance.where((a) => (a['date'] ?? '').toString() == today).toList();
           final checkedIn = todayEvents.any((a) => (a['kind'] ?? 'in') == 'in');
+          final checkOutInfo = _checkOutStatus(_now);
           final recent = _recentDays(Repo.I.attendance);
 
           return ListView(
@@ -538,7 +684,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                                   decoration: BoxDecoration(
-                                    color: inside ? const Color(0xFF059669) : const Color(0xFFE11D48),
+                                    color: checkedIn
+                                        ? const Color(0xFF059669)
+                                        : inside
+                                            ? const Color(0xFF059669)
+                                            : const Color(0xFFE11D48),
                                     borderRadius: BorderRadius.circular(999),
                                     boxShadow: [
                                       BoxShadow(
@@ -549,9 +699,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                                     ],
                                   ),
                                   child: Text(
-                                    inside
-                                        ? 'Dalam Radius · ${_distance!.round()} m'
-                                        : 'Di Luar Radius · ${_distance!.round()} m',
+                                    checkedIn
+                                        ? 'Absen Pulang Bebas Lokasi · ${_distance!.round()} m'
+                                        : inside
+                                            ? 'Dalam Radius · ${_distance!.round()} m'
+                                            : 'Di Luar Radius · ${_distance!.round()} m',
                                     style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
                                   ),
                                 ),
@@ -560,6 +712,29 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                         ],
                       ),
                     ),
+                    if (checkedIn && !checkOutInfo.allowed) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: NK.warningBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: NK.warning.withValues(alpha: 0.35)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.schedule_outlined, size: 18, color: NK.warning),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                checkOutInfo.reason,
+                                style: TextStyle(fontSize: 12, color: NK.warning, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (_mockDetected) ...[
                       const SizedBox(height: 10),
                       Container(
@@ -766,15 +941,17 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       Text(
                         _mockDetected
                             ? 'Tombol absen nonaktif: lokasi palsu (mock GPS) terdeteksi.'
-                            : _pos == null
-                                ? 'Tombol absen nonaktif: menunggu deteksi GPS.'
-                                : !inside
-                                    ? 'Tombol absen nonaktif: Anda di luar radius kantor (${_distance!.round()} m).'
-                                    : _photoB64 == null
-                                        ? 'Tombol absen nonaktif: selfie belum diambil.'
-                                        : _verifyingFace
-                                            ? 'Tombol absen nonaktif: memverifikasi wajah...'
-                                            : 'Tombol absen nonaktif: wajah belum cocok dengan foto profil.',
+                            : (checkedIn && !checkOutInfo.allowed)
+                                ? checkOutInfo.reason
+                                : _pos == null
+                                    ? 'Tombol absen nonaktif: menunggu deteksi GPS.'
+                                    : (!checkedIn && !inside)
+                                        ? 'Tombol absen nonaktif: Anda di luar radius kantor (${_distance!.round()} m).'
+                                        : _photoB64 == null
+                                            ? 'Tombol absen nonaktif: selfie belum diambil.'
+                                            : _verifyingFace
+                                                ? 'Tombol absen nonaktif: memverifikasi wajah...'
+                                                : 'Tombol absen nonaktif: wajah belum cocok dengan foto profil.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600),
                       ),

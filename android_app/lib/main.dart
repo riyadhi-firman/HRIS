@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api.dart';
+import 'core/app_updater.dart';
 import 'core/background.dart';
 import 'core/modules.dart';
 import 'core/profile.dart';
@@ -41,7 +41,8 @@ class NetKerjaApp extends StatefulWidget {
   State<NetKerjaApp> createState() => _NetKerjaAppState();
 }
 
-class _NetKerjaAppState extends State<NetKerjaApp> {
+class _NetKerjaAppState extends State<NetKerjaApp> with WidgetsBindingObserver {
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   bool _loggedIn = Api.isLoggedIn;
   ThemeMode _mode = ThemeMode.light;
   Map<String, dynamic>? _profile;
@@ -50,8 +51,36 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NK.dark = _mode == ThemeMode.dark;
     if (_loggedIn) _loadProfile();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkAppUpdateOnOpen());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final ctx = _navKey.currentContext;
+        if (ctx == null || !ctx.mounted) return;
+        final resumedInstall = await AppUpdater.resumePendingInstall(ctx);
+        if (!resumedInstall && ctx.mounted) {
+          await AppUpdater.checkAndPrompt(ctx);
+        }
+      });
+    }
+  }
+
+  Future<void> _checkAppUpdateOnOpen() async {
+    final ctx = _navKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    await AppUpdater.checkAndPrompt(ctx);
   }
 
   Future<void> _loadProfile() async {
@@ -92,6 +121,7 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navKey,
       title: 'KelolaKerja',
       debugShowCheckedModeBanner: false,
       theme: lightTheme(),
@@ -142,68 +172,6 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
-  bool _updateDialogOpen = false;
-
-  /// Harus sama dengan versionCode di pubspec.yaml (`version: X.Y.Z+N` → N).
-  static const _localVersionCode = 17;
-
-  @override
-  void initState() {
-    super.initState();
-    // Cek saat init, lalu setiap Repo selesai refresh (appVersion baru terisi setelah refresh).
-    Repo.I.addListener(_onRepoChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
-  }
-
-  @override
-  void dispose() {
-    Repo.I.removeListener(_onRepoChanged);
-    super.dispose();
-  }
-
-  void _onRepoChanged() {
-    if (!_updateDialogOpen) _checkUpdate();
-  }
-
-  Future<void> _checkUpdate() async {
-    if (!mounted || _updateDialogOpen) return;
-    final v = Repo.I.appVersion;
-    final remote = (v['versionCode'] as num?)?.toInt() ?? 0;
-    if (remote <= _localVersionCode) return;
-    // Jangan tampilkan berulang untuk versi yang sama bila user pilih "Nanti".
-    final prefs = await SharedPreferences.getInstance();
-    final dismissed = prefs.getInt('nk_update_dismissed') ?? 0;
-    if (dismissed >= remote) return;
-    if (!mounted) return;
-    _updateDialogOpen = true;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Versi baru tersedia'),
-        content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: ${Api.baseUrl}${v['apkUrl'] ?? ''}'),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setInt('nk_update_dismissed', remote);
-              if (ctx.mounted) Navigator.of(ctx).pop();
-            },
-            child: const Text('Nanti'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Buka di browser: ${Api.baseUrl}${v['apkUrl'] ?? ''}')),
-              );
-            },
-            child: const Text('Unduh'),
-          ),
-        ],
-      ),
-    );
-    _updateDialogOpen = false;
-  }
 
   @override
   Widget build(BuildContext context) {

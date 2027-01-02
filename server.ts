@@ -91,6 +91,21 @@ async function startServer() {
   await registerApi(app);
   registerFaceVerifyRoutes(app);
 
+  // Serve Android APK update packages from /downloads
+  const downloadsDir = path.resolve(process.cwd(), 'downloads');
+  app.use(
+    '/downloads',
+    express.static(downloadsDir, {
+      fallthrough: true,
+      setHeaders: (res, filePath) => {
+        if (filePath.toLowerCase().endsWith('.apk')) {
+          res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }),
+  );
+
   // Check Telegram bot configuration status (never returns token)
   app.get('/api/telegram/status', async (_req, res) => {
     const token = getTelegramToken();

@@ -314,6 +314,65 @@ export function formatDurationShort(totalMinutes: number): string {
   return `${h}j ${m}m`;
 }
 
+export interface CheckOutAvailability {
+  allowed: boolean;
+  shiftLabel: string;
+  shiftStart: string;
+  shiftEnd: string;
+  overnight: boolean;
+  reason: string;
+}
+
+/**
+ * Checks whether check-out ("absen pulang") is allowed based on the employee's
+ * scheduled shift end time. Supports overnight shifts (e.g. 22:00–06:00).
+ * Check-out is only allowed once the current time reaches or passes shift end.
+ */
+export function getCheckOutAvailability(
+  dateISO: string,
+  schedCode: ShiftCode,
+  settings?: WorkHourSettings,
+  now: Date = new Date(),
+): CheckOutAvailability {
+  const shift = resolveShiftHours(schedCode, settings);
+  if (!shift) {
+    return {
+      allowed: true,
+      shiftLabel: NON_WORK_SHIFT_LABELS[schedCode] ?? 'Tanpa Jadwal',
+      shiftStart: '',
+      shiftEnd: '',
+      overnight: false,
+      reason: '',
+    };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) {
+    return {
+      allowed: true,
+      shiftLabel: shift.label,
+      shiftStart: shift.start,
+      shiftEnd: shift.end,
+      overnight: shift.overnight,
+      reason: '',
+    };
+  }
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const [endH, endM] = shift.end.split(':').map(Number);
+  const endDate = new Date(y, m - 1, d + (shift.overnight ? 1 : 0), endH, endM, 0, 0);
+  const allowed = now.getTime() >= endDate.getTime();
+  return {
+    allowed,
+    shiftLabel: shift.label,
+    shiftStart: shift.start,
+    shiftEnd: shift.end,
+    overnight: shift.overnight,
+    reason: allowed
+      ? ''
+      : shift.overnight
+        ? `Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul ${shift.end} hari berikutnya · ${shift.label}).`
+        : `Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul ${shift.end} · ${shift.label}).`,
+  };
+}
+
 export function shiftCodeToDefaultAttendance(
   schedCode: ShiftCode,
   settings?: WorkHourSettings,

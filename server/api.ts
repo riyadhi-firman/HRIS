@@ -924,6 +924,13 @@ export async function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Tanggal (YYYY-MM-DD) atau jam (HH:mm) tidak valid.' });
       return;
     }
+    if (kind === 'out') {
+      const checkOutErr = await validateServerCheckOutTime(employeeId, date, clock);
+      if (checkOutErr) {
+        res.status(400).json({ ok: false, error: checkOutErr });
+        return;
+      }
+    }
     const clientUuid = typeof b.clientUuid === 'string' && b.clientUuid ? b.clientUuid.slice(0, 80) : `srv_${crypto.randomUUID()}`;
     const existing = await db.prepare('SELECT id FROM attendance_events WHERE client_uuid = ?').get(clientUuid);
     if (existing) {
@@ -1023,6 +1030,159 @@ export async function registerApi(app: Express) {
       };
     });
     res.json({ ok: true, items });
+  });
+
+  // ---- Shift helper & endpoint (dipakai Android dan validasi absen pulang) ----
+  const DEFAULT_SHIFT_HOURS: Record<string, { name: string; start: string; end: string }> = {
+    '': { name: 'Reguler', start: '08:00', end: '17:00' },
+    '1': { name: 'Shift 1', start: '08:00', end: '17:00' },
+    '2': { name: 'Shift 2', start: '14:00', end: '22:00' },
+    '3': { name: 'Shift 3', start: '22:00', end: '06:00' },
+    M: { name: 'Piket', start: '08:00', end: '17:00' },
+    M1: { name: 'Piket Shift 1', start: '08:00', end: '17:00' },
+    M2: { name: 'Piket Shift 2', start: '14:00', end: '22:00' },
+    M3: { name: 'Piket Shift 3', start: '22:00', end: '06:00' },
+  };
+
+  function parseHhmmToMin(hhmm: string): number | null {
+    const m = /^(\d{2}):(\d{2})/.exec(hhmm || '');
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return h * 60 + min;
+  }
+
+  function shiftDateIso(dateIso: string, deltaDays: number): string {
+    const [y, m, d] = dateIso.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + deltaDays));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  async function resolveEmployeeShift(employeeId: string, dateIso: string): Promise<{
+    shiftCode: string;
+    label: string;
+    start: string;
+    end: string;
+    overnight: boolean;
+    isOff: boolean;
+  }> {
+    let shiftCode = '';
+    const monthKey = dateIso.slice(0, 7);
+    const dayKey = String(Number(dateIso.slice(8, 10)));
+    try {
+      const schedRow = (await db
+        .prepare('SELECT doc FROM collections WHERE name = ? AND id = ?')
+        .get('schedules', 'main')) as { doc: string } | undefined;
+      if (schedRow) {
+        const schedules = JSON.parse(schedRow.doc) as Record<string, Record<string, Record<string, string>>>;
+        shiftCode = String(schedules[monthKey]?.[employeeId]?.[dayKey] ?? '');
+      }
+    } catch {
+      shiftCode = '';
+    }
+    if (shiftCode === 'L' || shiftCode === 'C' || shiftCode === 'S' || shiftCode === 'I') {
+      return { shiftCode, label: shiftCode, start: '', end: '', overnight: false, isOff: true };
+    }
+    const slotKeyMap: Record<string, string> = {
+      '': 'reguler',
+      '1': 'shift1',
+      '2': 'shift2',
+      '3': 'shift3',
+      M: 'piket',
+      M1: 'piket1',
+      M2: 'piket2',
+      M3: 'piket3',
+    };
+    const fallback = DEFAULT_SHIFT_HOURS[shiftCode] ?? DEFAULT_SHIFT_HOURS[''];
+    let start = fallback.start;
+    let end = fallback.end;
+    let name = fallback.name;
+    try {
+      const whRow = (await db
+        .prepare("SELECT doc FROM collections WHERE name = 'workHourSettings' AND id = 'main'")
+        .get()) as { doc: string } | undefined;
+      if (whRow) {
+        const wh = JSON.parse(whRow.doc) as Record<string, { label?: string; start?: string; end?: string }>;
+        const slot = wh[slotKeyMap[shiftCode] ?? 'reguler'];
+        if (slot && typeof slot === 'object') {
+          if (typeof slot.label === 'string' && slot.label.trim()) name = slot.label.trim();
+          if (typeof slot.start === 'string' && /^\d{2}:\d{2}$/.test(slot.start)) start = slot.start;
+          if (typeof slot.end === 'string' && /^\d{2}:\d{2}$/.test(slot.end)) end = slot.end;
+        }
+      }
+    } catch {
+      // use fallback
+    }
+    const startMin = parseHhmmToMin(start) ?? 8 * 60;
+    const endMin = parseHhmmToMin(end) ?? 17 * 60;
+    const overnight = endMin <= startMin;
+    return {
+      shiftCode,
+      label: `${name} (${start}–${end})`,
+      start,
+      end,
+      overnight,
+      isOff: false,
+    };
+  }
+
+  async function validateServerCheckOutTime(
+    employeeId: string,
+    dateIso: string,
+    clock: string,
+  ): Promise<string | null> {
+    const actualMin = parseHhmmToMin(clock);
+    if (actualMin === null) return null;
+    // Cek apakah karyawan sedang menyelesaikan shift malam dari kemarin
+    const yesterday = shiftDateIso(dateIso, -1);
+    const yShift = await resolveEmployeeShift(employeeId, yesterday);
+    if (yShift.overnight && !yShift.isOff) {
+      const yEndMin = parseHhmmToMin(yShift.end);
+      const yRow = (await db
+        .prepare('SELECT doc FROM collections WHERE name = ? AND id = ?')
+        .get('attendance', 'main')) as { doc: string } | undefined;
+      let hasYesterdayIn = false;
+      if (yRow) {
+        try {
+          const map = JSON.parse(yRow.doc) as Record<string, Record<string, Record<string, unknown>>>;
+          hasYesterdayIn = Boolean(map[yesterday]?.[employeeId]?.checkIn);
+        } catch {
+          hasYesterdayIn = false;
+        }
+      }
+      if (hasYesterdayIn && yEndMin !== null && actualMin < 12 * 60) {
+        if (actualMin < yEndMin) {
+          return `Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul ${yShift.end} · ${yShift.label}).`;
+        }
+        return null;
+      }
+    }
+    const shift = await resolveEmployeeShift(employeeId, dateIso);
+    if (shift.isOff) return null;
+    const endMin = parseHhmmToMin(shift.end);
+    if (endMin === null) return null;
+    if (shift.overnight) {
+      return `Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul ${shift.end} hari berikutnya · ${shift.label}).`;
+    }
+    if (actualMin < endMin) {
+      return `Absen pulang baru dapat dilakukan setelah jam kerja berakhir (pukul ${shift.end} · ${shift.label}).`;
+    }
+    return null;
+  }
+
+  app.get('/api/me/shift', requireAuth, async (req, res) => {
+    const user = (req as AuthedReq).user!;
+    const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+    const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : nowIso().slice(0, 10);
+    const today = await resolveEmployeeShift(user.employeeId || user.id, dateIso);
+    const yesterday = await resolveEmployeeShift(user.employeeId || user.id, shiftDateIso(dateIso, -1));
+    res.json({
+      ok: true,
+      date: dateIso,
+      ...today,
+      yesterdayOvernight: yesterday.overnight && !yesterday.isOff ? yesterday : null,
+    });
   });
 
   // ---- Jam kerja / shift (dibaca dari state web workHourSettings) ----
@@ -1234,6 +1394,8 @@ export async function registerApi(app: Express) {
       versionName: stored.versionName ?? '1.0.0',
       apkUrl: stored.apkUrl ?? '/downloads/netkerja-android-arm64.apk',
       notes: stored.notes ?? '',
+      forceUpdate: Boolean(stored.forceUpdate),
+      sha256: typeof stored.sha256 === 'string' ? stored.sha256 : '',
     });
   });
 

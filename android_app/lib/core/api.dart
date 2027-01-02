@@ -226,6 +226,13 @@ class Api {
     return (r['config'] as Map?)?.cast<String, dynamic>();
   }
 
+  /// Jadwal shift karyawan yang login untuk tanggal tertentu (default hari ini).
+  static Future<Map<String, dynamic>?> myShift({String? date}) async {
+    final qs = (date != null && date.isNotEmpty) ? '?date=${Uri.encodeQueryComponent(date)}' : '';
+    final r = await _get('/api/me/shift$qs');
+    return r;
+  }
+
   /// Profil karyawan milik akun yang login.
   static Future<Map<String, dynamic>?> myProfile() async {
     final r = await _get('/api/me/profile');

@@ -109,6 +109,7 @@ import {
   findNearestGeofenceLocation,
   formatDistanceMeters,
   getAllowedGeofenceLocations,
+  getCheckOutAvailability,
   hasVerifiedCheckInProof,
   hasVerifiedCheckOutProof,
   shiftCodeToDefaultAttendance,
@@ -2829,29 +2830,17 @@ export default function App() {
       showToast('Check Out wajib menggunakan GPS & kamera langsung.');
       return;
     }
-    if (
-      isSettingNewCheckOut &&
-      state.geofenceSettings.enabled &&
-      typeof record.checkOutLat === 'number' &&
-      typeof record.checkOutLng === 'number'
-    ) {
-      const allowed = getAllowedGeofenceLocations(state.geofenceSettings, record.employeeId);
-      if (allowed.length === 0) {
-        showToast('Check Out ditolak: belum ada lokasi kantor yang diizinkan untuk karyawan ini.');
-        return;
-      }
-      const match = findNearestGeofenceLocation(
-        record.checkOutLat,
-        record.checkOutLng,
-        state.geofenceSettings,
-        record.employeeId,
+    if (isSettingNewCheckOut) {
+      const [y, m, d] = record.date.split('-').map(Number);
+      const mk = formatMonthKey(y, m - 1);
+      const schedCode = (state.schedules[mk]?.[record.employeeId]?.[String(d)] ?? '') as ShiftCode;
+      const checkOutAvail = getCheckOutAvailability(
+        record.date,
+        schedCode,
+        state.workHourSettings,
       );
-      if (!match?.inside) {
-        showToast(
-          match
-            ? `Check Out ditolak: lokasi berjarak ${formatDistanceMeters(match.distanceM)} dari ${match.location.label} (maks. ${Math.max(20, Number(match.location.radiusMeters) || 200)} m).`
-            : 'Check Out ditolak: lokasi berada di luar radius kantor yang diizinkan.',
-        );
+      if (!checkOutAvail.allowed) {
+        showToast(checkOutAvail.reason);
         return;
       }
     }

@@ -64,6 +64,7 @@ import {
   formatDistanceMeters,
   formatDurationShort,
   getAllowedGeofenceLocations,
+  getCheckOutAvailability,
   getCurrentTimeHHMM,
   getGeofenceLocations,
   hasAttendanceGps,
@@ -210,6 +211,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [liveGpsStatus, setLiveGpsStatus] = useState('');
   const [liveGpsError, setLiveGpsError] = useState('');
   const [liveCaptureError, setLiveCaptureError] = useState('');
+  const [nowDate, setNowDate] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowDate(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
   const shiftBadges = useMemo(
     () => resolveAllShiftBadges(workHourSettings),
     [workHourSettings],
@@ -480,7 +486,18 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       return;
     }
     const allowedLocs = getAllowedGeofenceLocations(geofenceSettings, empId);
-    if (geofenceSettings.enabled) {
+    const schedCodeForCheck = (monthSchedule[empId]?.[String(dayNum)] ?? '') as ShiftCode;
+    if (mode === 'checkOut') {
+      const checkOutAvail = getCheckOutAvailability(
+        selectedDate,
+        schedCodeForCheck,
+        workHourSettings,
+      );
+      if (!checkOutAvail.allowed) {
+        setLiveCaptureError(checkOutAvail.reason);
+        return;
+      }
+    } else if (geofenceSettings.enabled) {
       if (allowedLocs.length === 0) {
         setLiveCaptureError('Belum ada lokasi kantor yang diizinkan untuk karyawan ini.');
         return;
@@ -499,7 +516,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
     const nowTime = getCurrentTimeHHMM();
     const existing = dayAttendance[empId];
-    const schedCode = (monthSchedule[empId]?.[String(dayNum)] ?? '') as ShiftCode;
+    const schedCode = schedCodeForCheck;
     const matchedLabel = liveGpsCoords.locationLabel;
 
     if (mode === 'checkIn') {
@@ -1632,16 +1649,29 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                               <span className="inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono text-xs tabular-nums text-slate-700">
                                 {isRecorded && rec.checkOut ? rec.checkOut : '--:--'}
                               </span>
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={() => openLiveCaptureModal(emp.id, 'checkOut')}
-                                  title="Check Out menggunakan GPS & Kamera langsung"
-                                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 text-[10px] font-bold text-[#163A6C] hover:bg-blue-100 cursor-pointer"
-                                >
-                                  <Camera className="h-3.5 w-3.5" />
-                                </button>
-                              )}
+                              {canEdit && (() => {
+                                const checkOutAvail = getCheckOutAvailability(
+                                  selectedDate,
+                                  schedCode,
+                                  workHourSettings,
+                                  nowDate,
+                                );
+                                return (
+                                  <button
+                                    type="button"
+                                    disabled={!checkOutAvail.allowed}
+                                    onClick={() => openLiveCaptureModal(emp.id, 'checkOut')}
+                                    title={
+                                      checkOutAvail.allowed
+                                        ? 'Check Out menggunakan GPS & Kamera langsung (bisa dari mana saja)'
+                                        : checkOutAvail.reason
+                                    }
+                                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 text-[10px] font-bold text-[#163A6C] hover:bg-blue-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 cursor-pointer"
+                                  >
+                                    <Camera className="h-3.5 w-3.5" />
+                                  </button>
+                                );
+                              })()}
                             </div>
                           </td>
                           <td className="px-3 py-2 text-center font-mono text-xs font-semibold tabular-nums text-slate-700">
@@ -2980,14 +3010,25 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 liveCaptureTarget.empId,
               )
             : null;
+        const isCheckOutMode = liveCaptureTarget.mode === 'checkOut';
+        const modalSchedCode = (monthSchedule[liveCaptureTarget.empId]?.[String(dayNum)] ?? '') as ShiftCode;
+        const modalCheckOutAvail = isCheckOutMode
+          ? getCheckOutAvailability(selectedDate, modalSchedCode, workHourSettings, nowDate)
+          : null;
         const outsideGeo =
           geofenceSettings.enabled &&
           hasGpsReady &&
           (liveMatch ? !liveMatch.inside : allowedLocs.length > 0);
-        const geoBlocked = geofenceSettings.enabled && (allowedLocs.length === 0 || outsideGeo);
+        const geoBlocked =
+          !isCheckOutMode && geofenceSettings.enabled && (allowedLocs.length === 0 || outsideGeo);
         const hasRegisteredPhoto = isSafeImageDataUrl(targetEmp?.photoDataUrl);
         const hasFaceReady = !hasRegisteredPhoto || Boolean(liveSelfieVerification?.matched);
-        const ready = hasPhotoReady && hasFaceReady && hasGpsReady && !geoBlocked;
+        const ready =
+          hasPhotoReady &&
+          hasFaceReady &&
+          hasGpsReady &&
+          !geoBlocked &&
+          (!isCheckOutMode || Boolean(modalCheckOutAvail?.allowed));
 
         return (
           <div
@@ -3103,7 +3144,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 {!liveGpsError && liveGpsStatus && (
                   <p
                     className={`rounded-lg border px-3 py-2 text-[11px] font-medium ${
-                      outsideGeo || (geofenceSettings.enabled && allowedLocs.length === 0)
+                      !isCheckOutMode &&
+                      (outsideGeo || (geofenceSettings.enabled && allowedLocs.length === 0))
                         ? 'border-rose-200 bg-rose-50 text-rose-700'
                         : hasGpsReady
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -3111,11 +3153,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                     }`}
                   >
                     {liveGpsStatus}
-                    {outsideGeo
-                      ? ' (di luar radius kantor)'
-                      : liveMatch?.inside
-                        ? ' (dalam radius)'
-                        : ''}
+                    {isCheckOutMode
+                      ? ' (absen pulang bebas lokasi)'
+                      : outsideGeo
+                        ? ' (di luar radius kantor)'
+                        : liveMatch?.inside
+                          ? ' (dalam radius)'
+                          : ''}
+                  </p>
+                )}
+
+                {isCheckOutMode && modalCheckOutAvail && !modalCheckOutAvail.allowed && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+                    {modalCheckOutAvail.reason}
                   </p>
                 )}
 
