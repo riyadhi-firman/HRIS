@@ -15,3 +15,6 @@ public/downloads/
 android_app/data/
 data/backups/
 downloads/
+
+# Firebase config (berisi API key)
+android_app/android/app/google-services.json

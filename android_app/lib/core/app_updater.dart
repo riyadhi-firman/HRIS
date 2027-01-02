@@ -15,8 +15,8 @@ class LocalAppVersion {
 /// Berjalan otomatis saat aplikasi dibuka atau kembali aktif (tanpa membuka browser).
 class AppUpdater {
   static const _channel = MethodChannel('id.net.mmd.netkerja/updater');
-  static const _fallbackCode = 18;
-  static const _fallbackName = '1.9.0';
+  static const _fallbackCode = 19;
+  static const _fallbackName = '2.0.0';
 
   static bool _checking = false;
   static bool _dialogOpen = false;
