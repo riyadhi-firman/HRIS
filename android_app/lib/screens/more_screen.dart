@@ -193,7 +193,44 @@ class MoreScreen extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.system_update_outlined),
                       title: const Text('Versi Aplikasi'),
-                      subtitle: Text('Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: 1.6.0'),
+                      subtitle: Text(
+                        'Server: ${Repo.I.appVersion['versionName'] ?? '1.0.0'} · APK: 1.6.2'
+                        '${((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 14 ? ' · update tersedia' : ''}',
+                      ),
+                      trailing: ((Repo.I.appVersion['versionCode'] as num?)?.toInt() ?? 0) > 14
+                          ? Icon(Icons.arrow_circle_up, color: NK.warning)
+                          : null,
+                      onTap: () async {
+                        await Repo.I.refresh();
+                        if (!context.mounted) return;
+                        final v = Repo.I.appVersion;
+                        final remote = (v['versionCode'] as num?)?.toInt() ?? 0;
+                        if (remote <= 14) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Aplikasi sudah versi terbaru.')),
+                          );
+                          return;
+                        }
+                        showDialog<void>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Versi baru tersedia'),
+                            content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: https://office.mmd.net.id${v['apkUrl'] ?? ''}'),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Tutup')),
+                              FilledButton(
+                                onPressed: () {
+                                  Navigator.of(ctx).pop();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Buka di browser: https://office.mmd.net.id${v['apkUrl'] ?? ''}')),
+                                  );
+                                },
+                                child: const Text('Unduh'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                     const Divider(height: 1),
                     ListTile(
