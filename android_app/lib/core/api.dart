@@ -160,6 +160,18 @@ class Api {
   }
 
   /// Halaman yang boleh dilihat peran saat ini (dari matriks RBAC server).
+  /// Daftar PM & BAST dari server.
+  static Future<List<Map<String, dynamic>>> pmRecords() async {
+    final r = await _get('/api/pm');
+    return ((r['items'] as List?) ?? const []).cast<Map<String, dynamic>>();
+  }
+
+  /// Konfigurasi jam kerja / shift dari server.
+  static Future<Map<String, dynamic>?> workHours() async {
+    final r = await _get('/api/workhours');
+    return (r['config'] as Map?)?.cast<String, dynamic>();
+  }
+
   /// Profil karyawan milik akun yang login.
   static Future<Map<String, dynamic>?> myProfile() async {
     final r = await _get('/api/me/profile');

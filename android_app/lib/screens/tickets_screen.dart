@@ -203,11 +203,15 @@ class _TicketsScreenState extends State<TicketsScreen> {
   }
 
   Widget _pmCard() {
-    const items = [
-      ('PM POP Barat', 'Jadwal 05 Jan 2027', 'Baik'),
-      ('PM ODP Cluster Anggrek', 'Jadwal 07 Jan 2027', 'Perlu Perhatian'),
-      ('BAST Pelanggan PT Sinar Netindo', 'Menunggu TTD', 'Pending'),
-    ];
+    final items = Repo.I.pmRecords;
+    if (items.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: Text('Belum ada data PM & BAST.', style: TextStyle(fontSize: 13, color: NK.textSecondary)),
+        ),
+      );
+    }
     return Column(
       children: [
         for (final it in items)
@@ -222,16 +226,26 @@ class _TicketsScreenState extends State<TicketsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(it.$1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                          Text(
+                            (it['templateName'] ?? it['docNumber'] ?? 'PM').toString(),
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
                           const SizedBox(height: 2),
-                          Text(it.$2, style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+                          Text(
+                            [
+                              if ((it['customerName'] ?? '').toString().isNotEmpty) it['customerName'].toString(),
+                              if ((it['date'] ?? '').toString().isNotEmpty) it['date'].toString(),
+                              if ((it['location'] ?? '').toString().isNotEmpty) it['location'].toString(),
+                            ].join(' · '),
+                            style: TextStyle(fontSize: 12, color: NK.textSecondary),
+                          ),
                         ],
                       ),
                     ),
                     StatusBadge(
-                      label: it.$3,
-                      fg: it.$3 == 'Baik' ? NK.teal : it.$3 == 'Pending' ? NK.info : NK.warning,
-                      bg: it.$3 == 'Baik' ? NK.tealBg : it.$3 == 'Pending' ? NK.infoBg : NK.warningBg,
+                      label: (it['status'] ?? 'Draft').toString(),
+                      fg: (it['status'] ?? '') == 'Selesai' ? NK.teal : NK.info,
+                      bg: (it['status'] ?? '') == 'Selesai' ? NK.tealBg : NK.infoBg,
                     ),
                   ],
                 ),

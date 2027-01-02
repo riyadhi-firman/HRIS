@@ -881,6 +881,49 @@ export function registerApi(app: Express) {
     res.json({ ok: true, items: rows });
   });
 
+  // ---- PM & BAST (dibaca dari state web pmRecords) ----
+  app.get('/api/pm', requireAuth, (_req, res) => {
+    const rows = db.prepare("SELECT id, doc, updated_at FROM collections WHERE name = 'pmRecords' ORDER BY updated_at DESC").all() as Array<{
+      id: string; doc: string; updated_at: string;
+    }>;
+    const items = rows.map((r) => {
+      let d: Record<string, unknown> = {};
+      try {
+        d = JSON.parse(r.doc) as Record<string, unknown>;
+      } catch {}
+      return {
+        id: r.id,
+        docNumber: d.docNumber ?? '',
+        date: d.date ?? '',
+        templateName: d.templateName ?? '',
+        assetType: d.assetType ?? '',
+        customerName: d.customerName ?? '',
+        location: d.location ?? '',
+        summary: d.summary ?? '',
+        status: d.status ?? 'Draft',
+        signedAt: d.signedAt ?? '',
+        updatedAt: r.updated_at,
+      };
+    });
+    res.json({ ok: true, items });
+  });
+
+  // ---- Jam kerja / shift (dibaca dari state web workHourSettings) ----
+  app.get('/api/workhours', requireAuth, (_req, res) => {
+    const row = db.prepare("SELECT doc FROM collections WHERE name = 'workHourSettings' AND id = 'main'").get() as
+      | { doc: string }
+      | undefined;
+    if (!row) {
+      res.json({ ok: true, config: null });
+      return;
+    }
+    try {
+      res.json({ ok: true, config: JSON.parse(row.doc) });
+    } catch {
+      res.json({ ok: true, config: null });
+    }
+  });
+
   // ---- Profil karyawan milik akun yang login (untuk fitur "lengkapi data") ----
   const PROFILE_FIELDS = [
     'photoDataUrl', 'phone', 'email', 'idCardNumber', 'birthPlace', 'birthDate', 'gender',

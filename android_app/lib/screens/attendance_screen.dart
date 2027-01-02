@@ -144,6 +144,40 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   String _two(int n) => n.toString().padLeft(2, '0');
 
+  /// Label shift dari konfigurasi jam kerja server (fallback: Reguler 08:00–17:00).
+  String _shiftLabel() {
+    final wh = Repo.I.workHours;
+    if (wh == null) return 'WIB · Reguler 08:00–17:00';
+    final now = DateTime.now();
+    final minutes = now.hour * 60 + now.minute;
+    String slotLabel(String key) {
+      final slot = wh[key];
+      if (slot is! Map) return '';
+      final label = (slot['label'] ?? key).toString();
+      final start = (slot['start'] ?? '').toString();
+      final end = (slot['end'] ?? '').toString();
+      return '$label $start–$end';
+    }
+    bool inSlot(String key) {
+      final slot = wh[key];
+      if (slot is! Map) return false;
+      final start = (slot['start'] ?? '').toString();
+      final end = (slot['end'] ?? '').toString();
+      final sp = start.split(':');
+      final ep = end.split(':');
+      if (sp.length < 2 || ep.length < 2) return false;
+      final sMin = int.tryParse(sp[0])! * 60 + int.tryParse(sp[1])!;
+      final eMin = int.tryParse(ep[0])! * 60 + int.tryParse(ep[1])!;
+      if (eMin >= sMin) return minutes >= sMin && minutes <= eMin;
+      // shift lewat tengah malam
+      return minutes >= sMin || minutes <= eMin;
+    }
+    for (final key in ['shift1', 'shift2', 'shift3', 'piket1', 'piket2', 'piket3', 'piket', 'reguler']) {
+      if (inSlot(key)) return 'WIB · ${slotLabel(key)}';
+    }
+    return 'WIB · ${slotLabel('reguler')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final time = '${_two(_now.hour)}:${_two(_now.minute)}:${_two(_now.second)}';
@@ -168,7 +202,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   children: [
                     Text(time, style: mono(32, w: FontWeight.w700, c: NK.navy)),
                     const SizedBox(height: 4),
-                    Text('WIB · Shift Pagi 08:00–17:00', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+                    Text(_shiftLabel(), style: TextStyle(fontSize: 12, color: NK.textSecondary)),
                     const SizedBox(height: 10),
                     StatusBadge(
                       label: checkedIn ? (checkedOut ? 'Selesai Absen' : 'Sudah Check-in') : 'Belum Absen',
