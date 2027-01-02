@@ -5,7 +5,6 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:fl_chart/fl_chart.dart';
-import '../core/api.dart';
 import '../core/app_updater.dart';
 import '../core/id_fmt.dart';
 import '../core/modules.dart';
