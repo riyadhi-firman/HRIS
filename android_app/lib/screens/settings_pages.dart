@@ -227,39 +227,170 @@ class _GeofenceSettingsPageState extends State<GeofenceSettingsPage> {
   }
 }
 
-class GuidePage extends StatelessWidget {
+class GuidePage extends StatefulWidget {
   const GuidePage({super.key});
 
   @override
+  State<GuidePage> createState() => _GuidePageState();
+}
+
+class _GuidePageState extends State<GuidePage> {
+  String _tab = 'Semua';
+  String _query = '';
+
+  static const _tabs = ['Semua', 'Mulai Cepat', 'Panduan Modul', 'Alur Kerja', 'FAQ'];
+
+  static const _items = <(String, String, String, IconData)>[
+    (
+      'Mulai Cepat',
+      'Login & Biometrik',
+      'Masuk dengan akun yang dibuat Admin. Setelah login pertama, aktifkan sidik jari / wajah agar masuk berikutnya lebih cepat.',
+      Icons.fingerprint_rounded,
+    ),
+    (
+      'Mulai Cepat',
+      'Beranda & Pintasan',
+      'Pantau Kehadiran Hari Ini, Tugas Berjalan, Tiket SLA Aktif, dan Stok Menipis langsung dari kartu KPI. Ketuk kartu untuk membuka modul terkait.',
+      Icons.home_outlined,
+    ),
+    (
+      'Panduan Modul',
+      'Absensi GPS & Selfie',
+      'Pastikan GPS aktif di area radius kantor, ambil foto selfie kamera depan, lalu tekan Check-In Sekarang. Aplikasi mendeteksi lokasi palsu (mock GPS).',
+      Icons.location_on_outlined,
+    ),
+    (
+      'Panduan Modul',
+      'Tugas Lapangan & SPK',
+      'Buka SPK untuk mencentang checklist pekerjaan, memindai QR Serial Number alat, melampirkan foto bukti, tanda tangan BAST, dan membagikan PDF.',
+      Icons.assignment_outlined,
+    ),
+    (
+      'Panduan Modul',
+      'Tiket SLA & PM',
+      'Timer countdown dihitung otomatis dari waktu lapor + target SLA. Gunakan filter prioritas (P1/P2/P3) dan tombol Respon, Eskalasi, atau Selesai.',
+      Icons.confirmation_number_outlined,
+    ),
+    (
+      'Alur Kerja',
+      'Mode Offline & Sinkronisasi',
+      'Saat sinyal hilang, absensi dan perubahan tugas otomatis masuk antrean lokal. Banner kuning menampilkan jumlah data tertunda dan otomatis terkirim saat online.',
+      Icons.sync_rounded,
+    ),
+    (
+      'FAQ',
+      'Lupa Password?',
+      'Hubungi Admin untuk mengatur ulang password Anda. Jika sudah login, ubah password melalui Lainnya > Ganti Password.',
+      Icons.help_outline_rounded,
+    ),
+    (
+      'FAQ',
+      'Data Tidak Muncul?',
+      'Tarik layar ke bawah (pull-to-refresh) atau buka Lainnya > Sinkronisasi Offline untuk memicu pembaruan data terbaru dari server.',
+      Icons.refresh_rounded,
+    ),
+  ];
+
+  @override
   Widget build(BuildContext context) {
-    const items = [
-      ('Mulai Cepat', 'Login dengan akun yang dibuat Admin, lalu buka Beranda untuk melihat KPI dan pintasan absensi.'),
-      ('Absensi GPS', 'Aktifkan GPS, ambil selfie kamera depan, lalu tekan Check-In. Absensi tetap tersimpan saat offline dan tersinkron otomatis.'),
-      ('Tugas Lapangan', 'Buka SPK, ubah progres, scan QR Serial Number alat, simpan tanda tangan BAST, lalu kirim ke server.'),
-      ('Tiket SLA', 'Timer countdown dihitung dari waktu lapor + target SLA. Gunakan tombol Respon dan Selesai untuk memperbarui status.'),
-      ('Offline', 'Aksi tulis masuk antrean. Banner kuning menunjukkan jumlah data tertunda. Sinkron berjalan saat koneksi kembali.'),
-      ('FAQ', 'Lupa password? Minta Admin mengatur ulang. Data tidak muncul? Tarik layar ke bawah untuk refresh.'),
-    ];
+    final q = _query.trim().toLowerCase();
+    final filtered = _items.where((it) {
+      if (_tab != 'Semua' && it.$1 != _tab) return false;
+      if (q.isEmpty) return true;
+      return it.$2.toLowerCase().contains(q) || it.$3.toLowerCase().contains(q) || it.$1.toLowerCase().contains(q);
+    }).toList();
+
     return Scaffold(
       backgroundColor: NK.surface,
       appBar: AppBar(title: const Text('Panduan Aplikasi')),
-      body: ListView.separated(
-        padding: const EdgeInsets.all(16),
-        itemCount: items.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 10),
-        itemBuilder: (_, i) => Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(items[i].$1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text(items[i].$2, style: TextStyle(fontSize: 12, color: NK.textSecondary, height: 1.45)),
-              ],
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v),
+              decoration: const InputDecoration(
+                hintText: 'Cari panduan, alur kerja, FAQ...',
+                prefixIcon: Icon(Icons.search),
+                isDense: true,
+              ),
             ),
           ),
-        ),
+          SizedBox(
+            height: 54,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              scrollDirection: Axis.horizontal,
+              itemCount: _tabs.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final t = _tabs[i];
+                final selected = _tab == t;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => setState(() => _tab = t),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: selected ? NK.navy : NK.surfaceContainer,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: selected ? NK.navy : NK.outline),
+                    ),
+                    child: Text(
+                      t,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? Colors.white : NK.textPrimary,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Expanded(
+            child: filtered.isEmpty
+                ? Center(child: Text('Tidak ada panduan yang cocok.', style: TextStyle(fontSize: 13, color: NK.textSecondary)))
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (_, i) {
+                      final it = filtered[i];
+                      return Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(color: NK.navyContainer, borderRadius: BorderRadius.circular(10)),
+                                child: Icon(it.$4, color: NK.navy, size: 20),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(it.$1, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: NK.navy)),
+                                    const SizedBox(height: 2),
+                                    Text(it.$2, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                                    const SizedBox(height: 4),
+                                    Text(it.$3, style: TextStyle(fontSize: 12, color: NK.textSecondary, height: 1.45)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }

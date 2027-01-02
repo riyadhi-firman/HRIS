@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
+import '../core/id_fmt.dart';
 import '../core/repo.dart';
 import '../core/sync.dart';
 import '../core/theme.dart';
@@ -29,7 +30,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   double _lat = -6.2400;
   double _lng = 106.8600;
   double _radius = 100.0;
-  String _label = 'Kantor';
+  String _label = 'Kantor Pusat';
 
   @override
   void initState() {
@@ -116,7 +117,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       return;
     }
     final picker = ImagePicker();
-    final x = await picker.pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, maxWidth: 480, imageQuality: 72);
+    final x = await picker.pickImage(
+      source: ImageSource.camera,
+      preferredCameraDevice: CameraDevice.front,
+      maxWidth: 480,
+      imageQuality: 72,
+    );
     if (x == null) return;
     final bytes = await x.readAsBytes();
     if (!mounted) return;
@@ -124,17 +130,23 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Future<void> _submit() async {
+    if (_mockDetected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Absensi ditolak: lokasi palsu (mock GPS) terdeteksi.')),
+      );
+      return;
+    }
     if (_pos == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Lokasi belum tersedia.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Lokasi GPS belum tersedia.')));
       return;
     }
     if (_photoB64 == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ambil selfie terlebih dahulu.')));
-      return;
+      await _selfie();
+      if (_photoB64 == null || !mounted) return;
     }
     final now = DateTime.now();
-    final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final clock = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final today = '${now.year}-${IdFmt.two(now.month)}-${IdFmt.two(now.day)}';
+    final clock = '${IdFmt.two(now.hour)}:${IdFmt.two(now.minute)}';
     final existing = Repo.I.attendance.any((a) => (a['date'] ?? '').toString() == today && (a['kind'] ?? 'in') == 'in');
     final payload = {
       'kind': existing ? 'out' : 'in',
@@ -152,17 +164,21 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     if (!mounted) return;
     setState(() => _photoB64 = null);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(existing ? 'Check-out tersimpan · ${SyncQueue.pendingCount} tertunda' : 'Check-in tersimpan · ${SyncQueue.pendingCount} tertunda')),
+      SnackBar(
+        content: Text(
+          existing
+              ? 'Check-out tersimpan${SyncQueue.pendingCount > 0 ? ' · ${SyncQueue.pendingCount} tertunda' : ''}'
+              : 'Check-in tersimpan${SyncQueue.pendingCount > 0 ? ' · ${SyncQueue.pendingCount} tertunda' : ''}',
+        ),
+      ),
     );
     _locate();
   }
 
-  String _two(int n) => n.toString().padLeft(2, '0');
-
-  /// Label shift dari konfigurasi jam kerja server (fallback: Reguler 08:00–17:00).
+  /// Label shift dari konfigurasi jam kerja server (fallback: Shift 1 08:00 - 17:00).
   String _shiftLabel() {
     final wh = Repo.I.workHours;
-    if (wh == null) return 'WIB · Reguler 08:00–17:00';
+    if (wh == null) return 'Shift 1 (08:00 - 17:00)';
     final now = DateTime.now();
     final minutes = now.hour * 60 + now.minute;
     String slotLabel(String key) {
@@ -171,8 +187,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final label = (slot['label'] ?? key).toString();
       final start = (slot['start'] ?? '').toString();
       final end = (slot['end'] ?? '').toString();
-      return '$label $start–$end';
+      return '$label ($start - $end)';
     }
+
     bool inSlot(String key) {
       final slot = wh[key];
       if (slot is! Map) return false;
@@ -181,222 +198,587 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final sp = start.split(':');
       final ep = end.split(':');
       if (sp.length < 2 || ep.length < 2) return false;
-      final sMin = int.tryParse(sp[0])! * 60 + int.tryParse(sp[1])!;
-      final eMin = int.tryParse(ep[0])! * 60 + int.tryParse(ep[1])!;
+      final sh = int.tryParse(sp[0]);
+      final sm = int.tryParse(sp[1]);
+      final eh = int.tryParse(ep[0]);
+      final em = int.tryParse(ep[1]);
+      if (sh == null || sm == null || eh == null || em == null) return false;
+      final sMin = sh * 60 + sm;
+      final eMin = eh * 60 + em;
       if (eMin >= sMin) return minutes >= sMin && minutes <= eMin;
-      // shift lewat tengah malam
       return minutes >= sMin || minutes <= eMin;
     }
+
     for (final key in ['shift1', 'shift2', 'shift3', 'piket1', 'piket2', 'piket3', 'piket', 'reguler']) {
-      if (inSlot(key)) return 'WIB · ${slotLabel(key)}';
+      if (inSlot(key)) return slotLabel(key);
     }
-    return 'WIB · ${slotLabel('reguler')}';
+    final fallback = slotLabel('reguler');
+    return fallback.isEmpty ? 'Shift 1 (08:00 - 17:00)' : fallback;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final time = '${_two(_now.hour)}:${_two(_now.minute)}:${_two(_now.second)}';
-    final inside = _distance != null && _distance! <= _radius;
-    final today = '${_now.year}-${_two(_now.month)}-${_two(_now.day)}';
-    final todayEvents = Repo.I.attendance.where((a) => (a['date'] ?? '').toString() == today).toList();
-    final checkedIn = todayEvents.any((a) => (a['kind'] ?? 'in') == 'in');
-    final checkedOut = todayEvents.any((a) => a['kind'] == 'out');
-
-    return Scaffold(
-      backgroundColor: NK.surface,
-      appBar: AppBar(title: const Text('Absensi')),
-      body: ListenableBuilder(
-        listenable: Repo.I,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.all(16),
+  void _showFullHistory() {
+    final all = Repo.I.attendance;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: NK.surfaceContainer,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.7,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (_, ctrl) => Column(
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    Text(time, style: mono(32, w: FontWeight.w700, c: NK.navy)),
-                    const SizedBox(height: 4),
-                    Text(_shiftLabel(), style: TextStyle(fontSize: 12, color: NK.textSecondary)),
-                    const SizedBox(height: 10),
-                    StatusBadge(
-                      label: checkedIn ? (checkedOut ? 'Selesai Absen' : 'Sudah Check-in') : 'Belum Absen',
-                      fg: checkedIn ? NK.success : NK.warning,
-                      bg: checkedIn ? NK.successBg : NK.warningBg,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text('Geofence $_label', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                        const Spacer(),
-                        if (_distance != null)
-                          StatusBadge(
-                            label: inside ? 'Dalam Radius · ${_distance!.round()} m' : 'Di Luar Radius · ${_distance!.round()} m',
-                            fg: inside ? NK.success : NK.danger,
-                            bg: inside ? NK.successBg : NK.dangerBg,
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    // ponytail: peta digambar CustomPaint tanpa tile; ganti flutter_map bila peta OSM interaktif perlu.
-                    AspectRatio(
-                      aspectRatio: 1.8,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: CustomPaint(
-                          painter: _GeofencePainter(inside: inside, hasFix: _pos != null),
-                          child: Center(
-                            child: _loading
-                                ? const CircularProgressIndicator()
-                                : _error != null
-                                    ? Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: Text('Lokasi tidak tersedia: $_error', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: NK.danger)),
-                                      )
-                                    : const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_mockDetected) ...[
-                      const SizedBox(height: 8),
-                      Text('Lokasi palsu (mock GPS) terdeteksi — absensi diblokir.', style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600)),
-                    ],
-                    if (_pos != null) ...[
-                      const SizedBox(height: 8),
-                      Text('GPS ${_pos!.latitude.toStringAsFixed(5)}, ${_pos!.longitude.toStringAsFixed(5)}',
-                          style: mono(11, w: FontWeight.w500, c: NK.textSecondary)),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (_photoB64 == null)
-              FilledButton.icon(
-                onPressed: _selfie,
-                icon: const Icon(Icons.camera_alt_outlined),
-                label: const Text('Ambil Selfie'),
-              )
-            else
-              Column(
+            const SizedBox(height: 10),
+            Container(width: 36, height: 4, decoration: BoxDecoration(color: NK.outline, borderRadius: BorderRadius.circular(2))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
                 children: [
-                  Card(
-                    clipBehavior: Clip.antiAlias,
-                    child: Image.memory(base64Decode(_photoB64!), height: 180, fit: BoxFit.cover),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(onPressed: _selfie, style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), child: const Text('Ulangi Selfie')),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: _submit,
-                          child: Text(checkedIn ? 'Check-Out Sekarang' : 'Check-In Sekarang'),
-                        ),
-                      ),
-                    ],
-                  ),
+                  const Expanded(child: Text('Semua Riwayat Absensi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
                 ],
               ),
-            const SizedBox(height: 8),
-            TextButton.icon(onPressed: _locate, icon: const Icon(Icons.refresh), label: const Text('Perbarui Lokasi')),
-            const SizedBox(height: 8),
-            const Text('Riwayat Terakhir', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            if (Repo.I.attendance.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text('Belum ada riwayat absensi.', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
-              )
-            else
-              for (final a in Repo.I.attendance.take(10))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text((a['date'] ?? '-').toString(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                                Text('${(a['kind'] == 'out') ? 'Keluar' : 'Masuk'} ${a['clock'] ?? ''} · ${a['locationLabel'] ?? _label}',
-                                    style: mono(11, w: FontWeight.w500, c: NK.textSecondary)),
-                              ],
+            ),
+            const Divider(),
+            Expanded(
+              child: all.isEmpty
+                  ? Center(child: Text('Belum ada riwayat absensi.', style: TextStyle(fontSize: 13, color: NK.textSecondary)))
+                  : ListView.separated(
+                      controller: ctrl,
+                      padding: const EdgeInsets.all(16),
+                      itemCount: all.length,
+                      separatorBuilder: (_, __) => const Divider(height: 16),
+                      itemBuilder: (_, i) {
+                        final a = all[i];
+                        final isOut = a['kind'] == 'out';
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(IdFmt.formatIsoDate((a['date'] ?? '').toString()),
+                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${isOut ? 'Check-out' : 'Check-in'} ${a['clock'] ?? ''} WIB · ${a['locationLabel'] ?? _label}',
+                                    style: mono(11, w: FontWeight.w500, c: NK.textSecondary),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          StatusBadge(
-                            label: a['kind'] == 'out' ? 'Check-out' : 'Check-in',
-                            fg: a['kind'] == 'out' ? NK.teal : NK.success,
-                            bg: a['kind'] == 'out' ? NK.tealBg : NK.successBg,
-                          ),
-                        ],
-                      ),
+                            StatusBadge(
+                              label: isOut ? 'Check-out' : 'Tepat Waktu',
+                              fg: isOut ? NK.teal : NK.success,
+                              bg: isOut ? NK.tealBg : NK.successBg,
+                              pill: true,
+                            ),
+                          ],
+                        );
+                      },
                     ),
-                  ),
-                ),
+            ),
           ],
         ),
       ),
     );
   }
+
+  /// Kelompokkan riwayat per tanggal (maks 3 hari terakhir).
+  List<_DaySummary> _recentDays(List<Map<String, dynamic>> records) {
+    final map = <String, _DaySummary>{};
+    for (final a in records) {
+      final d = (a['date'] ?? '').toString();
+      if (d.isEmpty) continue;
+      final sum = map.putIfAbsent(d, () => _DaySummary(d));
+      final clock = (a['clock'] ?? '').toString();
+      final status = (a['status'] ?? '').toString();
+      if (a['kind'] == 'out') {
+        sum.checkOut ??= clock;
+      } else {
+        sum.checkIn ??= clock;
+        if (status.isNotEmpty) sum.status = status;
+      }
+    }
+    final list = map.values.toList()..sort((a, b) => b.date.compareTo(a.date));
+    return list.take(3).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final time = IdFmt.clockWib(_now);
+    final inside = _distance != null && _distance! <= _radius;
+    final today = '${_now.year}-${IdFmt.two(_now.month)}-${IdFmt.two(_now.day)}';
+
+    return Scaffold(
+      backgroundColor: NK.surface,
+      appBar: AppBar(
+        title: const Text('Absensi GPS & Selfie'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history_rounded),
+            tooltip: 'Riwayat Lengkap',
+            onPressed: _showFullHistory,
+          ),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: Repo.I,
+        builder: (context, _) {
+          final todayEvents = Repo.I.attendance.where((a) => (a['date'] ?? '').toString() == today).toList();
+          final checkedIn = todayEvents.any((a) => (a['kind'] ?? 'in') == 'in');
+          final recent = _recentDays(Repo.I.attendance);
+
+          return ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              // Navy header overlap with floating Live Clock Card
+              Stack(
+                children: [
+                  Container(
+                    height: 68,
+                    width: double.infinity,
+                    decoration: BoxDecoration(color: NK.headerBg),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: Card(
+                      elevation: NK.dark ? 0 : 1.5,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        side: BorderSide(color: NK.outline),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(time, style: mono(32, w: FontWeight.w700, c: NK.textPrimary)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'WIB',
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: NK.textSecondary),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              IdFmt.fullDate(_now),
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: NK.textSecondary),
+                            ),
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: NK.navyContainer,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _shiftLabel(),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: NK.dark ? NK.textPrimary : NK.navy,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Map Geofence Card
+                    Card(
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: NK.outline),
+                      ),
+                      child: Stack(
+                        children: [
+                          AspectRatio(
+                            aspectRatio: 1.78,
+                            child: CustomPaint(
+                              painter: _GeofencePainter(
+                                inside: inside,
+                                hasFix: _pos != null,
+                                label: _label,
+                                isDark: NK.dark,
+                              ),
+                              child: _loading
+                                  ? const Center(child: CircularProgressIndicator())
+                                  : _error != null
+                                      ? Center(
+                                          child: Container(
+                                            margin: const EdgeInsets.all(16),
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                            decoration: BoxDecoration(
+                                              color: NK.dangerBg.withValues(alpha: 0.92),
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              'Lokasi tidak tersedia: $_error',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(),
+                            ),
+                          ),
+                          if (_distance != null)
+                            Positioned(
+                              bottom: 10,
+                              left: 0,
+                              right: 0,
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: inside ? const Color(0xFF059669) : const Color(0xFFE11D48),
+                                    borderRadius: BorderRadius.circular(999),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.14),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Text(
+                                    inside
+                                        ? 'Dalam Radius · ${_distance!.round()} m'
+                                        : 'Di Luar Radius · ${_distance!.round()} m',
+                                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (_mockDetected) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: NK.dangerBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: NK.danger.withValues(alpha: 0.3)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.gpp_bad_outlined, size: 18, color: NK.danger),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Lokasi palsu (mock GPS) terdeteksi — absensi diblokir.',
+                                style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    // 2-Column Selfie & Coordinates row (exact mockup 5.2 layout)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Card(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: _selfie,
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Row(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: _photoB64 != null
+                                          ? Image.memory(
+                                              base64Decode(_photoB64!),
+                                              width: 44,
+                                              height: 44,
+                                              fit: BoxFit.cover,
+                                            )
+                                          : Container(
+                                              width: 44,
+                                              height: 44,
+                                              color: NK.surfaceMuted,
+                                              child: Icon(Icons.camera_alt_outlined, color: NK.navy, size: 22),
+                                            ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        _photoB64 != null ? 'Selfie\nTerverifikasi' : 'Ambil Foto\nSelfie',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          height: 1.25,
+                                          fontWeight: FontWeight.w600,
+                                          color: _photoB64 != null ? NK.success : NK.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Card(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: _locate,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: NK.navyContainer,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          _pos != null
+                                              ? '${_pos!.latitude.toStringAsFixed(4)}, ${_pos!.longitude.toStringAsFixed(4)}'
+                                              : 'Perbarui GPS',
+                                          style: mono(11, w: FontWeight.w600, c: NK.textPrimary),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Icon(Icons.refresh, size: 13, color: NK.navy),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    // Full-width Emerald Pill CTA
+                    FilledButton.icon(
+                      onPressed: _submit,
+                      icon: Icon(_photoB64 == null ? Icons.camera_front_outlined : Icons.check_circle_outline, size: 20),
+                      label: Text(
+                        _photoB64 == null
+                            ? (checkedIn ? 'Selfie & Check-Out' : 'Selfie & Check-In')
+                            : (checkedIn ? 'Check-Out Sekarang' : 'Check-In Sekarang'),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(52),
+                        shape: const StadiumBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    // Riwayat 3 Hari Terakhir card
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Riwayat 3 Hari Terakhir',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 10),
+                            if (recent.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                child: Text(
+                                  'Belum ada riwayat absensi.',
+                                  style: TextStyle(fontSize: 12, color: NK.textSecondary),
+                                ),
+                              )
+                            else
+                              for (var i = 0; i < recent.length; i++) ...[
+                                if (i > 0) const Divider(height: 18),
+                                _historyRow(recent[i]),
+                              ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _historyRow(_DaySummary d) {
+    final isLate = d.status.toLowerCase().contains('terlambat');
+    final badgeFg = isLate ? NK.warning : NK.success;
+    final badgeBg = isLate ? NK.warningBg : NK.successBg;
+    final badgeLabel = d.status.isNotEmpty ? d.status : (d.checkIn != null ? 'Tepat Waktu' : 'Check-out');
+    return Row(
+      children: [
+        SizedBox(
+          width: 78,
+          child: Text(
+            IdFmt.formatIsoDate(d.date),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: NK.textPrimary),
+          ),
+        ),
+        Expanded(
+          child: Row(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Check-in', style: TextStyle(fontSize: 10, color: NK.textSecondary)),
+                  Text(d.checkIn != null ? '${d.checkIn} WIB' : '—', style: mono(11, w: FontWeight.w600)),
+                ],
+              ),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Check-out', style: TextStyle(fontSize: 10, color: NK.textSecondary)),
+                  Text(d.checkOut != null ? '${d.checkOut} WIB' : '—', style: mono(11, w: FontWeight.w600)),
+                ],
+              ),
+            ],
+          ),
+        ),
+        StatusBadge(label: badgeLabel, fg: badgeFg, bg: badgeBg, pill: true),
+      ],
+    );
+  }
+}
+
+class _DaySummary {
+  final String date;
+  String? checkIn;
+  String? checkOut;
+  String status = '';
+  _DaySummary(this.date);
 }
 
 class _GeofencePainter extends CustomPainter {
   final bool inside;
   final bool hasFix;
-  _GeofencePainter({required this.inside, required this.hasFix});
+  final String label;
+  final bool isDark;
+
+  _GeofencePainter({
+    required this.inside,
+    required this.hasFix,
+    required this.label,
+    required this.isDark,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paintBg = Paint()..color = const Color(0xFFEEF3F9);
-    canvas.drawRect(Offset.zero & size, paintBg);
+    final bg = isDark ? const Color(0xFF132035) : const Color(0xFFEAF0F6);
+    final road = isDark ? const Color(0xFF213452) : const Color(0xFFFFFFFF);
+    final park = isDark ? const Color(0xFF182A44) : const Color(0xFFDEE7F2);
+    canvas.drawRect(Offset.zero & size, Paint()..color = bg);
 
-    final grid = Paint()
-      ..color = const Color(0xFFE2E8F0)
-      ..strokeWidth = 1;
-    for (double x = 0; x < size.width; x += 28) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-    }
-    for (double y = 0; y < size.height; y += 28) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
+    // Subtle city-block shapes
+    final blockPaint = Paint()..color = park;
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.04, size.height * 0.08, size.width * 0.2, size.height * 0.3), const Radius.circular(6)), blockPaint);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.72, size.height * 0.1, size.width * 0.24, size.height * 0.28), const Radius.circular(6)), blockPaint);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.06, size.height * 0.56, size.width * 0.26, size.height * 0.32), const Radius.circular(6)), blockPaint);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.68, size.height * 0.54, size.width * 0.26, size.height * 0.34), const Radius.circular(6)), blockPaint);
 
-    final center = Offset(size.width / 2, size.height / 2);
-    final r = size.height * 0.32;
-    canvas.drawCircle(center, r, Paint()..color = NK.navy.withValues(alpha: 0.10));
+    // Clean street lines
+    final roadPaint = Paint()
+      ..color = road
+      ..strokeWidth = 8
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(0, size.height * 0.44), Offset(size.width, size.height * 0.48), roadPaint);
+    canvas.drawLine(Offset(size.width * 0.34, 0), Offset(size.width * 0.26, size.height), roadPaint);
+    canvas.drawLine(Offset(size.width * 0.66, 0), Offset(size.width * 0.62, size.height), roadPaint);
+    final minorRoad = Paint()
+      ..color = road.withValues(alpha: 0.75)
+      ..strokeWidth = 4;
+    canvas.drawLine(Offset(0, size.height * 0.18), Offset(size.width, size.height * 0.26), minorRoad);
+    canvas.drawLine(Offset(size.width * 0.48, 0), Offset(size.width * 0.52, size.height), minorRoad);
+
+    // Geofence circle
+    final center = Offset(size.width * 0.5, size.height * 0.46);
+    final r = size.height * 0.34;
+    canvas.drawCircle(center, r, Paint()..color = const Color(0xFF2563EB).withValues(alpha: 0.14));
     canvas.drawCircle(
       center,
       r,
       Paint()
-        ..color = NK.navy
+        ..color = const Color(0xFF2563EB).withValues(alpha: 0.6)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
+        ..strokeWidth = 1.6,
     );
-    canvas.drawCircle(center, 4, Paint()..color = NK.navy);
+
+    // Red office pin
+    final pinCenter = center + const Offset(0, -18);
+    final pinPath = Path()
+      ..moveTo(center.dx, center.dy - 4)
+      ..quadraticBezierTo(pinCenter.dx - 11, pinCenter.dy + 4, pinCenter.dx - 9, pinCenter.dy)
+      ..arcToPoint(Offset(pinCenter.dx + 9, pinCenter.dy), radius: const Radius.circular(9))
+      ..quadraticBezierTo(pinCenter.dx + 11, pinCenter.dy + 4, center.dx, center.dy - 4)
+      ..close();
+    canvas.drawPath(pinPath, Paint()..color = const Color(0xFFE11D48));
+    canvas.drawCircle(pinCenter, 3.5, Paint()..color = Colors.white);
+
+    // Office label beside pin
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: isDark ? Colors.white : const Color(0xFF0F172A),
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: size.width * 0.4);
+    tp.paint(canvas, Offset(center.dx + 12, pinCenter.dy - 6));
+
+    // User location blue dot
     if (hasFix) {
-      final me = center + Offset(r * (inside ? 0.35 : 1.6), -r * 0.2);
-      canvas.drawCircle(me, 6, Paint()..color = inside ? NK.success : NK.danger);
-      canvas.drawCircle(me, 6, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 2);
+      final me = inside ? center + const Offset(0, 10) : center + Offset(r * 1.15, 6);
+      canvas.drawCircle(me, 10, Paint()..color = (inside ? const Color(0xFF2563EB) : const Color(0xFFE11D48)).withValues(alpha: 0.2));
+      canvas.drawCircle(me, 6, Paint()..color = inside ? const Color(0xFF2563EB) : const Color(0xFFE11D48));
+      canvas.drawCircle(
+        me,
+        6,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(_GeofencePainter old) => old.inside != inside || old.hasFix != hasFix;
+  bool shouldRepaint(_GeofencePainter old) =>
+      old.inside != inside || old.hasFix != hasFix || old.label != label || old.isDark != isDark;
 }

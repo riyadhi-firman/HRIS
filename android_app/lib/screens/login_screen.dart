@@ -24,11 +24,21 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _setupMode = false;
   String? _error;
   bool _bioAvailable = false;
+  bool? _serverOnline;
 
   @override
   void initState() {
     super.initState();
     _init();
+  }
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _pass.dispose();
+    _name.dispose();
+    _confirm.dispose();
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -40,10 +50,14 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() {
         _setupMode = needSetup;
         _bioAvailable = canBio && bio;
+        _serverOnline = true;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Tidak dapat terhubung ke server: $e');
+      setState(() {
+        _serverOnline = false;
+        _error = 'Tidak dapat terhubung ke server: $e';
+      });
     }
   }
 
@@ -80,7 +94,11 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       setState(() => _busy = true);
       try {
-        await Api.setup(_email.text.trim(), _pass.text, _name.text.trim().isEmpty ? 'Administrator' : _name.text.trim());
+        await Api.setup(
+          _email.text.trim(),
+          _pass.text,
+          _name.text.trim().isEmpty ? 'Administrator' : _name.text.trim(),
+        );
         await _doLogin(_email.text.trim(), _pass.text);
       } catch (e) {
         setState(() => _error = e.toString());
@@ -116,96 +134,175 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final host = Uri.tryParse(Api.baseUrl)?.host ?? 'office.mmd.net.id';
+    final statusColor = _serverOnline == null
+        ? NK.textSecondary
+        : (_serverOnline! ? NK.success : NK.danger);
+    final statusBg = _serverOnline == null
+        ? NK.surfaceMuted
+        : (_serverOnline! ? NK.successBg : NK.dangerBg);
+    final statusText = _serverOnline == null
+        ? 'Memeriksa server · $host'
+        : (_serverOnline! ? 'Terhubung · $host' : 'Offline · $host');
+
     return Scaffold(
       backgroundColor: NK.surface,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(color: NK.navy, borderRadius: BorderRadius.circular(18)),
-                    child: const Icon(Icons.wifi_tethering, color: Colors.white, size: 32),
-                  ),
-                ),
+                const Center(child: NetKerjaLogo(size: 72)),
                 const SizedBox(height: 16),
-                Center(child: Text('NetKerja', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: NK.navy))),
                 Center(
                   child: Text(
-                    _setupMode ? 'Buat Akun Admin Pertama' : 'Masuk ke NetKerja',
-                    style: TextStyle(fontSize: 13, color: NK.textSecondary),
-                  ),
-                ),
-                const SizedBox(height: 28),
-                if (_error != null)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: NK.dangerBg, borderRadius: BorderRadius.circular(10), border: Border.all(color: NK.danger.withValues(alpha: 0.3))),
-                    child: Text(_error!, style: TextStyle(fontSize: 12, color: NK.danger)),
-                  ),
-                if (_setupMode)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: TextField(
-                      controller: _name,
-                      decoration: const InputDecoration(labelText: 'Nama Lengkap Admin', prefixIcon: Icon(Icons.badge_outlined)),
-                    ),
-                  ),
-                TextField(
-                  controller: _email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Username', prefixIcon: Icon(Icons.person_outline)),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _pass,
-                  obscureText: _obscure,
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(
-                      icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                      onPressed: () => setState(() => _obscure = !_obscure),
+                    'NetKerja',
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: NK.textPrimary,
+                      letterSpacing: -0.5,
                     ),
                   ),
                 ),
-                if (_setupMode) ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _confirm,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Konfirmasi Password', prefixIcon: Icon(Icons.lock_outline)),
-                  ),
-                ],
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: _busy ? null : _submit,
-                  child: _busy
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : Text(_setupMode ? 'Buat Akun Admin & Masuk' : 'Masuk'),
-                ),
-                if (!_setupMode && _bioAvailable) ...[
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _biometricLogin,
-                    icon: const Icon(Icons.fingerprint),
-                    label: const Text('Masuk dengan Sidik Jari / Wajah'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 4),
                 Center(
-                  child: Text('Server: office.mmd.net.id', style: TextStyle(fontSize: 11, color: NK.textSecondary)),
+                  child: Text(
+                    _setupMode ? 'Buat Akun Admin Pertama' : 'HRIS & Operasional ISP',
+                    style: TextStyle(fontSize: 13, color: NK.textSecondary, fontWeight: FontWeight.w500),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_error != null)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 14),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: NK.dangerBg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: NK.danger.withValues(alpha: 0.25)),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.error_outline, size: 16, color: NK.danger),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(_error!, style: TextStyle(fontSize: 12, color: NK.danger)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (_setupMode)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: TextField(
+                              controller: _name,
+                              decoration: const InputDecoration(
+                                labelText: 'Nama Lengkap Admin',
+                                prefixIcon: Icon(Icons.badge_outlined),
+                              ),
+                            ),
+                          ),
+                        TextField(
+                          controller: _email,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Username / Email',
+                            prefixIcon: Icon(Icons.person_outline),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _pass,
+                          obscureText: _obscure,
+                          textInputAction: _setupMode ? TextInputAction.next : TextInputAction.done,
+                          onSubmitted: (_) {
+                            if (!_setupMode && !_busy) _submit();
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Password',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                              onPressed: () => setState(() => _obscure = !_obscure),
+                            ),
+                          ),
+                        ),
+                        if (_setupMode) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _confirm,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Konfirmasi Password',
+                              prefixIcon: Icon(Icons.lock_outline),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          onPressed: _busy ? null : _submit,
+                          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                          child: _busy
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : Text(_setupMode ? 'Buat Akun Admin & Masuk' : 'Masuk'),
+                        ),
+                        if (!_setupMode && _bioAvailable) ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _biometricLogin,
+                            icon: const Icon(Icons.fingerprint),
+                            label: const Text('Masuk dengan Sidik Jari / Wajah'),
+                            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: _init,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: statusColor.withValues(alpha: 0.25)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            statusText,
+                            style: mono(11, w: FontWeight.w600, c: statusColor),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),

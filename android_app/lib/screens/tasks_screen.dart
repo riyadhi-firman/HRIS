@@ -20,7 +20,16 @@ class TasksScreen extends StatefulWidget {
 class _TasksScreenState extends State<TasksScreen> {
   String _filter = 'Semua';
   String _query = '';
-  static const _filters = ['Semua', 'Belum Mulai', 'Berjalan', 'Menunggu Review', 'Selesai', 'Ditunda'];
+  bool _showSearch = false;
+  static const _filters = ['Semua', 'Berjalan', 'Review', 'Selesai', 'Ditunda'];
+
+  bool _matchesFilter(Map<String, dynamic> t, String f) {
+    if (f == 'Semua') return true;
+    final st = (t['status'] ?? '').toString();
+    if (f == 'Review') return st == 'Menunggu Review' || st == 'Review';
+    if (f == 'Ditunda') return st == 'Ditunda' || st == 'Belum Mulai';
+    return st == f;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,65 +39,96 @@ class _TasksScreenState extends State<TasksScreen> {
         final all = Repo.I.tasks;
         final q = _query.trim().toLowerCase();
         final items = all.where((t) {
-          final st = (t['status'] ?? '').toString();
-          if (_filter != 'Semua') {
-            if (_filter == 'Menunggu Review') {
-              if (st != 'Menunggu Review' && st != 'Review') return false;
-            } else if (st != _filter) {
-              return false;
-            }
-          }
+          if (!_matchesFilter(t, _filter)) return false;
           if (q.isEmpty) return true;
           return t.values.any((v) => v != null && v.toString().toLowerCase().contains(q));
         }).toList();
+
         return Scaffold(
           backgroundColor: NK.surface,
           appBar: AppBar(
-            title: const Text('Tugas'),
+            title: const Text('Jadwal & Tugas Lapangan'),
             actions: [
-              IconButton(icon: const Icon(Icons.map_outlined), tooltip: 'Peta Operasional', onPressed: () {}),
+              IconButton(
+                icon: Icon(_showSearch ? Icons.close : Icons.search_rounded),
+                tooltip: 'Cari Tugas',
+                onPressed: () {
+                  setState(() {
+                    _showSearch = !_showSearch;
+                    if (!_showSearch) _query = '';
+                  });
+                },
+              ),
+              IconButton(
+                icon: const Icon(Icons.map_outlined),
+                tooltip: 'Peta Operasional',
+                onPressed: () => _showOpsMap(context, all),
+              ),
             ],
           ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed: () async {
               final code = await Navigator.of(context).push<String>(
-                MaterialPageRoute<String>(builder: (_) => const _ScanPage()),
+                MaterialPageRoute<String>(builder: (_) => const ScanQrPage()),
               );
               if (code != null && code.isNotEmpty && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('SN $code dipindai · pilih SPK untuk menautkan')));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('SN $code dipindai · buka SPK untuk menautkan')),
+                );
               }
             },
             backgroundColor: NK.navy,
             foregroundColor: Colors.white,
-            icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('Scan Alat'),
+            elevation: 3,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+            label: const Text('Scan Alat', style: TextStyle(fontWeight: FontWeight.w700)),
           ),
           body: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: TextField(
-                  onChanged: (v) => setState(() => _query = v),
-                  decoration: const InputDecoration(
-                    hintText: 'Cari tugas, pelanggan, lokasi...',
-                    prefixIcon: Icon(Icons.search),
-                    isDense: true,
+              if (_showSearch)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: TextField(
+                    autofocus: true,
+                    onChanged: (v) => setState(() => _query = v),
+                    decoration: const InputDecoration(
+                      hintText: 'Cari tugas, pelanggan, lokasi...',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
+                    ),
                   ),
                 ),
-              ),
               SizedBox(
-                height: 56,
+                height: 54,
                 child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   scrollDirection: Axis.horizontal,
                   itemCount: _filters.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
                   itemBuilder: (_, i) {
                     final f = _filters[i];
-                    return ChoiceChip(
-                      label: Text(f),
-                      selected: _filter == f,
-                      onSelected: (_) => setState(() => _filter = f),
+                    final count = all.where((t) => _matchesFilter(t, f)).length;
+                    final selected = _filter == f;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => setState(() => _filter = f),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: selected ? NK.navy : NK.surfaceContainer,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: selected ? NK.navy : NK.outline),
+                        ),
+                        child: Text(
+                          '$f ($count)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? Colors.white : NK.textPrimary,
+                          ),
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -99,8 +139,12 @@ class _TasksScreenState extends State<TasksScreen> {
                   child: items.isEmpty
                       ? ListView(
                           children: [
-                            const SizedBox(height: 120),
-                            Center(child: Text('Belum ada tugas.', style: TextStyle(fontSize: 13, color: NK.textSecondary))),
+                            const SizedBox(height: 110),
+                            Icon(Icons.assignment_outlined, size: 48, color: NK.textSecondary.withValues(alpha: 0.5)),
+                            const SizedBox(height: 12),
+                            Center(
+                              child: Text('Belum ada tugas pada filter ini.', style: TextStyle(fontSize: 13, color: NK.textSecondary)),
+                            ),
                           ],
                         )
                       : ListView.separated(
@@ -118,74 +162,193 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
+  void _showOpsMap(BuildContext context, List<Map<String, dynamic>> tasks) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: NK.surfaceContainer,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.65,
+        maxChildSize: 0.9,
+        expand: false,
+        builder: (_, ctrl) => Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(width: 36, height: 4, decoration: BoxDecoration(color: NK.outline, borderRadius: BorderRadius.circular(2))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(child: Text('Peta Lokasi Tugas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
+                ],
+              ),
+            ),
+            const Divider(),
+            Expanded(
+              child: tasks.isEmpty
+                  ? Center(child: Text('Belum ada titik tugas aktif.', style: TextStyle(fontSize: 13, color: NK.textSecondary)))
+                  : ListView.separated(
+                      controller: ctrl,
+                      padding: const EdgeInsets.all(16),
+                      itemCount: tasks.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (_, i) {
+                        final t = tasks[i];
+                        final loc = (t['location'] ?? t['address'] ?? t['customerName'] ?? 'Lokasi belum diatur').toString();
+                        final st = (t['status'] ?? 'Berjalan').toString();
+                        return Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: NK.navyContainer,
+                              child: Icon(Icons.place_rounded, color: NK.navy, size: 20),
+                            ),
+                            title: Text((t['title'] ?? '-').toString(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                            subtitle: Text(loc, style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+                            trailing: StatusBadge(label: st, fg: NK.info, bg: NK.infoBg, pill: true),
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _openTaskSheet(context, t);
+                            },
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _taskCard(Map<String, dynamic> t) {
     final status = (t['status'] ?? 'Berjalan').toString();
-    final (fg, bg) = switch (status) {
-      'Berjalan' => (NK.info, NK.infoBg),
-      'Menunggu Review' || 'Review' => (NK.warning, NK.warningBg),
-      'Ditunda' || 'Belum Mulai' => (NK.textSecondary, NK.navyContainer),
-      _ => (NK.success, NK.successBg),
+    final (badgeBg, badgeFg) = switch (status) {
+      'Berjalan' => (const Color(0xFF2563EB), Colors.white),
+      'Menunggu Review' || 'Review' => (const Color(0xFFD97706), Colors.white),
+      'Selesai' => (const Color(0xFF059669), Colors.white),
+      _ => (NK.navyContainer, NK.textSecondary),
     };
-    final progress = (t['progress'] as num?)?.toDouble() ?? 0.0;
+    final isReview = status == 'Menunggu Review' || status == 'Review';
+    final isDone = status == 'Selesai';
+    final checklist = (t['checklist'] as List?) ?? const [];
+    final checkedCount = checklist.whereType<Map>().where((m) => m['done'] == true).length;
+    final progress = checklist.isNotEmpty
+        ? checkedCount / checklist.length
+        : ((t['progress'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
     final photos = (t['evidencePhotos'] as List?)?.length ?? 0;
+    final serials = (t['usedSerialNumbers'] as List?)?.length ?? 0;
     final hasSig = ((t['customerSignatureDataUrl'] ?? '') as String).isNotEmpty;
+
+    final subtitleParts = <String>[
+      if ((t['location'] ?? '').toString().isNotEmpty) t['location'].toString(),
+      if ((t['customerName'] ?? '').toString().isNotEmpty) t['customerName'].toString(),
+      if ((t['scheduledTime'] ?? '').toString().isNotEmpty) '${t['scheduledTime']} WIB',
+    ];
+    final subtitle = isDone && hasSig
+        ? 'BAST Digital Terkirim'
+        : (subtitleParts.isEmpty ? 'SPK ${t['id'] ?? '-'}' : subtitleParts.join(' · '));
+
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                StatusBadge(label: status, fg: fg, bg: bg),
-                const Spacer(),
-                Text((t['customerName'] ?? '-').toString(), style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _openTaskSheet(context, t),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              StatusBadge(label: status, fg: badgeFg, bg: badgeBg, pill: true),
+              const SizedBox(height: 10),
+              Text(
+                (t['title'] ?? '-').toString(),
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: -0.1),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                style: TextStyle(fontSize: 12, color: NK.textSecondary),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (!isDone) ...[
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 6,
+                    backgroundColor: NK.surfaceMuted,
+                    valueColor: AlwaysStoppedAnimation(NK.navy),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  checklist.isNotEmpty
+                      ? 'Checklist $checkedCount/${checklist.length}'
+                      : 'Progres ${(progress * 100).round()}%',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: NK.textPrimary),
+                ),
               ],
-            ),
-            const SizedBox(height: 8),
-            Text((t['title'] ?? '-').toString(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-            if (photos > 0 || hasSig) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  if (photos > 0) StatusBadge(label: '$photos foto', fg: NK.teal, bg: NK.tealBg),
-                  if (hasSig) StatusBadge(label: 'TTD ada', fg: NK.success, bg: NK.successBg),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (!isReview) ...[
+                          _metaChip(Icons.camera_alt_outlined, photos > 0 ? 'Foto ($photos)' : 'Foto',
+                              onTap: () => _openTaskSheet(context, t)),
+                          _metaChip(Icons.inventory_2_outlined, serials > 0 ? 'Material ($serials)' : 'Material',
+                              onTap: () => _openTaskSheet(context, t)),
+                          _metaChip(Icons.description_outlined, 'SPK', onTap: () => _generatePdf(t, 'SPK')),
+                        ],
+                        if (isReview && hasSig)
+                          _metaChip(Icons.verified_outlined, 'TTD Ada', onTap: () => _openTaskSheet(context, t)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () => _openTaskSheet(context, t),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      side: BorderSide(color: NK.navy),
+                      foregroundColor: NK.navy,
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    child: Text(isReview ? 'Tanda Tangan BAST' : (isDone ? 'Detail' : 'Buka SPK')),
+                  ),
                 ],
               ),
             ],
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress.clamp(0.0, 1.0),
-                minHeight: 6,
-                backgroundColor: NK.outline,
-                valueColor: AlwaysStoppedAnimation(fg),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => _openTaskSheet(context, t),
-                    icon: const Icon(Icons.description_outlined, size: 18),
-                    label: const Text('Buka SPK'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: () => _generatePdf(t, 'SPK'),
-                  icon: const Icon(Icons.share_outlined, size: 18),
-                  label: const Text('PDF'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(48, 48),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-              ],
-            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metaChip(IconData icon, String label, {VoidCallback? onTap}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: NK.navyContainer,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12, color: NK.textPrimary),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: NK.textPrimary)),
           ],
         ),
       ),
@@ -205,7 +368,7 @@ class _TasksScreenState extends State<TasksScreen> {
   Future<void> _openTaskSheet(BuildContext context, Map<String, dynamic> t) async {
     var newStatus = (t['status'] ?? 'Berjalan').toString();
     var newProgress = (t['progress'] as num?)?.toDouble() ?? 0.0;
-    var newTitle = (t['title'] ?? '').toString();
+    final newTitle = (t['title'] ?? '').toString();
     final photos = List<Map<String, dynamic>>.from(
       ((t['evidencePhotos'] as List?) ?? const []).whereType<Map>().map((m) => m.cast<String, dynamic>()),
     );
@@ -217,6 +380,28 @@ class _TasksScreenState extends State<TasksScreen> {
     final serials = List<Map<String, dynamic>>.from(
       ((t['usedSerialNumbers'] as List?) ?? const []).whereType<Map>().map((m) => m.cast<String, dynamic>()),
     );
+
+    Map<String, dynamic> buildDraft() {
+      final updated = Map<String, dynamic>.from(t)
+        ..['title'] = newTitle
+        ..['status'] = newStatus
+        ..['progress'] = newProgress
+        ..['evidencePhotos'] = photos
+        ..['checklist'] = checklist
+        ..['usedSerialNumbers'] = serials;
+      if (techSig.isNotEmpty) {
+        updated['techSignatureDataUrl'] = techSig;
+      } else {
+        updated.remove('techSignatureDataUrl');
+      }
+      if (custSig.isNotEmpty) {
+        updated['customerSignatureDataUrl'] = custSig;
+        updated['signedAt'] = t['signedAt'] ?? DateTime.now().toIso8601String();
+      } else {
+        updated.remove('customerSignatureDataUrl');
+      }
+      return updated;
+    }
 
     await showModalBottomSheet<void>(
       context: context,
@@ -233,8 +418,16 @@ class _TasksScreenState extends State<TasksScreen> {
             expand: false,
             builder: (_, scrollCtrl) => ListView(
               controller: scrollCtrl,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(color: NK.outline, borderRadius: BorderRadius.circular(2)),
+                  ),
+                ),
                 Row(
                   children: [
                     Expanded(child: Text(newTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
@@ -285,11 +478,15 @@ class _TasksScreenState extends State<TasksScreen> {
                           ),
                         );
                         if (label != null && label.isNotEmpty) {
-                          setSt(() => checklist.add({
-                                'id': 'ck_${DateTime.now().microsecondsSinceEpoch}',
-                                'label': label,
-                                'done': false,
-                              }));
+                          setSt(() {
+                            checklist.add({
+                              'id': 'ck_${DateTime.now().microsecondsSinceEpoch}',
+                              'label': label,
+                              'done': false,
+                            });
+                            final done = checklist.where((m) => m['done'] == true).length;
+                            newProgress = done / checklist.length;
+                          });
                         }
                       },
                       icon: const Icon(Icons.add, size: 16),
@@ -307,10 +504,20 @@ class _TasksScreenState extends State<TasksScreen> {
                       controlAffinity: ListTileControlAffinity.leading,
                       value: checklist[i]['done'] == true,
                       title: Text((checklist[i]['label'] ?? '').toString(), style: const TextStyle(fontSize: 13)),
-                      onChanged: (v) => setSt(() => checklist[i]['done'] = v ?? false),
+                      onChanged: (v) => setSt(() {
+                        checklist[i]['done'] = v ?? false;
+                        final done = checklist.where((m) => m['done'] == true).length;
+                        newProgress = done / checklist.length;
+                      }),
                       secondary: IconButton(
                         icon: const Icon(Icons.close, size: 16),
-                        onPressed: () => setSt(() => checklist.removeAt(i)),
+                        onPressed: () => setSt(() {
+                          checklist.removeAt(i);
+                          if (checklist.isNotEmpty) {
+                            final done = checklist.where((m) => m['done'] == true).length;
+                            newProgress = done / checklist.length;
+                          }
+                        }),
                       ),
                     ),
                 const SizedBox(height: 12),
@@ -321,7 +528,7 @@ class _TasksScreenState extends State<TasksScreen> {
                     TextButton.icon(
                       onPressed: () async {
                         final code = await Navigator.of(ctx).push<String>(
-                          MaterialPageRoute<String>(builder: (_) => const _ScanPage()),
+                          MaterialPageRoute<String>(builder: (_) => const ScanQrPage()),
                         );
                         if (code != null && code.isNotEmpty) {
                           setSt(() => serials.add({
@@ -396,7 +603,6 @@ class _TasksScreenState extends State<TasksScreen> {
                     InkWell(
                       onTap: () async {
                         final picker = ImagePicker();
-                        // Kompres agresif: maks 900px, JPEG 65% (target < 150 KB).
                         final x = await picker.pickImage(source: ImageSource.camera, maxWidth: 900, imageQuality: 65);
                         if (x == null) return;
                         final bytes = await x.readAsBytes();
@@ -404,16 +610,13 @@ class _TasksScreenState extends State<TasksScreen> {
                         String? remotePath;
                         try {
                           remotePath = await Api.uploadImage(dataUrl, name: 'bukti-tugas');
-                        } catch (_) {
-                          // offline: simpan base64 lokal, diunggah saat sync berikutnya
-                        }
+                        } catch (_) {}
                         setSt(() {
                           photos.add({
                             'id': 'ph_${DateTime.now().microsecondsSinceEpoch}',
                             'label': 'Proses',
                             'caption': '',
                             if (remotePath != null) 'path': remotePath,
-                            // dataUrl hanya disimpan bila belum terunggah (hemat ukuran dokumen)
                             if (remotePath == null) 'dataUrl': dataUrl,
                             'timestamp': DateTime.now().toIso8601String(),
                           });
@@ -473,19 +676,7 @@ class _TasksScreenState extends State<TasksScreen> {
                   width: double.infinity,
                   child: FilledButton.icon(
                     onPressed: () async {
-                      final updated = Map<String, dynamic>.from(t)
-                        ..['title'] = newTitle
-                        ..['status'] = newStatus
-                        ..['progress'] = newProgress
-                        ..['evidencePhotos'] = photos
-                        ..['checklist'] = checklist
-                        ..['usedSerialNumbers'] = serials;
-                      if (techSig.isNotEmpty) updated['techSignatureDataUrl'] = techSig;
-                      if (custSig.isNotEmpty) {
-                        updated['customerSignatureDataUrl'] = custSig;
-                        updated['signedAt'] = DateTime.now().toIso8601String();
-                      }
-                      await Repo.I.saveTask(updated);
+                      await Repo.I.saveTask(buildDraft());
                       if (ctx.mounted) Navigator.of(ctx).pop();
                     },
                     icon: const Icon(Icons.save_outlined),
@@ -497,25 +688,23 @@ class _TasksScreenState extends State<TasksScreen> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => _generatePdf(t, 'SPK'),
+                        onPressed: () => _generatePdf(buildDraft(), 'SPK'),
                         icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
                         label: const Text('PDF SPK'),
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => _generatePdf(t, 'BAST'),
+                        onPressed: () => _generatePdf(buildDraft(), 'BAST'),
                         icon: const Icon(Icons.description_outlined, size: 18),
                         label: const Text('PDF BAST'),
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                Text('Tersimpan sebagai ${t['status'] ?? '-'} · pending sync ${SyncQueue.pendingCount}',
+                Text('Status saat ini: $newStatus · pending sync ${SyncQueue.pendingCount}',
                     style: TextStyle(fontSize: 11, color: NK.textSecondary)),
               ],
             ),
@@ -532,7 +721,7 @@ class _TasksScreenState extends State<TasksScreen> {
       child: Container(
         height: 92,
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: NK.surfaceContainer,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: NK.outline),
         ),
@@ -575,14 +764,14 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 }
 
-class _ScanPage extends StatefulWidget {
-  const _ScanPage();
+class ScanQrPage extends StatefulWidget {
+  const ScanQrPage({super.key});
 
   @override
-  State<_ScanPage> createState() => _ScanPageState();
+  State<ScanQrPage> createState() => _ScanQrPageState();
 }
 
-class _ScanPageState extends State<_ScanPage> {
+class _ScanQrPageState extends State<ScanQrPage> {
   bool _torch = false;
   String? _code;
   final _manual = TextEditingController();
@@ -615,23 +804,40 @@ class _ScanPageState extends State<_ScanPage> {
                     }
                   },
                 ),
+                // Viewfinder focus overlay matching PRD 5.6
+                if (_code == null)
+                  Center(
+                    child: Container(
+                      width: 230,
+                      height: 230,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 2.5),
+                      ),
+                    ),
+                  ),
                 if (_code != null)
                   Container(
                     color: Colors.black54,
                     alignment: Alignment.center,
                     child: Card(
-                      margin: const EdgeInsets.all(32),
+                      margin: const EdgeInsets.all(28),
                       child: Padding(
                         padding: const EdgeInsets.all(20),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.inventory_2_outlined, color: NK.navy, size: 40),
-                            const SizedBox(height: 10),
-                            const Text('Hasil Scan', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(color: NK.navyContainer, shape: BoxShape.circle),
+                              child: Icon(Icons.inventory_2_outlined, color: NK.navy, size: 28),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text('Hasil Scan Serial Number', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                             const SizedBox(height: 6),
                             Text(_code!, style: mono(16, c: NK.navy), textAlign: TextAlign.center),
-                            const SizedBox(height: 14),
+                            const SizedBox(height: 16),
                             Row(
                               children: [
                                 Expanded(
@@ -643,7 +849,6 @@ class _ScanPageState extends State<_ScanPage> {
                                 const SizedBox(width: 8),
                                 OutlinedButton(
                                   onPressed: () => setState(() => _code = null),
-                                  style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                                   child: const Text('Scan lagi'),
                                 ),
                               ],
@@ -656,7 +861,8 @@ class _ScanPageState extends State<_ScanPage> {
               ],
             ),
           ),
-          Padding(
+          Container(
+            color: NK.surfaceContainer,
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
@@ -682,7 +888,6 @@ class _ScanPageState extends State<_ScanPage> {
                       },
                       icon: Icon(_torch ? Icons.flashlight_on_outlined : Icons.flashlight_off_outlined),
                       label: Text(_torch ? 'Senter Aktif' : 'Senter'),
-                      style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                     ),
                   ],
                 ),
