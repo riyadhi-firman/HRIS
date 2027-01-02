@@ -10,6 +10,7 @@ import '../core/id_fmt.dart';
 import '../core/repo.dart';
 import '../core/sync.dart';
 import '../core/theme.dart';
+import 'attendance_correction_page.dart';
 import 'selfie_camera_page.dart';
 
 class AttendanceScreen extends StatefulWidget {
@@ -620,6 +621,13 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       appBar: AppBar(
         title: const Text('Absensi GPS & Selfie'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_calendar_outlined),
+            tooltip: 'Koreksi Absensi',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const AttendanceCorrectionPage()),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.history_rounded),
             tooltip: 'Riwayat Lengkap',

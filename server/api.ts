@@ -220,6 +220,7 @@ const COLLECTION_ALIAS: Record<string, string> = {
   customers: 'customersCatalog',
   inventory_items: 'toolsMaterialsCatalog',
   shift_schedules: 'schedules',
+  attendance_corrections: 'attendanceCorrections',
   // ponytail: web memecah penjualan jadi 4 koleksi; Android pakai satu. Map ke BoQ.
   sales_projects: 'boqRecords',
   accounting_accounts: 'accountingAccounts',
