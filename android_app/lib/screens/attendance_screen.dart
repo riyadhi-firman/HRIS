@@ -25,6 +25,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   bool _loading = false;
   bool _mockDetected = false;
   String? _photoB64;
+  bool _selfiePromptOpen = false;
+  bool _autoSelfieTried = false;
 
   // Default kantor; ditimpa config server (set_geofence) bila ada.
   double _lat = -6.2400;
@@ -100,6 +102,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         _mockDetected = p.isMocked;
         _loading = false;
       });
+      // GPS valid (dalam radius, bukan mock) -> otomatis buka kamera selfie sekali.
+      if (!p.isMocked && d <= _radius && _photoB64 == null && !_autoSelfieTried) {
+        _autoSelfieTried = true;
+        await _selfie(auto: true);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -109,27 +116,47 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
-  Future<void> _selfie() async {
+  bool get _gpsValid => _pos != null && !_mockDetected && _distance != null && _distance! <= _radius;
+  bool get _canSubmit => _gpsValid && _photoB64 != null;
+
+  Future<void> _selfie({bool auto = false}) async {
+    if (_selfiePromptOpen) return;
     if (_mockDetected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Absensi ditolak: lokasi palsu (mock GPS) terdeteksi.')),
-      );
+      if (!auto) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Absensi ditolak: lokasi palsu (mock GPS) terdeteksi.')),
+        );
+      }
       return;
     }
-    final picker = ImagePicker();
-    final x = await picker.pickImage(
-      source: ImageSource.camera,
-      preferredCameraDevice: CameraDevice.front,
-      maxWidth: 480,
-      imageQuality: 72,
-    );
-    if (x == null) return;
-    final bytes = await x.readAsBytes();
-    if (!mounted) return;
-    setState(() => _photoB64 = base64Encode(bytes));
+    if (!_gpsValid) {
+      if (!auto) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('GPS belum valid (di luar radius / belum terdeteksi).')),
+        );
+      }
+      return;
+    }
+    _selfiePromptOpen = true;
+    try {
+      final picker = ImagePicker();
+      final x = await picker.pickImage(
+        source: ImageSource.camera,
+        preferredCameraDevice: CameraDevice.front,
+        maxWidth: 480,
+        imageQuality: 72,
+      );
+      if (x == null) return;
+      final bytes = await x.readAsBytes();
+      if (!mounted) return;
+      setState(() => _photoB64 = base64Encode(bytes));
+    } finally {
+      _selfiePromptOpen = false;
+    }
   }
 
   Future<void> _submit() async {
+    if (!_canSubmit) return;
     if (_mockDetected) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Absensi ditolak: lokasi palsu (mock GPS) terdeteksi.')),
@@ -162,7 +189,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     await Repo.I.checkInOut(payload);
     HapticFeedback.mediumImpact();
     if (!mounted) return;
-    setState(() => _photoB64 = null);
+    setState(() {
+      _photoB64 = null;
+      _autoSelfieTried = false;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -577,9 +607,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    // Full-width Emerald Pill CTA
+                    // Full-width Emerald Pill CTA — nonaktif bila GPS/selfie belum valid
                     FilledButton.icon(
-                      onPressed: _submit,
+                      onPressed: _canSubmit ? _submit : null,
                       icon: Icon(_photoB64 == null ? Icons.camera_front_outlined : Icons.check_circle_outline, size: 20),
                       label: Text(
                         _photoB64 == null
@@ -590,10 +620,26 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF059669),
                         foregroundColor: Colors.white,
+                        disabledBackgroundColor: NK.outline,
+                        disabledForegroundColor: NK.textSecondary,
                         minimumSize: const Size.fromHeight(52),
                         shape: const StadiumBorder(),
                       ),
                     ),
+                    if (!_canSubmit) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _mockDetected
+                            ? 'Tombol absen nonaktif: lokasi palsu (mock GPS) terdeteksi.'
+                            : _pos == null
+                                ? 'Tombol absen nonaktif: menunggu deteksi GPS.'
+                                : !inside
+                                    ? 'Tombol absen nonaktif: Anda di luar radius kantor (${_distance!.round()} m).'
+                                    : 'Tombol absen nonaktif: selfie belum diambil.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600),
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     // Riwayat 3 Hari Terakhir card
                     Card(
