@@ -117,7 +117,7 @@ class HomeScreen extends StatelessWidget {
 
   Widget _header(BuildContext context, int openTickets, int p1, List<String> announcements) {
     final name = (Api.displayName ?? 'Pengguna').trim();
-    final role = (Api.role ?? 'Karyawan').trim();
+    final role = Api.rolesLabel.trim();
     return Container(
       padding: EdgeInsets.only(
         top: MediaQuery.of(context).padding.top + 16,
@@ -156,6 +156,8 @@ class HomeScreen extends StatelessWidget {
                   ),
                   child: Text(
                     role,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                 ),

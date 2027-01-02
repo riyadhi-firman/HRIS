@@ -26,6 +26,7 @@ import {
   ACTION_LABELS,
   countAccessiblePages,
   countAccessiblePagesForRoles,
+  getEmployeeRoles,
   getPrimaryRole,
   getUserRoles,
   hasPermission,
@@ -54,7 +55,7 @@ interface RbacViewProps {
   ) => void;
   onSetRowPermissions: (role: UserRole, page: NavPage, enabled: boolean) => void;
   onRestoreDefaults: () => void;
-  onChangeEmployeeRole: (employeeId: string, role: UserRole) => void;
+  onChangeEmployeeRole: (employeeId: string, role: UserRole, roles?: UserRole[]) => void;
   onCreateAccount: (payload: {
     username: string;
     displayName: string;
@@ -214,7 +215,7 @@ export const RbacView: React.FC<RbacViewProps> = ({
     const emp = empMap.get(empId);
     if (!emp || editingAccount) return;
     setAccDisplayName(emp.name);
-    setAccRoles([emp.appRole ?? 'Karyawan']);
+    setAccRoles(getEmployeeRoles(emp));
     setAccUsername(suggestUsernameFromEmployee(emp));
     setAccStatus(emp.status === 'Aktif' ? 'Aktif' : 'Nonaktif');
     setAccError('');
@@ -254,7 +255,7 @@ export const RbacView: React.FC<RbacViewProps> = ({
     if (preselectEmployee) {
       setAccEmployeeId(preselectEmployee.id);
       setAccDisplayName(preselectEmployee.name);
-      setAccRoles([preselectEmployee.appRole ?? 'Karyawan']);
+      setAccRoles(getEmployeeRoles(preselectEmployee));
       setAccUsername(suggestUsernameFromEmployee(preselectEmployee));
       setAccStatus(preselectEmployee.status === 'Aktif' ? 'Aktif' : 'Nonaktif');
     } else {
@@ -364,8 +365,9 @@ export const RbacView: React.FC<RbacViewProps> = ({
   const roleCounts = useMemo(() => {
     const counts: Record<UserRole, number> = { Admin: 0, Supervisor: 0, Finance: 0, Karyawan: 0 };
     employees.forEach((e) => {
-      const r: UserRole = e.appRole ?? 'Karyawan';
-      counts[r] += 1;
+      for (const r of getEmployeeRoles(e)) {
+        counts[r] += 1;
+      }
     });
     return counts;
   }, [employees]);
@@ -374,8 +376,8 @@ export const RbacView: React.FC<RbacViewProps> = ({
     const q = search.trim().toLowerCase();
     return employees
       .filter((e) => {
-        const r: UserRole = e.appRole ?? 'Karyawan';
-        if (roleFilter !== 'all' && r !== roleFilter) return false;
+        const empRoles = getEmployeeRoles(e);
+        if (roleFilter !== 'all' && !empRoles.includes(roleFilter)) return false;
         if (divFilter !== 'all' && e.divisionId !== divFilter) return false;
         if (!q) return true;
         return (
@@ -895,8 +897,8 @@ export const RbacView: React.FC<RbacViewProps> = ({
                     <th className="border-b border-slate-200 px-3 py-2.5">Karyawan</th>
                     <th className="border-b border-slate-200 px-3 py-2.5">Divisi / Jabatan</th>
                     <th className="w-24 border-b border-slate-200 px-3 py-2.5 text-center">Status</th>
-                    <th className="w-40 border-b border-slate-200 px-3 py-2.5">Peran RBAC</th>
-                    <th className="w-52 border-b border-slate-200 px-3 py-2.5 text-center">
+                    <th className="w-72 border-b border-slate-200 px-3 py-2.5">Peran RBAC (bisa &gt;1)</th>
+                    <th className="w-40 border-b border-slate-200 px-3 py-2.5 text-center">
                       Akun
                     </th>
                   </tr>
@@ -910,8 +912,17 @@ export const RbacView: React.FC<RbacViewProps> = ({
                     </tr>
                   ) : (
                     filteredEmployees.map((emp, idx) => {
-                      const assignedRole: UserRole = emp.appRole ?? 'Karyawan';
+                      const assignedRoles = getEmployeeRoles(emp);
                       const linkedAcc = accountByEmployeeMap.get(emp.id);
+                      const toggleEmpRole = (role: UserRole) => {
+                        const has = assignedRoles.includes(role);
+                        if (has && assignedRoles.length <= 1) return;
+                        const nextRoles = normalizeUserRoles(
+                          undefined,
+                          has ? assignedRoles.filter((r) => r !== role) : [...assignedRoles, role],
+                        );
+                        onChangeEmployeeRole(emp.id, getPrimaryRole(nextRoles), nextRoles);
+                      };
                       return (
                         <tr key={emp.id} className="hover:bg-slate-50/70">
                           <td className="px-3 py-2.5 text-center font-mono text-slate-500">
@@ -939,20 +950,34 @@ export const RbacView: React.FC<RbacViewProps> = ({
                             </span>
                           </td>
                           <td className="px-3 py-2.5">
-                            <select
-                              value={assignedRole}
-                              onChange={(e) =>
-                                onChangeEmployeeRole(emp.id, e.target.value as UserRole)
-                              }
-                              aria-label={`Peran ${emp.name}`}
-                              className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none cursor-pointer"
-                            >
-                              {RBAC_ROLES.map((r) => (
-                                <option key={r} value={r}>
-                                  {r}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex flex-wrap gap-1">
+                              {RBAC_ROLES.map((r) => {
+                                const active = assignedRoles.includes(r);
+                                const isOnly = active && assignedRoles.length === 1;
+                                return (
+                                  <button
+                                    key={r}
+                                    type="button"
+                                    disabled={isOnly}
+                                    onClick={() => toggleEmpRole(r)}
+                                    title={
+                                      isOnly
+                                        ? 'Minimal harus ada 1 peran'
+                                        : active
+                                          ? `Hapus peran ${r}`
+                                          : `Tambahkan peran ${r}`
+                                    }
+                                    className={`rounded border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                                      active
+                                        ? ROLE_BADGE[r]
+                                        : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300 hover:text-slate-600'
+                                    } ${isOnly ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                                  >
+                                    {r}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-center">
                             <div className="inline-flex items-center gap-1.5">

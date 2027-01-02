@@ -51,7 +51,7 @@ export const ROLE_QUICK_STARTS: RoleQuickStart[] = [
       },
       {
         title: 'Tambahkan Data Karyawan & Akun',
-        desc: 'Masukkan data personel, kontrak PKWT, kuota cuti, dan atur peran login di RBAC.',
+        desc: 'Masukkan data personel, kontrak PKWT, kuota cuti, dan atur satu atau lebih peran login (multi-peran) di RBAC.',
         pageId: 'karyawan',
       },
       {
@@ -596,7 +596,7 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
       'Pantau indikator titik hijau (profil & selfie lengkap) atau kuning (belum dilengkapi karyawan) di samping nama karyawan.',
     ],
     tips: [
-      'Pastikan akun login di menu Hak Akses (RBAC) tertaut ke profil karyawan terkait agar alur lengkapi profil otomatis berjalan.',
+      'Pastikan akun login di menu Hak Akses (RBAC) tertaut ke profil karyawan terkait agar alur lengkapi profil otomatis berjalan; peran yang dipilih di tab Peran Karyawan otomatis ikut tercentang saat membuat akun.',
     ],
   },
   {
@@ -675,14 +675,17 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     id: 'rbac',
     group: 'SDM & Organisasi',
     title: 'Hak Akses (RBAC)',
-    summary: 'Pengaturan matriks izin (Lihat, Tambah, Ubah, Hapus, Setujui, Export) per peran serta manajemen akun pengguna.',
+    summary: 'Pengaturan matriks izin (Lihat, Tambah, Ubah, Hapus, Setujui, Export) per peran serta manajemen akun & karyawan multi-peran.',
     roles: ['Admin'],
     steps: [
       'Centang atau hapus centang izin tiap modul untuk peran Admin, Supervisor, Finance, dan Karyawan.',
-      'Kelola daftar akun login dan tautkan tiap akun ke profil karyawan & divisinya.',
+      'Pada tab Akun User, centang satu atau beberapa peran (mis. Supervisor + Finance) untuk memberi gabungan izin pada 1 akun login.',
+      'Pada tab Peran Karyawan, aktifkan chip peran langsung pada baris karyawan; seluruh peran akan otomatis terpilih saat membuat akun dari karyawan tersebut.',
+      'Perubahan multi-peran otomatis tersinkron ke aplikasi Android (label peran gabungan & daftar halaman yang diizinkan).',
     ],
     tips: [
       'Gunakan peran Finance untuk staf akuntansi agar memiliki akses penuh keuangan & Tutup Buku tanpa akses pengaturan Admin/RBAC.',
+      'Izin akhir akun multi-peran adalah gabungan (union) dari semua peran aktif, termasuk akses persetujuan (approval) lintas peran.',
       'Admin dapat memakai dropdown Pratinjau Peran di bagian bawah sidebar untuk menguji tampilan Supervisor/Finance/Karyawan.',
     ],
   },
@@ -761,12 +764,17 @@ export const GUIDE_FAQS: GuideFaqItem[] = [
   {
     category: 'Umum',
     q: 'Di mana data aplikasi disimpan dan bagaimana cara mencadangkannya?',
-    a: 'Saat ini seluruh data tersimpan secara lokal di browser perangkat Anda (localStorage). Admin disarankan rutin membuka menu Pengaturan & Telegram → tab Backup Data untuk mengunduh cadangan file JSON.',
+    a: 'Aplikasi terhubung ke backend Express & PostgreSQL (`DATABASE_URL`). Jika PostgreSQL belum dikonfigurasi, data disimpan sementara di memori server dan dapat dicadangkan secara lokal. Admin disarankan rutin membuka menu Pengaturan & Telegram → tab Backup Data untuk mengunduh cadangan file JSON.',
+  },
+  {
+    category: 'Umum',
+    q: 'Apakah satu akun pengguna atau karyawan bisa memiliki lebih dari satu peran?',
+    a: 'Bisa. Di menu Hak Akses (RBAC), centang lebih dari satu peran pada tab Akun User (misalnya Supervisor + Finance) atau aktifkan beberapa chip peran di tab Peran Karyawan. Izin yang berlaku adalah gabungan (union) dari semua peran aktif dan otomatis tersinkron ke aplikasi Android.',
   },
   {
     category: 'Umum',
     q: 'Mengapa beberapa menu berlabel Mode Baca Saja (Read-Only)?',
-    a: 'Tampilan dan tombol aksi menyesuaikan matriks Hak Akses (RBAC) peran Anda. Admin dapat mengubah izin tiap peran melalui menu Hak Akses (RBAC).',
+    a: 'Tampilan dan tombol aksi menyesuaikan matriks Hak Akses (RBAC) peran aktif Anda. Admin dapat mengubah izin tiap peran melalui menu Hak Akses (RBAC).',
   },
   {
     category: 'Umum',

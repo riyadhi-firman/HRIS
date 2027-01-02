@@ -1,10 +1,10 @@
 # PRD & Desain Aplikasi Android (Flutter) — NetKerja / KelolaKerja
 
-> **Versi Dokumen:** 1.0  
-> **Tanggal:** 1 Januari 2027  
+> **Versi Dokumen:** 1.1  
+> **Tanggal:** 2 Januari 2027  
 > **Platform Target:** Android (Flutter 3.24+ / Dart 3.5+ · Material 3)  
 > **Min SDK / Target SDK:** Android 8.0 (API 26) / Android 15 (API 35)  
-> **Referensi Produk:** Aplikasi web **NetKerja / KelolaKerja — HRIS & Operasional ISP** (`PRD.md` v1.2)
+> **Referensi Produk:** Aplikasi web **KelolaKerja — HRIS & Operasional ISP** (`PRD.md` v1.5)
 
 ---
 
@@ -27,9 +27,10 @@ Aplikasi Android **NetKerja** adalah pendamping mobile resmi berbasis **Flutter*
 | --- | --- | --- |
 | **Admin** | Monitoring KPI eksekutif, persetujuan akhir, laporan & ekspor PDF/Excel, kontrol RBAC & audit | **Beranda** (Ringkasan Eksekutif) |
 | **Supervisor** | Monitoring kehadiran divisi, distribusi tugas/SPK, tindak lanjut pengajuan NOC, approval tahap 1, pantau SLA & PM | **Beranda** (Dashboard Divisi) |
+| **Finance** | Monitoring kas operasional, payroll, verifikasi Reimbursement/PR, penagihan invoice, dan laporan keuangan | **Beranda** (Ringkasan Keuangan) |
 | **Karyawan / Teknisi** | Absensi GPS + selfie, lihat shift, kerjakan SPK, scan alat/SN, ajukan cuti/lembur/reimburse, cek slip | **Portal Saya / Beranda Teknisi** |
 
-> Hak akses menu & aksi (`view`, `create`, `edit`, `delete`, `export`) mengikuti matriks **RBAC** yang disinkronkan dari server.
+> Hak akses menu & aksi (`view`, `create`, `edit`, `delete`, `export`) mengikuti matriks **RBAC** yang disinkronkan dari server (`GET /api/rbac`). Satu akun dapat memiliki **lebih dari satu peran (multi-peran)**: aplikasi menyimpan daftar `roles` (kompatibel mundur dengan `role` utama), menampilkan label gabungan di header (mis. **`Supervisor + Finance`**), dan memakai gabungan (`union`) halaman yang diizinkan.
 
 ---
 
@@ -210,9 +211,9 @@ lib/
 | Tipografi & Ikon | `google_fonts`, `lucide_icons_flutter` |
 
 ### 7.3 Strategi Backend & Database Terpusat
-Karena aplikasi web saat ini menyimpan data di `localStorage`, implementasi Android **memerlukan backend & database terpusat** agar data teknisi, NOC, gudang, HR, dan manajemen tersinkron real-time:
-- **Opsi A (Direkomendasikan untuk HRIS/ERP Relasional):** **PostgreSQL (Cloud SQL / Supabase)** + REST API (Node.js/Express atau NestJS) + Object Storage (foto selfie, bukti SPK, struk reimburse, PDF PO).
-- **Opsi B (Cepat untuk MVP Real-Time):** **Firebase Firestore + Firebase Auth + Firebase Storage + Cloud Functions** (sinkronisasi offline bawaan kuat).
+Aplikasi web & Android sudah berbagi **backend Express terpadu (`server/api.ts`)** dengan adapter PostgreSQL (`server/pgdb.ts`, fallback in-memory saat `DATABASE_URL` belum dikonfigurasi):
+- **Opsi A (Direkomendasikan untuk Produksi Relasional):** **PostgreSQL** (`DATABASE_URL` pada VPS/server pribadi atau layanan managed seperti Cloud SQL / Supabase) + Express REST API + penyimpanan unggahan file (`/uploads`).
+- **Opsi B (Alternatif Real-Time):** **Firebase Firestore + Firebase Auth + Firebase Storage** apabila membutuhkan sinkronisasi offline bawaan penuh.
 
 ### 7.4 Mekanisme Sinkronisasi Offline-First
 1. **Cache-First Reads:** Setiap halaman membaca dari database lokal (`Drift/SQLite`) terlebih dahulu agar langsung terbuka tanpa loading.
@@ -238,7 +239,7 @@ Karena aplikasi web saat ini menyimpan data di `localStorage`, implementasi Andr
 
 ## 9. Kriteria Penerimaan (Acceptance Criteria) MVP
 
-1. Pengguna dapat login sesuai peran (`Admin`, `Supervisor`, `Karyawan`) dan langsung masuk ke halaman awal sesuai izin RBAC.
+1. Pengguna dapat login sesuai peran (`Admin`, `Supervisor`, `Finance`, `Karyawan`, termasuk akun **multi-peran**) dan langsung masuk ke halaman awal sesuai gabungan izin RBAC serta melihat label peran gabungan di header.
 2. Absensi GPS + selfie memvalidasi radius kantor dengan akurat, menolak lokasi palsu (*mock GPS*), dan tetap tersimpan saat mode pesawat lalu tersinkron otomatis begitu online.
 3. Teknisi dapat membuka SPK, mencentang checklist, memindai QR Serial Number alat, melampirkan foto & tanda tangan pelanggan, lalu menghasilkan PDF SPK.
 4. Tiket SLA P1/P2 memicu notifikasi push dalam < 10 detik dan menampilkan countdown timer yang akurat.

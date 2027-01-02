@@ -18,7 +18,7 @@ Aplikasi web **HRIS & Operasional ISP** berbasis **React 19 + TypeScript + Vite 
   - **Laporan & Analitik:** Rekap pekerjaan & beban tim, **Analisis Komparatif Tiket SLA & PM per Divisi** (grafik kepatuhan, MTTR vs target, skor komposit), serta **Analisis Tren Absensi & Tingkat Kedisiplinan per Divisi** (tren harian/bulanan, ketepatan waktu, skor disiplin 0–100) — lengkap dengan ekspor **Excel (`.xlsx`)** multi-sheet dan **PDF**.
   - **7 Modul Operasional ISP:** Armada & BBM, Aset POP / ODP, IPAM & VLAN, RMA & Garansi, Kas Operasional, Vendor Upstream, serta K3 & Izin Kerja.
 - **Master Data:** Data Pelanggan (+ aset terpasang / CMDB), Inventory & Aset (multi-gudang dengan **Zone / Rack / Bin**, **Batch & Expired**, Serial Number tersinkron saat transfer & RMA, QR Label & Scanner, Stock Opname, PO dengan **penerimaan parsial / GRN & retur**, Restock, Kartu Stok, **valuasi FIFO / LIFO / Moving Average**, serta **penyusutan & disposal aset**), Preset Jadwal Rutin, Dokumen & SOP.
-- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan (dilengkapi **thumbnail foto selfie & indikator kelengkapan profil**), Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi (kamera depan otomatis + verifikasi wajah, termasuk ekspor **PDF Rekapitulasi Bulanan** berformat tabel dengan metadata & total), Log Audit, dan Hak Akses (RBAC 4 peran: **Admin, Supervisor, Finance, Karyawan**).
+- **SDM & Organisasi:** Struktur & Divisi, Data Karyawan (dilengkapi **thumbnail foto selfie & indikator kelengkapan profil**), Onboarding, KPI & Kontrak, Manajemen Cuti, Absensi (kamera depan otomatis + verifikasi wajah, termasuk ekspor **PDF Rekapitulasi Bulanan** berformat tabel dengan metadata & total), Log Audit, dan Hak Akses (RBAC 4 peran: **Admin, Supervisor, Finance, Karyawan** dengan dukungan **multi-peran** per akun & per karyawan yang tersinkron ke aplikasi Android).
 - **UI & Pengalaman Pengguna:** Animasi pulse halus dan transisi hover pada lencana status persetujuan (approval) serta indikator keparahan tiket di seluruh tampilan daftar.
 
 ---
@@ -196,7 +196,7 @@ NODE_ENV=production npx tsx server.ts
 │   ├── App.tsx          # Shell aplikasi, state utama, routing (default login → Ringkasan) & lazy loading
 │   ├── data/
 │   │   ├── seed.ts      # Skema initial state kosong & default aturan sistem (tanpa data simulasi)
-│   │   └── userGuideData.ts # Konten panduan interaktif (4 peran, 33 modul, alur kerja & FAQ)
+│   │   └── userGuideData.ts # Konten panduan interaktif (4 peran & multi-peran, 33 modul, alur kerja & FAQ)
 │   ├── types.ts         # Barrel re-export tipe data dari src/types/
 │   ├── types/           # Definisi tipe TypeScript per domain (termasuk accounting.ts)
 │   ├── modules/         # Logika hook, helper, tabs, modals & views per domain
@@ -212,6 +212,7 @@ NODE_ENV=production npx tsx server.ts
 │   │   └── system/      # Pengumuman, pengaturan & fallback loading modul
 │   ├── components/      # Komponen tampilan & modal (termasuk AccountingView + components/accounting/*, AppGuideModal, LiveCameraCaptureModal)
 │   └── utils/           # Utilitas accounting.ts, faceVerify.ts, rbac.ts, Excel, PDF, analitik, QR, dll.
+├── android_app/         # Aplikasi pendamping Android (Flutter) dengan sinkronisasi RBAC multi-peran & verifikasi wajah
 ├── PRD.md               # Product Requirements Document (Web)
 ├── PRD_FLUTTER_ANDROID.md # PRD & konsep desain Material 3 aplikasi Android (Flutter)
 ├── ARCHITECTURE.md      # Peta arsitektur modular aplikasi
@@ -225,8 +226,8 @@ NODE_ENV=production npx tsx server.ts
 ## Endpoint API Server
 
 - `GET /api/health` — cek kesehatan server & jumlah akun terdaftar.
-- `GET /api/auth/needs-setup`, `POST /api/auth/login`, `/api/users` — autentikasi & manajemen akun peran (`Admin`, `Supervisor`, `Finance`, `Karyawan`).
-- `GET /api/rbac` — matriks izin halaman per peran.
+- `GET /api/auth/needs-setup`, `POST /api/auth/login`, `/api/users` — autentikasi & manajemen akun **multi-peran** (`Admin`, `Supervisor`, `Finance`, `Karyawan`).
+- `GET /api/rbac` — matriks izin gabungan (`pages` & `roles`) sesuai peran aktif pengguna (digunakan web & aplikasi Android).
 - `POST /api/face/verify` — verifikasi kecocokan foto selfie terhadap foto profil terdaftar (sisi server).
 - `GET /api/telegram/status` — cek status koneksi bot Telegram (tanpa mengembalikan token).
 - `GET /api/telegram/recent-chats` — daftar chat terbaru yang pernah mengirim pesan ke bot.
@@ -239,5 +240,5 @@ NODE_ENV=production npx tsx server.ts
 - **Port `3000` sudah dipakai:** jalankan dengan port lain, misalnya `PORT=3001 npm run dev`.
 - **Notifikasi Telegram tidak terkirim:** pastikan `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_DEFAULT_CHAT_ID` valid di `.env` atau Secrets server, bot sudah ditambahkan ke grup tujuan, server sudah dijalankan ulang, dan aktifkan integrasi di **Pengaturan Aplikasi → Integrasi Telegram**.
 - **Data kosong saat pertama dibuka:** memang disengaja (tanpa data simulasi bawaan). Buat akun Admin pertama lalu tambahkan data melalui UI, impor Excel, atau pulihkan dari backup JSON.
-- **Data tidak muncul di perangkat lain:** penyimpanan aplikasi saat ini berbasis `localStorage` browser; gunakan fitur ekspor/impor backup untuk memindahkan data antar perangkat.
+- **Data tidak muncul di perangkat lain / hilang setelah restart:** jika `DATABASE_URL` PostgreSQL belum dikonfigurasi, server memakai penyimpanan in-memory sementara (`server/pgdb.ts`). Hubungkan PostgreSQL permanen melalui `DATABASE_URL` untuk produksi, atau gunakan fitur ekspor/impor backup JSON di **Pengaturan Aplikasi → Backup Data**.
 - **Error saat build / modul hilang:** hapus folder `node_modules` lalu jalankan kembali `./install.sh` (atau `install.bat`).

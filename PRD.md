@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD) — KelolaKerja
 
-> **Versi Dokumen:** 1.4  
+> **Versi Dokumen:** 1.5  
 > **Tanggal:** 2 Januari 2027  
 > **Status:** Aktif / Production-Ready (PWA + Backend Express/PostgreSQL, Tanpa Data Simulasi)  
 > **Nama Aplikasi:** KelolaKerja — Manajemen Perusahaan, SDM, Penjadwalan, Keuangan & Operasional ISP  
@@ -43,7 +43,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 | **Finance** | Akuntan / Staf Keuangan | Akses penuh **Akuntansi** (termasuk izin Tutup Buku / Buka Kembali Periode), **Kas Operasional**, **Rekap Payroll**, penagihan invoice proyek, verifikasi Reimbursement/PR, dan ekspor laporan keuangan tanpa akses pengaturan Admin/RBAC. |
 | **Karyawan** | Teknisi Lapangan / Staf | Mengakses **Portal Karyawan**, melihat jadwal & tugas pribadi, mengajukan cuti/lembur/tukar shift/reimbursement, memperbarui checklist & bukti lapangan. |
 
-> Seluruh hak akses (`view`, `create`, `edit`, `delete`, `approve`, `export`) dapat dikustomisasi per peran melalui menu **Hak Akses (RBAC)**.
+> Seluruh hak akses (`view`, `create`, `edit`, `delete`, `approve`, `export`) dapat dikustomisasi per peran melalui menu **Hak Akses (RBAC)**. Satu akun pengguna maupun satu data karyawan dapat memiliki **lebih dari satu peran (multi-peran)**; izin yang berlaku adalah **gabungan (union)** dari seluruh peran yang aktif dan otomatis disinkronkan ke aplikasi web maupun Android.
 
 ---
 
@@ -110,7 +110,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 - **Manajemen Cuti:** Pengajuan, saldo cuti, persetujuan otomatis terintegrasi ke jadwal kerja.
 - **Absensi:** Pencatatan harian tersinkron jadwal, kamera depan otomatis & verifikasi pencocokan wajah (`POST /api/face/verify`), normalizer impor Excel/CSV, geofence, rekap bulanan, serta **ekspor PDF Rekapitulasi Absensi Bulanan** berformat tabel rapi lengkap dengan metadata periode dan baris total.
 - **Log Audit:** Pencatatan otomatis aktivitas perubahan data penting di seluruh modul.
-- **Hak Akses (RBAC):** Konfigurasi matriks izin dan penentuan peran pengguna.
+- **Hak Akses (RBAC):** Konfigurasi matriks izin, penetapan **multi-peran** pada tab **Akun User** maupun tab **Peran Karyawan** (`appRoles`), pratinjau peran, dan perlindungan akun Admin aktif terakhir.
 
 ---
 
@@ -133,7 +133,7 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, Leaflet, jsPDF + AutoTable, SheetJS (`xlsx`), `qrcode`, `html5-qrcode`.
 - **Backend API & Proxy:** Express (`server.ts`, `server/api.ts`, `server/pgdb.ts`, `server/faceVerify.ts`) pada port default `3000`:
   - `GET /api/health` — status server.
-  - `/api/auth/*`, `/api/users`, `/api/rbac` — autentikasi akun, manajemen peran (`Admin`, `Supervisor`, `Finance`, `Karyawan`), dan sinkronisasi matriks izin.
+  - `/api/auth/*`, `/api/users`, `/api/rbac` — autentikasi akun, manajemen **multi-peran** (`Admin`, `Supervisor`, `Finance`, `Karyawan`), serta sinkronisasi gabungan `roles` dan `pages` untuk web & aplikasi Android.
   - `POST /api/face/verify` — pencocokan wajah selfie otomatis terhadap foto profil terdaftar (Gemini / 9Router).
   - `GET /api/telegram/status`, `GET /api/telegram/recent-chats`, `POST /api/telegram/send` — proxy notifikasi Telegram tervalidasi.
 - **Variabel Lingkungan (`.env`):** `DATABASE_URL`, `API_TOKEN_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEFAULT_CHAT_ID`, `GEMINI_API_KEY`, `NINE_ROUTER_BASE_URL`, `NINE_ROUTER_API_KEY`, `NINE_ROUTER_MODEL`, `DATA_DB_PATH`, `UPLOAD_DIR`, `PORT`, `DISABLE_HMR`.
@@ -150,4 +150,4 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 **Rencana pengembangan berikutnya:**
 1. **Notifikasi Multi-Kanal Otomatis:** Integrasi webhook WhatsApp Business API dan SMTP email untuk penagihan invoice & pembaruan tiket pelanggan.
 2. **Laporan Konsolidasi Multi-Cabang:** Pemisahan pusat biaya (cost center) dan laba rugi per cabang/regional.
-3. **Aplikasi Mobile Teknisi (Android / Flutter):** Spesifikasi dan implementasi tersedia di `android_app/` serta [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md).
+3. **Aplikasi Mobile Teknisi (Android / Flutter):** Spesifikasi dan implementasi tersedia di `android_app/` serta [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md) (sudah mendukung sinkronisasi **multi-peran** RBAC via `/api/rbac` & label peran gabungan di header, serta verifikasi wajah selfie `POST /api/face/verify`).

@@ -314,6 +314,13 @@ export function getUserRoles(
   return normalizeUserRoles(user.role, user.roles);
 }
 
+export function getEmployeeRoles(
+  emp?: { appRole?: UserRole | string; appRoles?: UserRole[] | string[] } | null,
+): UserRole[] {
+  if (!emp) return ['Karyawan'];
+  return normalizeUserRoles(emp.appRole, emp.appRoles);
+}
+
 export function formatRolesLabel(roles: UserRole[]): string {
   return normalizeUserRoles(undefined, roles).join(' + ');
 }

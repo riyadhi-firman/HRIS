@@ -56,6 +56,7 @@ export interface Employee {
   highlighted: boolean; // Green cell highlight matching screenshot rows 7, 8, 12
   order: number;
   appRole?: UserRole;
+  appRoles?: UserRole[];
   contractType?: 'PKWTT' | 'PKWT' | 'Magang' | 'Freelance';
   contractStartDate?: string; // YYYY-MM-DD
   contractEndDate?: string; // YYYY-MM-DD

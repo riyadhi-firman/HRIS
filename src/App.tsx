@@ -1358,24 +1358,29 @@ export default function App() {
     showToast('Matriks hak akses RBAC dikembalikan ke bawaan.');
   };
 
-  const handleChangeEmployeeRole = (employeeId: string, role: UserRole) => {
+  const handleChangeEmployeeRole = (employeeId: string, role: UserRole, roles?: UserRole[]) => {
+    const normalizedRoles = normalizeUserRoles(role, roles);
+    const primaryRole = getPrimaryRole(normalizedRoles);
+    const roleLabel = formatRolesLabel(normalizedRoles);
     setState((prev) => {
       const emp = prev.employees.find((e) => e.id === employeeId);
       if (!emp) return prev;
       return {
         ...prev,
         employees: prev.employees.map((e) =>
-          e.id === employeeId ? { ...e, appRole: role } : e,
+          e.id === employeeId
+            ? { ...e, appRole: primaryRole, appRoles: normalizedRoles }
+            : e,
         ),
         auditLogs: appendAudit(
           prev,
           'Karyawan',
           'Ubah Peran RBAC',
-          `${emp.name} → ${role}`,
+          `${emp.name} → ${roleLabel}`,
         ),
       };
     });
-    showToast(`Peran RBAC karyawan diubah ke ${role}.`);
+    showToast(`Peran RBAC karyawan diubah ke ${roleLabel}.`);
   };
 
   const todayISO = useMemo(() => {

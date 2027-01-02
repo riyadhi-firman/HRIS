@@ -17,25 +17,70 @@ class Api {
 
   static String? _token;
   static String? _role;
+  static List<String> _roles = [];
   static String? _displayName;
 
   static String? get token => _token;
   static String? get role => _role;
+  static List<String> get roles => List.unmodifiable(_roles);
+  static String get rolesLabel {
+    if (_roles.isNotEmpty) return _roles.join(' + ');
+    final fallback = (_role ?? '').trim();
+    return fallback.isNotEmpty ? fallback : 'Karyawan';
+  }
+  static bool hasRole(String r) => _roles.contains(r) || _role == r;
   static String? get displayName => _displayName;
   static bool get isLoggedIn => _token != null;
+
+  static List<String> _parseRoles(dynamic raw, String fallback) {
+    final result = <String>[];
+    if (raw is List) {
+      for (final item in raw) {
+        final v = item?.toString().trim() ?? '';
+        if (v.isNotEmpty && !result.contains(v)) {
+          result.add(v);
+        }
+      }
+    }
+    if (result.isEmpty) {
+      final fb = fallback.trim();
+      if (fb.isNotEmpty) result.add(fb);
+    }
+    return result;
+  }
 
   static Future<void> loadSession() async {
     _token = await _storage.read(key: 'nk_token');
     _role = await _storage.read(key: 'nk_role');
     _displayName = await _storage.read(key: 'nk_name');
+    final rolesJson = await _storage.read(key: 'nk_roles');
+    dynamic decoded;
+    if (rolesJson != null && rolesJson.isNotEmpty) {
+      try {
+        decoded = jsonDecode(rolesJson);
+      } catch (_) {}
+    }
+    _roles = _parseRoles(decoded, _role ?? '');
+    if (_role == null && _roles.isNotEmpty) {
+      _role = _roles.first;
+    }
   }
 
-  static Future<void> _saveSession(String token, String role, String name) async {
+  static Future<void> _saveSession(
+    String token,
+    String role,
+    String name, {
+    List<String>? roles,
+  }) async {
+    final normalizedRoles = _parseRoles(roles, role);
+    final primaryRole = normalizedRoles.isNotEmpty ? normalizedRoles.first : role;
     _token = token;
-    _role = role;
+    _role = primaryRole;
+    _roles = normalizedRoles;
     _displayName = name;
     await _storage.write(key: 'nk_token', value: token);
-    await _storage.write(key: 'nk_role', value: role);
+    await _storage.write(key: 'nk_role', value: primaryRole);
+    await _storage.write(key: 'nk_roles', value: jsonEncode(normalizedRoles));
     await _storage.write(key: 'nk_name', value: name);
   }
 
@@ -47,9 +92,11 @@ class Api {
     } catch (_) {}
     _token = null;
     _role = null;
+    _roles = [];
     _displayName = null;
     await _storage.delete(key: 'nk_token');
     await _storage.delete(key: 'nk_role');
+    await _storage.delete(key: 'nk_roles');
     await _storage.delete(key: 'nk_name');
   }
 
@@ -102,7 +149,14 @@ class Api {
   static Future<Map<String, dynamic>> login(String username, String password) async {
     final r = await _post('/api/auth/login', {'username': username, 'password': password});
     final user = (r['user'] as Map).cast<String, dynamic>();
-    await _saveSession(r['token'] as String, user['role'] as String, user['displayName'] as String);
+    final primaryRole = (user['role'] ?? 'Karyawan').toString();
+    final parsedRoles = _parseRoles(user['roles'], primaryRole);
+    await _saveSession(
+      r['token'] as String,
+      primaryRole,
+      user['displayName'] as String,
+      roles: parsedRoles,
+    );
     await registerDevice();
     return user;
   }
@@ -198,6 +252,16 @@ class Api {
 
   static Future<List<String>> rbacPages() async {
     final r = await _get('/api/rbac');
+    final rawRoles = r['roles'];
+    if (rawRoles is List && rawRoles.isNotEmpty) {
+      final parsedRoles = _parseRoles(rawRoles, _role ?? 'Karyawan');
+      if (parsedRoles.isNotEmpty) {
+        _roles = parsedRoles;
+        _role = parsedRoles.first;
+        await _storage.write(key: 'nk_roles', value: jsonEncode(_roles));
+        await _storage.write(key: 'nk_role', value: _role!);
+      }
+    }
     return ((r['pages'] as List?) ?? const []).map((e) => e.toString()).toList();
   }
 }
