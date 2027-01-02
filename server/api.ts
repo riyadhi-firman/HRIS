@@ -2,27 +2,24 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
-import Database from 'better-sqlite3';
+import { PgDb } from './pgdb';
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.resolve(process.cwd(), 'data', 'uploads');
 
 const PBKDF2_ITERATIONS = 100000;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-const DB_PATH = process.env.DATA_DB_PATH || path.resolve(process.cwd(), 'data', 'app.db');
+const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://netkerja@127.0.0.1:5432/netkerja';
 
-let db: Database.Database;
+let db: PgDb;
 
 export function getDb() {
   return db;
 }
 
-function initDb() {
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  db = new Database(DB_PATH);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.exec(`
+async function initDb() {
+  db = new PgDb(DATABASE_URL);
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
@@ -49,7 +46,7 @@ function initDb() {
       date TEXT NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('in','out')),
       clock TEXT NOT NULL,
-      lat REAL, lng REAL, accuracy REAL, distance_m REAL, label TEXT,
+      lat DOUBLE PRECISION, lng DOUBLE PRECISION, accuracy DOUBLE PRECISION, distance_m DOUBLE PRECISION, label TEXT,
       photo TEXT,
       client_uuid TEXT UNIQUE,
       created_at_device TEXT,
@@ -63,21 +60,25 @@ function initDb() {
       version TEXT,
       last_seen_at TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_collections_name ON collections (name);
+    CREATE INDEX IF NOT EXISTS idx_attendance_employee ON attendance_events (employee_id, date DESC);
   `);
 }
 
-function metaGet(key: string): string | null {
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
+async function metaGet(key: string): Promise<string | null> {
+  const row = (await db.prepare('SELECT value FROM meta WHERE key = ?').get(key)) as { value: string } | undefined;
   return row?.value ?? null;
 }
 
-function tokenSecret(): string {
+async function tokenSecret(): Promise<string> {
   const env = (process.env.API_TOKEN_SECRET || '').trim();
   if (env) return env;
-  let saved = metaGet('token_secret');
+  let saved = await metaGet('token_secret');
   if (!saved) {
     saved = crypto.randomBytes(48).toString('hex');
-    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('token_secret', saved);
+    await db
+      .prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+      .run('token_secret', saved);
   }
   return saved;
 }
@@ -86,17 +87,17 @@ function b64url(buf: Buffer | string): string {
   return Buffer.from(buf).toString('base64url');
 }
 
-export function signToken(payload: Record<string, unknown>): string {
+export async function signToken(payload: Record<string, unknown>): Promise<string> {
   const body = b64url(JSON.stringify({ ...payload, exp: Date.now() + TOKEN_TTL_MS }));
-  const sig = crypto.createHmac('sha256', tokenSecret()).update(body).digest('base64url');
+  const sig = crypto.createHmac('sha256', await tokenSecret()).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
-function verifyToken(token: string): { sub: string; role: string; exp: number } | null {
+async function verifyToken(token: string): Promise<{ sub: string; role: string; exp: number } | null> {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [body, sig] = parts;
-  const expect = crypto.createHmac('sha256', tokenSecret()).update(body).digest('base64url');
+  const expect = crypto.createHmac('sha256', await tokenSecret()).update(body).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expect);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
@@ -126,15 +127,17 @@ function normalizeUsername(raw: string): string {
 
 type AuthedReq = Request & { user?: { id: string; username: string; role: string; displayName: string; employeeId: string } };
 
-function requireAuth(req: Request, res: Response, next: NextFunction) {
+async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
   const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  const payload = bearer ? verifyToken(bearer) : null;
+  const payload = bearer ? await verifyToken(bearer) : null;
   if (!payload) {
     res.status(401).json({ ok: false, error: 'Token tidak valid atau kedaluwarsa.' });
     return;
   }
-  const row = db.prepare('SELECT id, username, role, display_name, status, employee_id FROM users WHERE id = ?').get(payload.sub) as
+  const row = (await db
+    .prepare('SELECT id, username, role, display_name, status, employee_id FROM users WHERE id = ?')
+    .get(payload.sub)) as
     | { id: string; username: string; role: string; display_name: string; status: string; employee_id: string }
     | undefined;
   if (!row || row.status !== 'Aktif') {
@@ -232,22 +235,22 @@ function normalizeDoc(collection: string, doc: Record<string, unknown>): Record<
   return out;
 }
 
-export function registerApi(app: Express) {
-  initDb();
+export async function registerApi(app: Express) {
+  await initDb();
 
   // Seed admin pertama bila belum ada user (dipanggil user lewat /api/auth/setup).
-  app.get('/api/health', (_req, res) => {
-    const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+  app.get('/api/health', async (_req, res) => {
+    const users = (await db.prepare('SELECT COUNT(*)::int AS n FROM users').get() as { n: number }).n;
     res.json({ ok: true, users, time: nowIso() });
   });
 
-  app.get('/api/auth/needs-setup', (_req, res) => {
-    const n = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+  app.get('/api/auth/needs-setup', async (_req, res) => {
+    const n = (await db.prepare('SELECT COUNT(*)::int AS n FROM users').get() as { n: number }).n;
     res.json({ ok: true, needsSetup: n === 0 });
   });
 
-  app.post('/api/auth/setup', (req, res) => {
-    const n = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+  app.post('/api/auth/setup', async (req, res) => {
+    const n = (await db.prepare('SELECT COUNT(*)::int AS n FROM users').get() as { n: number }).n;
     if (n > 0) {
       res.status(409).json({ ok: false, error: 'Akun admin pertama sudah dibuat.' });
       return;
@@ -264,17 +267,17 @@ export function registerApi(app: Express) {
     }
     const salt = crypto.randomBytes(16).toString('hex');
     const id = `usr_${crypto.randomUUID()}`;
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
        VALUES (?, ?, ?, 'Admin', '', ?, ?, 'Aktif', ?)`,
     ).run(id, u, String(displayName || 'Administrator'), hashPassword(password, salt), salt, nowIso());
     res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || 'Administrator'), role: 'Admin' } });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const { username, password } = req.body ?? {};
     const u = normalizeUsername(username);
-    let row = db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
+    let row = await db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
       | {
           id: string; username: string; display_name: string; role: string; status: string;
           password_hash: string; password_salt: string; employee_id: string;
@@ -285,7 +288,7 @@ export function registerApi(app: Express) {
     // 'userAccounts') dengan hash PBKDF2 yang sama. Verifikasi di sana lalu migrasikan
     // ke tabel users agar bisa dipakai login aplikasi Android.
     if (!row) {
-      const webRows = db.prepare("SELECT doc FROM collections WHERE name = 'userAccounts'").all() as Array<{ doc: string }>;
+      const webRows = await db.prepare("SELECT doc FROM collections WHERE name = 'userAccounts'").all() as Array<{ doc: string }>;
       for (const wr of webRows) {
         let acc: Record<string, unknown>;
         try {
@@ -304,11 +307,11 @@ export function registerApi(app: Express) {
         }
         const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(acc.role)) ? String(acc.role) : 'Karyawan';
         const newId = `usr_${crypto.randomUUID()}`;
-        db.prepare(
+        await db.prepare(
           `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
         ).run(newId, u, String(acc.displayName ?? u), role, String(acc.employeeId ?? ''), hash, salt, String(acc.createdAt ?? nowIso()));
-        row = db.prepare('SELECT * FROM users WHERE id = ?').get(newId) as typeof row;
+        row = await db.prepare('SELECT * FROM users WHERE id = ?').get(newId) as typeof row;
         break;
       }
     }
@@ -317,8 +320,8 @@ export function registerApi(app: Express) {
       res.status(401).json({ ok: false, error: 'Username atau kata sandi salah.' });
       return;
     }
-    db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), row.id);
-    const token = signToken({ sub: row.id, role: row.role });
+    await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), row.id);
+    const token = await signToken({ sub: row.id, role: row.role });
     res.json({
       ok: true,
       token,
@@ -328,7 +331,7 @@ export function registerApi(app: Express) {
 
   // Login/sinkron dari web memakai hash PBKDF2 lokal (tanpa plaintext password server).
   // Hash + salt adalah kredensial; dipakai agar akun buatan web bisa masuk ke tabel users.
-  app.post('/api/auth/sync-login', (req, res) => {
+  app.post('/api/auth/sync-login', async (req, res) => {
     const b = req.body ?? {};
     const u = normalizeUsername(b.username);
     const hash = typeof b.passwordHash === 'string' ? b.passwordHash : '';
@@ -339,7 +342,7 @@ export function registerApi(app: Express) {
     }
     const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(b.role)) ? String(b.role) : 'Karyawan';
     const status = b.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
-    let row = db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
+    let row = await db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
       | { id: string; username: string; display_name: string; role: string; status: string; password_hash: string; password_salt: string }
       | undefined;
     if (row) {
@@ -351,18 +354,18 @@ export function registerApi(app: Express) {
         res.status(401).json({ ok: false, error: 'Akun ini sedang dinonaktifkan.' });
         return;
       }
-      db.prepare('UPDATE users SET display_name = ?, role = ?, employee_id = ?, last_login_at = ? WHERE id = ?').run(
+      await db.prepare('UPDATE users SET display_name = ?, role = ?, employee_id = ?, last_login_at = ? WHERE id = ?').run(
         String(b.displayName ?? row.display_name), role, String(b.employeeId ?? ''), nowIso(), row.id,
       );
     } else {
       const id = `usr_${crypto.randomUUID()}`;
-      db.prepare(
+      await db.prepare(
         `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at, last_login_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(id, u, String(b.displayName ?? u), role, String(b.employeeId ?? ''), hash, salt, status, String(b.createdAt ?? nowIso()), nowIso());
-      row = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as typeof row;
+      row = await db.prepare('SELECT * FROM users WHERE id = ?').get(id) as typeof row;
     }
-    const token = signToken({ sub: row!.id, role: row!.role });
+    const token = await signToken({ sub: row!.id, role: row!.role });
     res.json({
       ok: true,
       token,
@@ -370,22 +373,22 @@ export function registerApi(app: Express) {
     });
   });
 
-  app.get('/api/auth/me', requireAuth, (req, res) => {
+  app.get('/api/auth/me', requireAuth, async (req, res) => {
     res.json({ ok: true, user: (req as AuthedReq).user });
   });
 
-  app.post('/api/auth/logout', requireAuth, (req, res) => {
+  app.post('/api/auth/logout', requireAuth, async (req, res) => {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    db.prepare('DELETE FROM devices WHERE token = ?').run(token);
+    await db.prepare('DELETE FROM devices WHERE token = ?').run(token);
     res.json({ ok: true });
   });
 
-  app.post('/api/devices', requireAuth, (req, res) => {
+  app.post('/api/devices', requireAuth, async (req, res) => {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     const { platform, version } = req.body ?? {};
-    db.prepare(
+    await db.prepare(
       `INSERT INTO devices (token, user_id, platform, version, last_seen_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, version = excluded.version, last_seen_at = excluded.last_seen_at`,
     ).run(token, (req as AuthedReq).user!.id, String(platform || ''), String(version || ''), nowIso());
@@ -393,7 +396,7 @@ export function registerApi(app: Express) {
   });
 
   // ---- Koleksi generik: /api/collections/:name ----
-  app.get('/api/collections/:name', requireAuth, (req, res) => {
+  app.get('/api/collections/:name', requireAuth, async (req, res) => {
     const rawName = String(req.params.name);
     if (!COLLECTION_NAME_RE.test(rawName)) {
       res.status(400).json({ ok: false, error: 'Nama koleksi tidak valid.' });
@@ -403,7 +406,7 @@ export function registerApi(app: Express) {
     if (rawName === 'attendance_records') {
       // Bentuk web: state.attendance[date][employeeId] = AttendanceRecord.
       // Android mengharapkan array datar; konversi di sini agar keduanya sinkron.
-      const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('attendance', 'main') as
+      const row = await db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('attendance', 'main') as
         | { doc: string }
         | undefined;
       const map = row ? (JSON.parse(row.doc) as Record<string, Record<string, Record<string, unknown>>>) : {};
@@ -448,8 +451,8 @@ export function registerApi(app: Express) {
     }
     const since = typeof req.query.since === 'string' ? req.query.since : '';
     const rows = since
-      ? db.prepare('SELECT id, doc, updated_at FROM collections WHERE name = ? AND updated_at > ? ORDER BY updated_at').all(name, since)
-      : db.prepare('SELECT id, doc, updated_at FROM collections WHERE name = ? ORDER BY updated_at').all(name);
+      ? await db.prepare('SELECT id, doc, updated_at FROM collections WHERE name = ? AND updated_at > ? ORDER BY updated_at').all(name, since)
+      : await db.prepare('SELECT id, doc, updated_at FROM collections WHERE name = ? ORDER BY updated_at').all(name);
     res.json({
       ok: true,
       items: (rows as Array<{ id: string; doc: string; updated_at: string }>).map((r) => ({
@@ -460,7 +463,7 @@ export function registerApi(app: Express) {
     });
   });
 
-  app.put('/api/collections/:name/:id', requireAuth, (req, res) => {
+  app.put('/api/collections/:name/:id', requireAuth, async (req, res) => {
     const rawName = String(req.params.name);
     const id = String(req.params.id);
     if (!COLLECTION_NAME_RE.test(rawName) || !id) {
@@ -475,14 +478,14 @@ export function registerApi(app: Express) {
     }
     const doc = normalizeDoc(name, rawDoc as Record<string, unknown>);
     const ts = nowIso();
-    db.prepare(
+    await db.prepare(
       `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
     ).run(name, id, JSON.stringify(doc), ts, ts);
     res.json({ ok: true, id, updatedAt: ts });
   });
 
-  app.delete('/api/collections/:name/:id', requireAuth, (req, res) => {
+  app.delete('/api/collections/:name/:id', requireAuth, async (req, res) => {
     const rawName = String(req.params.name);
     const id = String(req.params.id);
     if (!COLLECTION_NAME_RE.test(rawName)) {
@@ -490,18 +493,18 @@ export function registerApi(app: Express) {
       return;
     }
     const name = resolveCollection(rawName);
-    db.prepare('DELETE FROM collections WHERE name = ? AND id = ?').run(name, id);
+    await db.prepare('DELETE FROM collections WHERE name = ? AND id = ?').run(name, id);
     res.json({ ok: true });
   });
 
   // ---- Daftar akun di server (dipakai web untuk menampilkan akun Android) ----
-  app.get('/api/users', requireAuth, (req, res) => {
+  app.get('/api/users', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
     if (actor.role !== 'Admin') {
       res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat melihat daftar akun.' });
       return;
     }
-    const rows = db.prepare('SELECT id, username, display_name, role, employee_id, status, created_at, last_login_at FROM users ORDER BY created_at').all() as Array<{
+    const rows = await db.prepare('SELECT id, username, display_name, role, employee_id, status, created_at, last_login_at FROM users ORDER BY created_at').all() as Array<{
       id: string; username: string; display_name: string; role: string; employee_id: string; status: string; created_at: string; last_login_at: string | null;
     }>;
     res.json({
@@ -520,7 +523,7 @@ export function registerApi(app: Express) {
   });
 
   // ---- Kelola akun (admin) agar akun web bisa dipakai login Android ----
-  app.post('/api/users', requireAuth, (req, res) => {
+  app.post('/api/users', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
     if (actor.role !== 'Admin') {
       res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat membuat akun.' });
@@ -536,13 +539,13 @@ export function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Kata sandi minimal 6 karakter.' });
       return;
     }
-    if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(u)) {
+    if (await db.prepare('SELECT 1 FROM users WHERE username = ?').get(u)) {
       res.status(409).json({ ok: false, error: `Username "@${u}" sudah digunakan.` });
       return;
     }
     const salt = crypto.randomBytes(16).toString('hex');
     const id = `usr_${crypto.randomUUID()}`;
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
     ).run(
@@ -553,7 +556,7 @@ export function registerApi(app: Express) {
   });
 
   // ---- Ubah akun (admin) ----
-  app.put('/api/users/:id', requireAuth, (req, res) => {
+  app.put('/api/users/:id', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
     if (actor.role !== 'Admin') {
       res.status(403).json({ ok: false, error: 'Hanya Admin.' });
@@ -561,7 +564,7 @@ export function registerApi(app: Express) {
     }
     const id = String(req.params.id);
     const b = req.body ?? {};
-    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
+    const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
       | { id: string; username: string; display_name: string; role: string; employee_id: string; status: string; password_hash: string; password_salt: string }
       | undefined;
     if (!row) {
@@ -573,7 +576,7 @@ export function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Username tidak valid.' });
       return;
     }
-    const clash = db.prepare('SELECT 1 FROM users WHERE username = ? AND id <> ?').get(username, id);
+    const clash = await db.prepare('SELECT 1 FROM users WHERE username = ? AND id <> ?').get(username, id);
     if (clash) {
       res.status(409).json({ ok: false, error: `Username "@${username}" sudah dipakai.` });
       return;
@@ -589,7 +592,7 @@ export function registerApi(app: Express) {
       hash = b.passwordHash;
       salt = b.passwordSalt;
     }
-    db.prepare(
+    await db.prepare(
       `UPDATE users SET username = ?, display_name = ?, role = ?, employee_id = ?, status = ?, password_hash = ?, password_salt = ? WHERE id = ?`,
     ).run(
       username, String(b.displayName ?? row.display_name), role,
@@ -599,7 +602,7 @@ export function registerApi(app: Express) {
   });
 
   // ---- Hapus akun (admin) ----
-  app.delete('/api/users/:id', requireAuth, (req, res) => {
+  app.delete('/api/users/:id', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
     if (actor.role !== 'Admin') {
       res.status(403).json({ ok: false, error: 'Hanya Admin.' });
@@ -610,12 +613,12 @@ export function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Tidak dapat menghapus akun yang sedang dipakai.' });
       return;
     }
-    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    await db.prepare('DELETE FROM users WHERE id = ?').run(id);
     res.json({ ok: true });
   });
 
   // ---- Sinkron akun web -> server (hash PBKDF2 web) ----
-  app.post('/api/users/sync', requireAuth, (req, res) => {
+  app.post('/api/users/sync', requireAuth, async (req, res) => {
     const actor = (req as AuthedReq).user!;
     if (actor.role !== 'Admin') {
       res.status(403).json({ ok: false, error: 'Hanya Admin.' });
@@ -631,7 +634,7 @@ export function registerApi(app: Express) {
       if (!/^[a-z0-9._-]{3,32}$/.test(u) || hash.length !== 64 || salt.length !== 32) continue;
       const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(item.role)) ? String(item.role) : 'Karyawan';
       const status = item.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
-      const existing = db.prepare('SELECT id, password_hash, role, status, display_name FROM users WHERE username = ?').get(u) as
+      const existing = await db.prepare('SELECT id, password_hash, role, status, display_name FROM users WHERE username = ?').get(u) as
         | { id: string; password_hash: string; role: string; status: string; display_name: string }
         | undefined;
       if (existing) {
@@ -642,7 +645,7 @@ export function registerApi(app: Express) {
           existing.status !== status ||
           existing.display_name !== String(item.displayName || u)
         ) {
-          db.prepare(
+          await db.prepare(
             'UPDATE users SET display_name = ?, role = ?, employee_id = ?, status = ?, password_hash = ?, password_salt = ? WHERE id = ?',
           ).run(
             String(item.displayName || u), role, String(item.employeeId || ''), status, hash, salt, existing.id,
@@ -651,7 +654,7 @@ export function registerApi(app: Express) {
         }
         continue;
       }
-      db.prepare(
+      await db.prepare(
         `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
@@ -664,14 +667,14 @@ export function registerApi(app: Express) {
   });
 
   // ---- Ganti password (wajib verifikasi password lama) ----
-  app.post('/api/auth/password', requireAuth, (req, res) => {
+  app.post('/api/auth/password', requireAuth, async (req, res) => {
     const user = (req as AuthedReq).user!;
     const { currentPassword, newPassword } = req.body ?? {};
     if (typeof newPassword !== 'string' || newPassword.length < 8) {
       res.status(400).json({ ok: false, error: 'Kata sandi baru minimal 8 karakter.' });
       return;
     }
-    const row = db.prepare('SELECT password_hash, password_salt FROM users WHERE id = ?').get(user.id) as
+    const row = await db.prepare('SELECT password_hash, password_salt FROM users WHERE id = ?').get(user.id) as
       | { password_hash: string; password_salt: string }
       | undefined;
     if (!row || !verifyPassword(String(currentPassword || ''), row.password_salt, row.password_hash)) {
@@ -679,7 +682,7 @@ export function registerApi(app: Express) {
       return;
     }
     const salt = crypto.randomBytes(16).toString('hex');
-    db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(
+    await db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(
       hashPassword(newPassword, salt), salt, user.id,
     );
     res.json({ ok: true });
@@ -689,8 +692,8 @@ export function registerApi(app: Express) {
   // Tiap field AppState disimpan sebagai koleksi bernama sama.
   const isStateCollection = (name: string) => COLLECTION_NAME_RE.test(name) && !name.startsWith('set_');
 
-  app.get('/api/state', requireAuth, (_req, res) => {
-    const rows = db.prepare('SELECT name, id, doc, updated_at FROM collections').all() as Array<{
+  app.get('/api/state', requireAuth, async (_req, res) => {
+    const rows = await db.prepare('SELECT name, id, doc, updated_at FROM collections').all() as Array<{
       name: string; id: string; doc: string; updated_at: string;
     }>;
     const state: Record<string, unknown> = {};
@@ -709,7 +712,7 @@ export function registerApi(app: Express) {
     res.json({ ok: true, state, updatedAt: latest || null });
   });
 
-  app.put('/api/state', requireAuth, (req, res) => {
+  app.put('/api/state', requireAuth, async (req, res) => {
     // Terima { state: {...} } (penuh) atau { patch: {...} } (hanya field berubah).
     const patch = (req.body?.patch ?? req.body?.state) as Record<string, unknown> | undefined;
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
@@ -722,17 +725,14 @@ export function registerApi(app: Express) {
       return;
     }
     const ts = nowIso();
-    const tx = db.transaction(() => {
+    await db.tx(async (client) => {
       for (const key of keys) {
         const val = patch[key];
         if (Array.isArray(val)) {
-          const ins = db.prepare(
-            `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
-          );
           const keepIds = new Set<string>();
           let maxItemTs = '';
-          val.forEach((item, idx) => {
+          for (let idx = 0; idx < val.length; idx += 1) {
+            const item = val[idx];
             const id =
               item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string'
                 ? String((item as Record<string, unknown>).id)
@@ -744,34 +744,37 @@ export function registerApi(app: Express) {
                 ? String((item as Record<string, unknown>).updatedAt)
                 : '';
             if (itemTs > maxItemTs) maxItemTs = itemTs;
-            ins.run(key, shortId, JSON.stringify(item), ts, ts);
-          });
+            await client.query(
+              `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
+              [key, shortId, JSON.stringify(item), ts, ts],
+            );
+          }
           // Hapus hanya baris yang lebih lama dari item terbaru di payload,
           // supaya data yang dibuat dari perangkat lain (mis. Android) tidak tertimpa.
-          const existing = db.prepare('SELECT id, updated_at FROM collections WHERE name = ?').all(key) as Array<{
+          const existing = (await client.query('SELECT id, updated_at FROM collections WHERE name = $1', [key])).rows as Array<{
             id: string; updated_at: string;
           }>;
-          const del = db.prepare('DELETE FROM collections WHERE name = ? AND id = ?');
           for (const row of existing) {
             if (keepIds.has(row.id)) continue;
             if (maxItemTs && row.updated_at > maxItemTs) continue;
-            del.run(key, row.id);
+            await client.query('DELETE FROM collections WHERE name = $1 AND id = $2', [key, row.id]);
           }
         } else if (val && typeof val === 'object') {
-          db.prepare('DELETE FROM collections WHERE name = ?').run(key);
-          db.prepare(
-            `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, 'main', ?, ?, ?)`,
-          ).run(key, JSON.stringify(val), ts, ts);
+          await client.query('DELETE FROM collections WHERE name = $1', [key]);
+          await client.query(
+            `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ($1, 'main', $2, $3, $4)`,
+            [key, JSON.stringify(val), ts, ts],
+          );
         }
       }
     });
-    tx();
     res.json({ ok: true, updatedAt: ts, keys: keys.length });
   });
 
   // ---- Absensi idempotent dengan client_uuid ----
   // ---- Upload file (foto bukti / selfie) ----
-  app.post('/api/uploads', requireAuth, (req, res) => {
+  app.post('/api/uploads', requireAuth, async (req, res) => {
     const { dataUrl, name } = req.body ?? {};
     if (typeof dataUrl !== 'string') {
       res.status(400).json({ ok: false, error: 'dataUrl wajib string.' });
@@ -796,7 +799,7 @@ export function registerApi(app: Express) {
 
   app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: true }));
 
-  app.post('/api/attendance', requireAuth, (req, res) => {
+  app.post('/api/attendance', requireAuth, async (req, res) => {
     const user = (req as AuthedReq).user!;
     const b = req.body ?? {};
     const employeeId = String(b.employeeId || user.id);
@@ -808,13 +811,13 @@ export function registerApi(app: Express) {
       return;
     }
     const clientUuid = typeof b.clientUuid === 'string' && b.clientUuid ? b.clientUuid.slice(0, 80) : `srv_${crypto.randomUUID()}`;
-    const existing = db.prepare('SELECT id FROM attendance_events WHERE client_uuid = ?').get(clientUuid);
+    const existing = await db.prepare('SELECT id FROM attendance_events WHERE client_uuid = ?').get(clientUuid);
     if (existing) {
       res.json({ ok: true, duplicate: true, id: (existing as { id: string }).id });
       return;
     }
     const id = `att_${crypto.randomUUID()}`;
-    db.prepare(
+    await db.prepare(
       `INSERT INTO attendance_events (id, employee_id, date, kind, clock, lat, lng, accuracy, distance_m, label, photo, client_uuid, created_at_device, server_received_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
@@ -831,7 +834,7 @@ export function registerApi(app: Express) {
     );
     // Tulis juga ke state.attendance (bentuk web) agar absensi APK terlihat di web.
     try {
-      const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('attendance', 'main') as
+      const row = await db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('attendance', 'main') as
         | { doc: string }
         | undefined;
       const map = row ? (JSON.parse(row.doc) as Record<string, Record<string, Record<string, unknown>>>) : {};
@@ -863,7 +866,7 @@ export function registerApi(app: Express) {
       }
       day[employeeId] = rec;
       map[date] = day;
-      db.prepare(
+      await db.prepare(
         `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('attendance', 'main', ?, ?, ?)
          ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
       ).run(JSON.stringify(map), nowIso(), nowIso());
@@ -873,17 +876,17 @@ export function registerApi(app: Express) {
     res.status(201).json({ ok: true, id });
   });
 
-  app.get('/api/attendance', requireAuth, (req, res) => {
+  app.get('/api/attendance', requireAuth, async (req, res) => {
     const employeeId = typeof req.query.employeeId === 'string' ? req.query.employeeId : '';
     const rows = employeeId
-      ? db.prepare('SELECT * FROM attendance_events WHERE employee_id = ? ORDER BY date DESC, clock DESC LIMIT 200').all(employeeId)
-      : db.prepare('SELECT * FROM attendance_events ORDER BY date DESC, clock DESC LIMIT 200').all();
+      ? await db.prepare('SELECT * FROM attendance_events WHERE employee_id = ? ORDER BY date DESC, clock DESC LIMIT 200').all(employeeId)
+      : await db.prepare('SELECT * FROM attendance_events ORDER BY date DESC, clock DESC LIMIT 200').all();
     res.json({ ok: true, items: rows });
   });
 
   // ---- PM & BAST (dibaca dari state web pmRecords) ----
-  app.get('/api/pm', requireAuth, (_req, res) => {
-    const rows = db.prepare("SELECT id, doc, updated_at FROM collections WHERE name = 'pmRecords' ORDER BY updated_at DESC").all() as Array<{
+  app.get('/api/pm', requireAuth, async (_req, res) => {
+    const rows = await db.prepare("SELECT id, doc, updated_at FROM collections WHERE name = 'pmRecords' ORDER BY updated_at DESC").all() as Array<{
       id: string; doc: string; updated_at: string;
     }>;
     const items = rows.map((r) => {
@@ -909,8 +912,8 @@ export function registerApi(app: Express) {
   });
 
   // ---- Jam kerja / shift (dibaca dari state web workHourSettings) ----
-  app.get('/api/workhours', requireAuth, (_req, res) => {
-    const row = db.prepare("SELECT doc FROM collections WHERE name = 'workHourSettings' AND id = 'main'").get() as
+  app.get('/api/workhours', requireAuth, async (_req, res) => {
+    const row = await db.prepare("SELECT doc FROM collections WHERE name = 'workHourSettings' AND id = 'main'").get() as
       | { doc: string }
       | undefined;
     if (!row) {
@@ -931,9 +934,9 @@ export function registerApi(app: Express) {
     'bankName', 'bankAccountNumber', 'bankAccountHolder',
   ] as const;
 
-  function findEmployeeDoc(employeeId: string): { id: string; doc: Record<string, unknown> } | null {
+  async function findEmployeeDoc(employeeId: string): Promise<{ id: string; doc: Record<string, unknown> } | null> {
     if (!employeeId) return null;
-    const row = db.prepare('SELECT id, doc FROM collections WHERE name = ? AND id = ?').get('employees', employeeId) as
+    const row = (await db.prepare('SELECT id, doc FROM collections WHERE name = ? AND id = ?').get('employees', employeeId)) as
       | { id: string; doc: string }
       | undefined;
     if (!row) return null;
@@ -944,9 +947,9 @@ export function registerApi(app: Express) {
     }
   }
 
-  app.get('/api/me/profile', requireAuth, (req, res) => {
+  app.get('/api/me/profile', requireAuth, async (req, res) => {
     const user = (req as AuthedReq).user!;
-    const found = findEmployeeDoc(user.employeeId);
+    const found = await findEmployeeDoc(user.employeeId);
     res.json({
       ok: true,
       employeeId: user.employeeId || '',
@@ -956,14 +959,14 @@ export function registerApi(app: Express) {
     });
   });
 
-  app.put('/api/me/profile', requireAuth, (req, res) => {
+  app.put('/api/me/profile', requireAuth, async (req, res) => {
     const user = (req as AuthedReq).user!;
     const body = (req.body ?? {}) as Record<string, unknown>;
     const ts = nowIso();
     let employeeId = user.employeeId;
     let doc: Record<string, unknown> = {};
 
-    const existing = findEmployeeDoc(employeeId);
+    const existing = await findEmployeeDoc(employeeId);
     if (existing) {
       doc = { ...existing.doc };
     } else {
@@ -998,13 +1001,13 @@ export function registerApi(app: Express) {
     doc.profileCompletedAt = ts;
     doc.updatedAt = ts;
 
-    db.prepare(
+    await db.prepare(
       `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('employees', ?, ?, ?, ?)
        ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
     ).run(employeeId, JSON.stringify(doc), ts, ts);
 
     if (employeeId !== user.employeeId) {
-      db.prepare('UPDATE users SET employee_id = ? WHERE id = ?').run(employeeId, user.id);
+      await db.prepare('UPDATE users SET employee_id = ? WHERE id = ?').run(employeeId, user.id);
     }
     res.json({ ok: true, employeeId, profile: doc });
   });
@@ -1025,9 +1028,9 @@ export function registerApi(app: Express) {
     ],
   };
 
-  app.get('/api/rbac', requireAuth, (req, res) => {
+  app.get('/api/rbac', requireAuth, async (req, res) => {
     const user = (req as AuthedReq).user!;
-    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('rolePermissions', 'main') as
+    const row = await db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('rolePermissions', 'main') as
       | { doc: string }
       | undefined;
     let matrix: Record<string, Record<string, { view?: boolean }>> | null = null;
@@ -1051,10 +1054,10 @@ export function registerApi(app: Express) {
   });
 
   // ---- Geofence config (satu dokumen) ----
-  app.get('/api/geofence', requireAuth, (_req, res) => {
+  app.get('/api/geofence', requireAuth, async (_req, res) => {
     // Sumber utama: pengaturan geofence dari web (state.geofenceSettings).
     // Fallback: dokumen set_geofence yang diisi dari aplikasi Android.
-    const fromWeb = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('geofenceSettings', 'main') as
+    const fromWeb = await db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('geofenceSettings', 'main') as
       | { doc: string }
       | undefined;
     if (fromWeb) {
@@ -1068,16 +1071,16 @@ export function registerApi(app: Express) {
         // lanjut ke fallback
       }
     }
-    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_geofence', 'default') as
+    const row = await db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_geofence', 'default') as
       | { doc: string }
       | undefined;
     res.json({ ok: true, config: row ? JSON.parse(row.doc) : null, source: row ? 'android' : 'none' });
   });
 
-  app.put('/api/geofence', requireAuth, (req, res) => {
+  app.put('/api/geofence', requireAuth, async (req, res) => {
     const doc = req.body ?? {};
     const ts = nowIso();
-    db.prepare(
+    await db.prepare(
       `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('set_geofence', 'default', ?, ?, ?)
        ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
     ).run(JSON.stringify(doc), ts, ts);
@@ -1085,8 +1088,8 @@ export function registerApi(app: Express) {
   });
 
   // ---- Versi aplikasi Android (cek update) ----
-  app.get('/api/app/version', (_req, res) => {
-    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_app', 'android') as
+  app.get('/api/app/version', async (_req, res) => {
+    const row = await db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_app', 'android') as
       | { doc: string }
       | undefined;
     const stored = row ? JSON.parse(row.doc) : {};
@@ -1099,7 +1102,7 @@ export function registerApi(app: Express) {
     });
   });
 
-  app.put('/api/app/version', requireAuth, (req, res) => {
+  app.put('/api/app/version', requireAuth, async (req, res) => {
     const user = (req as AuthedReq).user!;
     if (user.role !== 'Admin') {
       res.status(403).json({ ok: false, error: 'Hanya Admin yang dapat mengubah versi aplikasi.' });
@@ -1107,7 +1110,7 @@ export function registerApi(app: Express) {
     }
     const doc = req.body ?? {};
     const ts = nowIso();
-    db.prepare(
+    await db.prepare(
       `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('set_app', 'android', ?, ?, ?)
        ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
     ).run(JSON.stringify(doc), ts, ts);

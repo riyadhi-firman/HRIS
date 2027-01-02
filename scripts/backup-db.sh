@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# Backup SQLite harian + rotasi 7 hari. Jalankan via cron.
+# Backup PostgreSQL harian (pg_dump) + rotasi 7 hari. Jalankan via cron.
 set -euo pipefail
-DB="${DATA_DB_PATH:-/var/www/OFFICE/data/app.db}"
 DEST="${BACKUP_DIR:-/var/www/OFFICE/data/backups}"
 KEEP="${BACKUP_KEEP:-7}"
 mkdir -p "$DEST"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-OUT="$DEST/app-$STAMP.db"
-node -e "
-const D=require('/var/www/OFFICE/node_modules/better-sqlite3');
-const db=new D(process.argv[1],{readonly:true});
-db.backup(process.argv[2]).then(()=>{db.close();console.log('backup ok',process.argv[2]);}).catch(e=>{console.error(e);process.exit(1);});
-" "$DB" "$OUT"
-ls -1t "$DEST"/app-*.db 2>/dev/null | tail -n +$((KEEP+1)) | xargs -r rm -f
+OUT="$DEST/netkerja-$STAMP.sql.gz"
+
+if [ -z "${DATABASE_URL:-}" ] && [ -f /var/www/OFFICE/.env ]; then
+  DATABASE_URL="$(grep -E '^DATABASE_URL=' /var/www/OFFICE/.env | tail -1 | cut -d= -f2-)"
+fi
+if [ -z "${DATABASE_URL:-}" ]; then
+  echo "DATABASE_URL belum di-set" >&2
+  exit 1
+fi
+
+pg_dump --no-owner --no-privileges "$DATABASE_URL" | gzip -9 > "$OUT"
+echo "backup ok $OUT"
+ls -1t "$DEST"/netkerja-*.sql.gz 2>/dev/null | tail -n +$((KEEP+1)) | xargs -r rm -f

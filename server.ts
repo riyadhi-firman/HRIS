@@ -88,7 +88,7 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '8mb' }));
 
-  registerApi(app);
+  await registerApi(app);
   registerFaceVerifyRoutes(app);
 
   // Check Telegram bot configuration status (never returns token)
