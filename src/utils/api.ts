@@ -83,6 +83,37 @@ export async function apiNeedsSetup(): Promise<boolean> {
   return r.needsSetup;
 }
 
+/** CRUD akun di server (dipakai tab Akun User agar sama dengan yang dipakai APK). */
+export async function apiCreateUser(payload: {
+  username: string;
+  password: string;
+  displayName: string;
+  role: string;
+  employeeId?: string;
+}): Promise<void> {
+  await request('/api/users', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function apiUpdateUser(
+  id: string,
+  payload: {
+    username?: string;
+    displayName?: string;
+    password?: string;
+    role?: string;
+    employeeId?: string;
+    status?: string;
+    passwordHash?: string;
+    passwordSalt?: string;
+  },
+): Promise<void> {
+  await request(`/api/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+}
+
+export async function apiDeleteUser(id: string): Promise<void> {
+  await request(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export async function apiLogout(): Promise<void> {
   try {
     await request('/api/auth/logout', { method: 'POST' });

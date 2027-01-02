@@ -1053,6 +1053,21 @@ export default function App() {
         `@${cleanUsername} (${payload.displayName}) — peran ${payload.role}`,
       ),
     }));
+    // Daftarkan juga ke server agar akun langsung bisa login di APK.
+    if (isApiEnabled()) {
+      try {
+        const { apiCreateUser } = await import('./utils/api');
+        await apiCreateUser({
+          username: cleanUsername,
+          password: payload.password,
+          displayName: payload.displayName,
+          role: payload.role,
+          employeeId: payload.employeeId,
+        });
+      } catch {
+        // fallback: efek /api/users/sync akan menyinkronkan hash PBKDF2 berikutnya
+      }
+    }
     showToast(`Akun @${cleanUsername} berhasil dibuat.`);
     return null;
   };
@@ -1102,11 +1117,27 @@ export default function App() {
         `@${cleanUsername} (${payload.displayName}) — ${payload.role}, ${payload.status}`,
       ),
     }));
+    if (isApiEnabled()) {
+      try {
+        const { apiUpdateUser } = await import('./utils/api');
+        await apiUpdateUser(payload.id, {
+          username: cleanUsername,
+          displayName: payload.displayName,
+          password: payload.password,
+          role: payload.role,
+          employeeId: payload.employeeId,
+          status: payload.status,
+          ...(nextHash && nextSalt ? { passwordHash: nextHash, passwordSalt: nextSalt } : {}),
+        });
+      } catch {
+        // fallback sync berikutnya
+      }
+    }
     showToast(`Akun @${cleanUsername} diperbarui.`);
     return null;
   };
 
-  const handleDeleteAccount = (accountId: string) => {
+  const handleDeleteAccount = async (accountId: string) => {
     if (accountId === currentUserId) {
       showToast('Tidak dapat menghapus akun yang sedang aktif.');
       return;
@@ -1131,7 +1162,41 @@ export default function App() {
         ),
       };
     });
+    if (isApiEnabled()) {
+      try {
+        const { apiDeleteUser } = await import('./utils/api');
+        await apiDeleteUser(accountId);
+      } catch {
+        // tetap terhapus lokal; server bisa dibersihkan lewat panel Akun Server
+      }
+    }
     showToast('Akun user dihapus.');
+  };
+
+  // Gabungkan akun yang hanya ada di server (mis. dibuat/termigrasi dari APK)
+  // ke daftar Akun User agar bisa dikelola (edit/hapus) dari web.
+  const handleMergeServerAccounts = (users: Array<{
+    id: string; username: string; displayName: string; role: string;
+    employeeId?: string; status: string; createdAt?: string; lastLoginAt?: string | null;
+  }>) => {
+    setState((prev) => {
+      const have = new Set(prev.userAccounts.map((a) => normalizeUsername(a.username)));
+      const missing = users.filter((u) => !have.has(normalizeUsername(u.username)));
+      if (missing.length === 0) return prev;
+      const merged: UserAccount[] = missing.map((u) => ({
+        id: u.id,
+        username: normalizeUsername(u.username),
+        displayName: u.displayName || u.username,
+        role: (['Admin', 'Supervisor', 'Karyawan'].includes(u.role) ? u.role : 'Karyawan') as UserRole,
+        employeeId: u.employeeId ?? '',
+        passwordHash: '',
+        passwordSalt: '',
+        status: u.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        createdAt: u.createdAt ?? new Date().toISOString(),
+        lastLoginAt: u.lastLoginAt ?? undefined,
+      }));
+      return { ...prev, userAccounts: [...prev.userAccounts, ...merged] };
+    });
   };
 
   // RBAC handlers
@@ -7586,6 +7651,7 @@ export default function App() {
                 onCreateAccount={handleCreateAccount}
                 onUpdateAccount={handleUpdateAccount}
                 onDeleteAccount={handleDeleteAccount}
+                onMergeServerAccounts={handleMergeServerAccounts}
               />
             )}
 
