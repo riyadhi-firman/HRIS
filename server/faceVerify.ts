@@ -33,6 +33,113 @@ function createGeminiClient(): GoogleGenAI | null {
   });
 }
 
+// ---- 9Router (OpenAI-compatible gateway) ----
+// Set 9ROUTER_BASE_URL (mis. http://localhost:20128/v1) + 9ROUTER_API_KEY + 9ROUTER_MODEL.
+// Bila tersedia, verifikasi wajah memakai 9Router; jika tidak, fallback ke Gemini SDK.
+function routerConfig(): { baseUrl: string; apiKey: string; model: string } | null {
+  const baseUrl = (process.env.NINE_ROUTER_BASE_URL ?? process.env['9ROUTER_BASE_URL'] ?? '').trim().replace(/\/+$/, '');
+  const apiKey = (process.env.NINE_ROUTER_API_KEY ?? process.env['9ROUTER_API_KEY'] ?? '').trim();
+  const model = (process.env.NINE_ROUTER_MODEL ?? process.env['9ROUTER_MODEL'] ?? 'gemini-2.5-flash').trim();
+  if (!baseUrl) return null;
+  return { baseUrl, apiKey, model };
+}
+
+const FACE_SYSTEM_PROMPT =
+  'Anda adalah sistem verifikasi wajah absensi HRIS yang ketat namun adil. ' +
+  'Bandingkan Gambar 1 (foto profil terdaftar) dengan Gambar 2 (foto selfie kamera langsung). ' +
+  'Toleransi wajar: perbedaan pencahayaan, ekspresi ringan, sudut kepala sedikit berbeda, kacamata, hijab, atau janggut/rambut rapi. ' +
+  'Tolak (matched: false) apabila: wajah terlihat jelas merupakan orang berbeda, tidak ada wajah jelas pada salah satu gambar, ' +
+  'terdapat lebih dari satu wajah dominan yang membingungkan, wajah tertutup penuh, atau Gambar 2 tampak jelas sebagai foto dari layar/kertas/foto cetak (spoofing). ' +
+  'Balas HANYA JSON valid dengan skema: {"matched":boolean,"confidence":integer 0-100,"faceDetectedReference":boolean,"faceDetectedLive":boolean,"possibleSpoof":boolean,"reason":string (Bahasa Indonesia, maks 18 kata)}.';
+
+interface FaceVerdict {
+  matched?: boolean;
+  confidence?: number;
+  faceDetectedReference?: boolean;
+  faceDetectedLive?: boolean;
+  possibleSpoof?: boolean;
+  reason?: string;
+}
+
+function extractJsonObject(raw: string): FaceVerdict | null {
+  const cleaned = raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  try {
+    return JSON.parse(cleaned) as FaceVerdict;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1)) as FaceVerdict;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function verifyViaRouter(
+  cfg: { baseUrl: string; apiKey: string; model: string },
+  referenceImg: ParsedImage,
+  liveImg: ParsedImage,
+  employeeName: string,
+): Promise<FaceVerdict> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature: 0,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: FACE_SYSTEM_PROMPT },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Gambar 1 — Foto profil terdaftar:' },
+              { type: 'image_url', image_url: { url: `data:${referenceImg.mimeType};base64,${referenceImg.data}` } },
+              { type: 'text', text: 'Gambar 2 — Foto selfie kamera depan langsung saat absensi:' },
+              { type: 'image_url', image_url: { url: `data:${liveImg.mimeType};base64,${liveImg.data}` } },
+              {
+                type: 'text',
+                text: employeeName
+                  ? `Evaluasi apakah wajah pada Gambar 2 adalah orang yang sama dengan Gambar 1 (karyawan: ${employeeName}).`
+                  : 'Evaluasi apakah wajah pada Gambar 2 adalah orang yang sama dengan Gambar 1.',
+              },
+            ],
+          },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => null)) as
+      | { choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>; error?: { message?: string } }
+      | null;
+    if (!res.ok) {
+      const msg = data?.error?.message || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    const content = data?.choices?.[0]?.message?.content;
+    const raw = typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content.map((c) => c.text ?? '').join('')
+        : '';
+    const parsed = extractJsonObject(raw);
+    if (!parsed) throw new Error('Respon 9Router tidak berisi JSON valid.');
+    return parsed;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function clampConfidence(value: unknown): number {
   const num = typeof value === 'number' && Number.isFinite(value) ? value : 0;
   return Math.max(0, Math.min(100, Math.round(num)));
@@ -86,21 +193,48 @@ export function registerFaceVerifyRoutes(app: Express): void {
       return;
     }
 
-    const ai = createGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        ok: false,
-        error: 'Verifikasi wajah otomatis belum aktif karena GEMINI_API_KEY belum tersedia di Settings > Secrets.',
-      });
-      return;
-    }
-
     const employeeName =
       typeof req.body?.employeeName === 'string'
         ? req.body.employeeName.trim().slice(0, 80)
         : '';
 
+    const router = routerConfig();
+    const ai = router ? null : createGeminiClient();
+    if (!router && !ai) {
+      res.status(503).json({
+        ok: false,
+        error: 'Verifikasi wajah otomatis belum aktif: set 9ROUTER_BASE_URL (9Router) atau GEMINI_API_KEY di .env.',
+      });
+      return;
+    }
+
     try {
+      if (router) {
+        const parsed = await verifyViaRouter(router, referenceImg, liveImg, employeeName);
+        const confidence = clampConfidence(parsed.confidence);
+        const faceDetectedReference = Boolean(parsed.faceDetectedReference);
+        const faceDetectedLive = Boolean(parsed.faceDetectedLive);
+        const possibleSpoof = Boolean(parsed.possibleSpoof);
+        const matched =
+          Boolean(parsed.matched) && faceDetectedReference && faceDetectedLive && !possibleSpoof && confidence >= 60;
+        const fallbackReason = !faceDetectedReference
+          ? 'Wajah pada foto profil terdaftar kurang jelas.'
+          : !faceDetectedLive
+            ? 'Wajah tidak terdeteksi jelas pada foto kamera.'
+            : possibleSpoof
+              ? 'Foto terindikasi diambil dari layar atau cetakan.'
+              : matched
+                ? 'Wajah cocok dengan foto profil terdaftar.'
+                : 'Wajah tidak cocok dengan foto profil terdaftar.';
+        const reason =
+          typeof parsed.reason === 'string' && parsed.reason.trim()
+            ? parsed.reason.trim().slice(0, 160)
+            : fallbackReason;
+        res.json({ ok: true, matched, confidence, faceDetectedReference, faceDetectedLive, possibleSpoof, reason, provider: '9router' });
+        return;
+      }
+
+      if (!ai) throw new Error('Gemini client tidak tersedia.');
       const interaction = await ai.interactions.create({
         model: VERIFY_MODEL,
         system_instruction:
@@ -229,6 +363,7 @@ export function registerFaceVerifyRoutes(app: Express): void {
         faceDetectedLive,
         possibleSpoof,
         reason,
+        provider: 'gemini',
       });
     } catch (err) {
       const mapped = mapGeminiError(err);
