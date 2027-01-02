@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import { PgDb } from './pgdb.ts';
+import { readServiceAccount, sendFcmPush } from './fcm.ts';
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.resolve(process.cwd(), 'data', 'uploads');
 
@@ -60,8 +61,10 @@ async function initDb() {
       user_id TEXT NOT NULL,
       platform TEXT,
       version TEXT,
+      fcm_token TEXT,
       last_seen_at TEXT NOT NULL
     );
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS fcm_token TEXT;
     CREATE INDEX IF NOT EXISTS idx_collections_name ON collections (name);
     CREATE INDEX IF NOT EXISTS idx_attendance_employee ON attendance_events (employee_id, date DESC);
   `);
@@ -437,12 +440,48 @@ export async function registerApi(app: Express) {
   app.post('/api/devices', requireAuth, async (req, res) => {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    const { platform, version } = req.body ?? {};
+    const { platform, version, fcmToken } = req.body ?? {};
+    const fcm = typeof fcmToken === 'string' ? fcmToken.trim().slice(0, 500) : '';
     await db.prepare(
-      `INSERT INTO devices (token, user_id, platform, version, last_seen_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, version = excluded.version, last_seen_at = excluded.last_seen_at`,
-    ).run(token, (req as AuthedReq).user!.id, String(platform || ''), String(version || ''), nowIso());
-    res.json({ ok: true });
+      `INSERT INTO devices (token, user_id, platform, version, fcm_token, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, version = excluded.version,
+         fcm_token = COALESCE(NULLIF(excluded.fcm_token, ''), devices.fcm_token),
+         last_seen_at = excluded.last_seen_at`,
+    ).run(token, (req as AuthedReq).user!.id, String(platform || ''), String(version || ''), fcm, nowIso());
+    res.json({ ok: true, fcmRegistered: fcm.length > 0 });
+  });
+
+  // ---- Kirim push FCM (dipakai web/APK saat tiket P1/P2 baru) ----
+  app.post('/api/notify', requireAuth, async (req, res) => {
+    const b = req.body ?? {};
+    const title = typeof b.title === 'string' ? b.title.trim().slice(0, 120) : '';
+    const body = typeof b.body === 'string' ? b.body.trim().slice(0, 500) : '';
+    if (!title || !body) {
+      res.status(400).json({ ok: false, error: 'title dan body wajib diisi.' });
+      return;
+    }
+    const userIds = Array.isArray(b.userIds) ? b.userIds.map((x: unknown) => String(x)) : [];
+    const rows = (userIds.length > 0
+      ? await db.prepare('SELECT fcm_token FROM devices WHERE fcm_token IS NOT NULL AND fcm_token <> \'\' AND user_id = ANY(?)').all(userIds)
+      : await db.prepare('SELECT fcm_token FROM devices WHERE fcm_token IS NOT NULL AND fcm_token <> \'\'').all()) as Array<{ fcm_token: string }>;
+    const tokens = rows.map((r) => r.fcm_token).filter(Boolean);
+    const result = await sendFcmPush({
+      tokens,
+      title,
+      body,
+      data: b.data && typeof b.data === 'object' ? b.data : undefined,
+    });
+    res.json({ ok: result.ok, sent: result.sent, failed: result.failed, errors: result.errors, skippedReason: result.skippedReason });
+  });
+
+  app.get('/api/devices', requireAuth, async (req, res) => {
+    const actor = (req as AuthedReq).user!;
+    if (actor.role !== 'Admin') {
+      res.status(403).json({ ok: false, error: 'Hanya Admin.' });
+      return;
+    }
+    const rows = (await db.prepare('SELECT token, user_id, platform, version, fcm_token IS NOT NULL AS has_fcm, last_seen_at FROM devices ORDER BY last_seen_at DESC LIMIT 100').all()) as Array<Record<string, unknown>>;
+    res.json({ ok: true, devices: rows, fcmReady: Boolean(readServiceAccount()) });
   });
 
   // ---- Koleksi generik: /api/collections/:name ----
@@ -546,10 +585,39 @@ export async function registerApi(app: Express) {
     }
     const doc = normalizeDoc(name, rawDoc as Record<string, unknown>);
     const ts = nowIso();
+    const prev = (await db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get(name, id)) as
+      | { doc: string }
+      | undefined;
     await db.prepare(
       `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
     ).run(name, id, JSON.stringify(doc), ts, ts);
+
+    // Tiket P1/P2 baru (atau severity naik) -> push FCM ke semua device terdaftar.
+    if (name === 'incidentTickets') {
+      const sev = String(doc.severity ?? '');
+      const status = String(doc.status ?? '');
+      const isHigh = sev.startsWith('P1') || sev.startsWith('P2');
+      const isOpen = status !== 'Selesai';
+      let prevSev = '';
+      try {
+        prevSev = prev ? String((JSON.parse(prev.doc) as Record<string, unknown>).severity ?? '') : '';
+      } catch {
+        prevSev = '';
+      }
+      const newlyHigh = isHigh && isOpen && prevSev !== sev;
+      if (newlyHigh) {
+        const tokens = (await db.prepare(
+          "SELECT fcm_token FROM devices WHERE fcm_token IS NOT NULL AND fcm_token <> ''",
+        ).all()) as Array<{ fcm_token: string }>;
+        void sendFcmPush({
+          tokens: tokens.map((t) => t.fcm_token),
+          title: `Tiket ${sev} — ${doc.ticketNumber ?? id}`,
+          body: String(doc.title ?? 'Tiket baru'),
+          data: { ticketId: String(id), severity: sev },
+        }).catch(() => {});
+      }
+    }
     res.json({ ok: true, id, updatedAt: ts });
   });
 

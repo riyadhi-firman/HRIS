@@ -165,7 +165,7 @@ class Api {
     try {
       await _post('/api/devices', {
         'platform': Platform.isAndroid ? 'android' : Platform.operatingSystem,
-        'version': '1.9.0+18',
+        'version': '2.0.1+20',
         if (fcmToken != null && fcmToken.isNotEmpty) 'fcmToken': fcmToken,
       });
     } catch (_) {}
