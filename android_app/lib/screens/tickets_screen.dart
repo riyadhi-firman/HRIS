@@ -41,7 +41,7 @@ class _TicketsScreenState extends State<TicketsScreen> {
       builder: (context, _) {
         final tickets = Repo.I.tickets;
         final open = tickets.where((t) => (t['status'] ?? '') != 'Selesai').length;
-        final p1 = tickets.where((t) => (t['severity'] ?? '') == 'P1').length;
+        final p1 = tickets.where((t) => _sevCode(t) == 'P1').length;
         final done = tickets.where((t) => t['status'] == 'Selesai').length;
         final compliance = tickets.isEmpty ? '—' : '${((done / tickets.length) * 100).round()}%';
         return Scaffold(
@@ -88,6 +88,13 @@ class _TicketsScreenState extends State<TicketsScreen> {
     );
   }
 
+  /// Web menyimpan severity sebagai 'P1 - Kritis'; Android memakai kode 'P1'.
+  static String _sevCode(Map<String, dynamic> t) {
+    final raw = (t['severity'] ?? 'P3').toString().trim();
+    if (raw.isEmpty) return 'P3';
+    return raw.split(' ').first;
+  }
+
   Widget _kpi(String label, String value, Color color) {
     return Card(
       child: Padding(
@@ -104,7 +111,7 @@ class _TicketsScreenState extends State<TicketsScreen> {
   }
 
   Widget _ticketCard(Map<String, dynamic> t) {
-    final sev = (t['severity'] ?? 'P3').toString();
+    final sev = _sevCode(t);
     final (fg, bg) = switch (sev) {
       'P1' => (NK.danger, NK.dangerBg),
       'P2' => (NK.warning, NK.warningBg),

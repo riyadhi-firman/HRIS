@@ -150,7 +150,87 @@ function nowIso() {
 }
 
 // ponytail: satu table JSON generik untuk semua modul. Pecah jadi tabel relasional kalau query/filter berat.
-const COLLECTION_NAME_RE = /^[a-z0-9_]{2,40}$/;
+const COLLECTION_NAME_RE = /^[a-zA-Z0-9_]{2,40}$/;
+
+// Alias nama koleksi Android (snake_case) -> field AppState web (camelCase).
+// Dipakai di /api/collections/:name agar data APK dan web berbagi dokumen yang sama.
+const COLLECTION_ALIAS: Record<string, string> = {
+  worktasks: 'workTasks',
+  tickets: 'incidentTickets',
+  leave_requests: 'leaveRequests',
+  overtime_requests: 'overtimeRequests',
+  expense_claims: 'expenseClaims',
+  kpi_evaluations: 'kpiEvaluations',
+  purchase_requests: 'purchaseRequests',
+  fleet_vehicles: 'fleetVehicles',
+  network_nodes: 'networkNodes',
+  ip_allocations: 'ipAllocations',
+  rma_claims: 'rmaClaims',
+  cash_transactions: 'cashTransactions',
+  upstream_vendors: 'upstreamVendors',
+  hse_permits: 'hsePermits',
+  noc_job_requests: 'nocJobRequests',
+  payroll_archives: 'payrollArchives',
+  customers: 'customersCatalog',
+  inventory_items: 'toolsMaterialsCatalog',
+  shift_schedules: 'schedules',
+  // ponytail: web memecah penjualan jadi 4 koleksi; Android pakai satu. Map ke BoQ.
+  sales_projects: 'boqRecords',
+};
+
+function resolveCollection(name: string): string {
+  return COLLECTION_ALIAS[name] ?? name;
+}
+
+// Normalisasi nilai enum Android -> enum web agar dokumen terbaca benar di kedua sisi.
+const TASK_STATUS_MAP: Record<string, string> = {
+  Review: 'Menunggu Review',
+  Selesai: 'Selesai',
+  Berjalan: 'Berjalan',
+  Ditunda: 'Ditunda',
+  'Belum Mulai': 'Belum Mulai',
+};
+
+const SEVERITY_MAP: Record<string, string> = {
+  P1: 'P1 - Kritis',
+  P2: 'P2 - Tinggi',
+  P3: 'P3 - Sedang',
+  P4: 'P4 - Rendah',
+};
+
+function normalizeDoc(collection: string, doc: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...doc };
+  if (collection === 'workTasks') {
+    const st = typeof out.status === 'string' ? out.status : '';
+    if (st && TASK_STATUS_MAP[st]) out.status = TASK_STATUS_MAP[st];
+    if (typeof out.date !== 'string' || !out.date) {
+      out.date = new Date().toISOString().slice(0, 10);
+    }
+    if (!Array.isArray(out.assigneeIds)) out.assigneeIds = [];
+    if (!Array.isArray(out.checklist)) out.checklist = [];
+    if (!Array.isArray(out.progressLogs)) out.progressLogs = [];
+    if (!Array.isArray(out.evidencePhotos)) out.evidencePhotos = [];
+    if (typeof out.priority !== 'string' || !out.priority) out.priority = 'Sedang';
+    if (typeof out.createdAt !== 'string' || !out.createdAt) out.createdAt = new Date().toISOString();
+  }
+  if (collection === 'incidentTickets') {
+    const sev = typeof out.severity === 'string' ? out.severity : '';
+    if (sev && SEVERITY_MAP[sev]) out.severity = SEVERITY_MAP[sev];
+    if (typeof out.ticketNumber !== 'string' || !out.ticketNumber) {
+      out.ticketNumber = String(out.id ?? '').slice(0, 12).toUpperCase() || 'TKT';
+    }
+    if (typeof out.reportedAt !== 'string' || !out.reportedAt) {
+      out.reportedAt = new Date().toISOString().slice(0, 16);
+    }
+    if (typeof out.slaTargetMinutes !== 'number') {
+      const sevNow = String(out.severity ?? '');
+      out.slaTargetMinutes = sevNow.startsWith('P1') ? 60 : sevNow.startsWith('P2') ? 240 : 1440;
+    }
+    if (typeof out.createdAt !== 'string' || !out.createdAt) out.createdAt = new Date().toISOString();
+    if (!Array.isArray(out.assigneeIds)) out.assigneeIds = [];
+  }
+  return out;
+}
 
 export function registerApi(app: Express) {
   initDb();
@@ -237,9 +317,56 @@ export function registerApi(app: Express) {
 
   // ---- Koleksi generik: /api/collections/:name ----
   app.get('/api/collections/:name', requireAuth, (req, res) => {
-    const name = String(req.params.name);
-    if (!COLLECTION_NAME_RE.test(name)) {
+    const rawName = String(req.params.name);
+    if (!COLLECTION_NAME_RE.test(rawName)) {
       res.status(400).json({ ok: false, error: 'Nama koleksi tidak valid.' });
+      return;
+    }
+    const name = resolveCollection(rawName);
+    if (rawName === 'attendance_records') {
+      // Bentuk web: state.attendance[date][employeeId] = AttendanceRecord.
+      // Android mengharapkan array datar; konversi di sini agar keduanya sinkron.
+      const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('attendance', 'main') as
+        | { doc: string }
+        | undefined;
+      const map = row ? (JSON.parse(row.doc) as Record<string, Record<string, Record<string, unknown>>>) : {};
+      const items: Array<Record<string, unknown>> = [];
+      for (const [date, byEmp] of Object.entries(map)) {
+        for (const [employeeId, rec] of Object.entries(byEmp ?? {})) {
+          if (!rec || typeof rec !== 'object') continue;
+          const r = rec as Record<string, unknown>;
+          if (r.checkIn) {
+            items.push({
+              id: `${date}_${employeeId}_in`,
+              employeeId,
+              date,
+              kind: 'in',
+              clock: r.checkIn,
+              locationLabel: r.checkInLocationLabel ?? '',
+              distanceM: r.checkInDistanceM ?? null,
+              lat: r.checkInLat ?? null,
+              lng: r.checkInLng ?? null,
+              status: r.status ?? 'Hadir',
+            });
+          }
+          if (r.checkOut) {
+            items.push({
+              id: `${date}_${employeeId}_out`,
+              employeeId,
+              date,
+              kind: 'out',
+              clock: r.checkOut,
+              locationLabel: r.checkOutLocationLabel ?? '',
+              distanceM: r.checkOutDistanceM ?? null,
+              lat: r.checkOutLat ?? null,
+              lng: r.checkOutLng ?? null,
+              status: r.status ?? 'Hadir',
+            });
+          }
+        }
+      }
+      items.sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.clock).localeCompare(String(a.clock)));
+      res.json({ ok: true, items });
       return;
     }
     const since = typeof req.query.since === 'string' ? req.query.since : '';
@@ -257,17 +384,19 @@ export function registerApi(app: Express) {
   });
 
   app.put('/api/collections/:name/:id', requireAuth, (req, res) => {
-    const name = String(req.params.name);
+    const rawName = String(req.params.name);
     const id = String(req.params.id);
-    if (!COLLECTION_NAME_RE.test(name) || !id) {
+    if (!COLLECTION_NAME_RE.test(rawName) || !id) {
       res.status(400).json({ ok: false, error: 'Nama koleksi atau id tidak valid.' });
       return;
     }
-    const doc = req.body;
-    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    const name = resolveCollection(rawName);
+    const rawDoc = req.body;
+    if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) {
       res.status(400).json({ ok: false, error: 'Body harus objek JSON.' });
       return;
     }
+    const doc = normalizeDoc(name, rawDoc as Record<string, unknown>);
     const ts = nowIso();
     db.prepare(
       `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, ?, ?, ?, ?)
@@ -277,12 +406,13 @@ export function registerApi(app: Express) {
   });
 
   app.delete('/api/collections/:name/:id', requireAuth, (req, res) => {
-    const name = String(req.params.name);
+    const rawName = String(req.params.name);
     const id = String(req.params.id);
-    if (!COLLECTION_NAME_RE.test(name)) {
+    if (!COLLECTION_NAME_RE.test(rawName)) {
       res.status(400).json({ ok: false, error: 'Nama koleksi tidak valid.' });
       return;
     }
+    const name = resolveCollection(rawName);
     db.prepare('DELETE FROM collections WHERE name = ? AND id = ?').run(name, id);
     res.json({ ok: true });
   });
@@ -436,20 +566,40 @@ export function registerApi(app: Express) {
     const tx = db.transaction(() => {
       for (const key of keys) {
         const val = patch[key];
-        db.prepare('DELETE FROM collections WHERE name = ?').run(key);
         if (Array.isArray(val)) {
           const ins = db.prepare(
             `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
           );
+          const keepIds = new Set<string>();
+          let maxItemTs = '';
           val.forEach((item, idx) => {
             const id =
               item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string'
                 ? String((item as Record<string, unknown>).id)
                 : `idx_${idx}`;
-            ins.run(key, id.slice(0, 80), JSON.stringify(item), ts, ts);
+            const shortId = id.slice(0, 80);
+            keepIds.add(shortId);
+            const itemTs =
+              item && typeof item === 'object' && typeof (item as Record<string, unknown>).updatedAt === 'string'
+                ? String((item as Record<string, unknown>).updatedAt)
+                : '';
+            if (itemTs > maxItemTs) maxItemTs = itemTs;
+            ins.run(key, shortId, JSON.stringify(item), ts, ts);
           });
+          // Hapus hanya baris yang lebih lama dari item terbaru di payload,
+          // supaya data yang dibuat dari perangkat lain (mis. Android) tidak tertimpa.
+          const existing = db.prepare('SELECT id, updated_at FROM collections WHERE name = ?').all(key) as Array<{
+            id: string; updated_at: string;
+          }>;
+          const del = db.prepare('DELETE FROM collections WHERE name = ? AND id = ?');
+          for (const row of existing) {
+            if (keepIds.has(row.id)) continue;
+            if (maxItemTs && row.updated_at > maxItemTs) continue;
+            del.run(key, row.id);
+          }
         } else if (val && typeof val === 'object') {
+          db.prepare('DELETE FROM collections WHERE name = ?').run(key);
           db.prepare(
             `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES (?, 'main', ?, ?, ?)`,
           ).run(key, JSON.stringify(val), ts, ts);
@@ -520,6 +670,47 @@ export function registerApi(app: Express) {
       typeof b.createdAtDevice === 'string' ? b.createdAtDevice : nowIso(),
       nowIso(),
     );
+    // Tulis juga ke state.attendance (bentuk web) agar absensi APK terlihat di web.
+    try {
+      const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('attendance', 'main') as
+        | { doc: string }
+        | undefined;
+      const map = row ? (JSON.parse(row.doc) as Record<string, Record<string, Record<string, unknown>>>) : {};
+      const day = (map[date] ??= {});
+      const rec = (day[employeeId] ??= {
+        employeeId,
+        date,
+        status: 'Hadir',
+        checkIn: '',
+        checkOut: '',
+        note: '',
+      }) as Record<string, unknown>;
+      if (kind === 'in') {
+        rec.checkIn = clock;
+        rec.checkInLat = typeof b.lat === 'number' ? b.lat : undefined;
+        rec.checkInLng = typeof b.lng === 'number' ? b.lng : undefined;
+        rec.checkInAccuracy = typeof b.accuracy === 'number' ? b.accuracy : undefined;
+        rec.checkInDistanceM = typeof b.distanceM === 'number' ? b.distanceM : undefined;
+        rec.checkInLocationLabel = typeof b.locationLabel === 'string' ? b.locationLabel : undefined;
+        if (typeof b.photo === 'string') rec.checkInPhotoDataUrl = b.photo;
+      } else {
+        rec.checkOut = clock;
+        rec.checkOutLat = typeof b.lat === 'number' ? b.lat : undefined;
+        rec.checkOutLng = typeof b.lng === 'number' ? b.lng : undefined;
+        rec.checkOutAccuracy = typeof b.accuracy === 'number' ? b.accuracy : undefined;
+        rec.checkOutDistanceM = typeof b.distanceM === 'number' ? b.distanceM : undefined;
+        rec.checkOutLocationLabel = typeof b.locationLabel === 'string' ? b.locationLabel : undefined;
+        if (typeof b.photo === 'string') rec.checkOutPhotoDataUrl = b.photo;
+      }
+      day[employeeId] = rec;
+      map[date] = day;
+      db.prepare(
+        `INSERT INTO collections (name, id, doc, updated_at, server_received_at) VALUES ('attendance', 'main', ?, ?, ?)
+         ON CONFLICT(name, id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at, server_received_at = excluded.server_received_at`,
+      ).run(JSON.stringify(map), nowIso(), nowIso());
+    } catch {
+      // gagal menulis state web tidak boleh menggagalkan absensi
+    }
     res.status(201).json({ ok: true, id });
   });
 
