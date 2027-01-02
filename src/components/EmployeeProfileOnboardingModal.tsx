@@ -594,7 +594,8 @@ export const EmployeeProfileOnboardingModal: React.FC<EmployeeProfileOnboardingM
         open={cameraOpen}
         title="Ambil Foto Selfie Profil"
         defaultFacingMode="user"
-        hintText="Posisikan wajah di tengah frame dengan pencahayaan cukup lalu tekan Ambil Foto."
+        lockFrontCamera
+        hintText="Kamera depan aktif otomatis. Posisikan wajah di tengah frame dengan pencahayaan cukup lalu tekan Ambil Foto."
         onClose={() => setCameraOpen(false)}
         onCapture={(dataUrl) => {
           setPhotoDataUrl(dataUrl);

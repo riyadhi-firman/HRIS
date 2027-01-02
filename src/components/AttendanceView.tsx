@@ -80,6 +80,7 @@ import {
 } from '../utils/attendance';
 import { LiveCameraCaptureModal } from './LiveCameraCaptureModal';
 import { GeofenceMiniMap } from './GeofenceMiniMap';
+import type { FaceVerificationResult } from '../utils/faceVerify';
 import {
   exportAttendanceDailyPdf,
   exportAttendanceMatrixPdf,
@@ -194,6 +195,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   } | null>(null);
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
   const [liveSelfieDataUrl, setLiveSelfieDataUrl] = useState('');
+  const [liveSelfieVerification, setLiveSelfieVerification] =
+    useState<FaceVerificationResult | null>(null);
   const [liveGpsCoords, setLiveGpsCoords] = useState<{
     lat: number;
     lng: number;
@@ -399,6 +402,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const openLiveCaptureModal = (empId: string, mode: 'checkIn' | 'checkOut') => {
     setLiveCaptureTarget({ empId, mode });
     setLiveSelfieDataUrl('');
+    setLiveSelfieVerification(null);
     setLiveGpsCoords(null);
     setLiveGpsBusy(false);
     setLiveGpsStatus('');
@@ -411,6 +415,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     setLiveCaptureTarget(null);
     setLiveCameraOpen(false);
     setLiveSelfieDataUrl('');
+    setLiveSelfieVerification(null);
     setLiveGpsCoords(null);
     setLiveGpsBusy(false);
     setLiveGpsStatus('');
@@ -462,6 +467,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       setLiveCaptureError('Wajib ambil foto kamera langsung terlebih dahulu.');
       return;
     }
+    const targetEmpForVerify = employeeMap.get(empId);
+    if (
+      isSafeImageDataUrl(targetEmpForVerify?.photoDataUrl) &&
+      !liveSelfieVerification?.matched
+    ) {
+      setLiveCaptureError('Foto selfie belum cocok dengan foto profil yang terdaftar.');
+      return;
+    }
     if (!liveGpsCoords || !hasAttendanceGps(liveGpsCoords.lat, liveGpsCoords.lng)) {
       setLiveCaptureError('Wajib ambil lokasi GPS terlebih dahulu.');
       return;
@@ -509,6 +522,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         checkInAccuracy: liveGpsCoords.accuracy,
         checkInDistanceM: liveGpsCoords.distanceM,
         checkInLocationLabel: matchedLabel,
+        ...(liveSelfieVerification
+          ? {
+              checkInFaceMatched: liveSelfieVerification.matched,
+              checkInFaceConfidence: liveSelfieVerification.confidence,
+              checkInFaceNote: liveSelfieVerification.reason,
+            }
+          : {}),
       });
     } else {
       const hasExistingInProof = existing ? hasVerifiedCheckInProof(existing) : false;
@@ -533,6 +553,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               checkInAccuracy: liveGpsCoords.accuracy,
               checkInDistanceM: liveGpsCoords.distanceM,
               checkInLocationLabel: matchedLabel,
+              ...(liveSelfieVerification
+                ? {
+                    checkInFaceMatched: liveSelfieVerification.matched,
+                    checkInFaceConfidence: liveSelfieVerification.confidence,
+                    checkInFaceNote: liveSelfieVerification.reason,
+                  }
+                : {}),
             }),
         checkOutPhotoDataUrl: liveSelfieDataUrl,
         checkOutLat: liveGpsCoords.lat,
@@ -540,6 +567,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         checkOutAccuracy: liveGpsCoords.accuracy,
         checkOutDistanceM: liveGpsCoords.distanceM,
         checkOutLocationLabel: matchedLabel,
+        ...(liveSelfieVerification
+          ? {
+              checkOutFaceMatched: liveSelfieVerification.matched,
+              checkOutFaceConfidence: liveSelfieVerification.confidence,
+              checkOutFaceNote: liveSelfieVerification.reason,
+            }
+          : {}),
       });
     }
 
@@ -2144,11 +2178,29 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       </span>
                     </div>
                     {isSafeImageDataUrl(photo) ? (
-                      <img
-                        src={photo}
-                        alt={`Foto ${label}`}
-                        className="h-48 w-full rounded-lg border border-slate-200 object-cover bg-white"
-                      />
+                      <div className="space-y-1.5">
+                        <img
+                          src={photo}
+                          alt={`Foto ${label}`}
+                          className="h-48 w-full rounded-lg border border-slate-200 object-cover bg-white"
+                        />
+                        {typeof (isIn ? proofRecord.checkInFaceMatched : proofRecord.checkOutFaceMatched) === 'boolean' && (
+                          <div
+                            className={`rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
+                              (isIn ? proofRecord.checkInFaceMatched : proofRecord.checkOutFaceMatched)
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-rose-200 bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {(isIn ? proofRecord.checkInFaceMatched : proofRecord.checkOutFaceMatched)
+                              ? `Wajah cocok (${isIn ? proofRecord.checkInFaceConfidence ?? 0 : proofRecord.checkOutFaceConfidence ?? 0}%)`
+                              : 'Wajah tidak cocok'}
+                            {(isIn ? proofRecord.checkInFaceNote : proofRecord.checkOutFaceNote)
+                              ? ` · ${isIn ? proofRecord.checkInFaceNote : proofRecord.checkOutFaceNote}`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-xs text-slate-400">
                         Tidak ada foto selfie
@@ -2933,7 +2985,9 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           hasGpsReady &&
           (liveMatch ? !liveMatch.inside : allowedLocs.length > 0);
         const geoBlocked = geofenceSettings.enabled && (allowedLocs.length === 0 || outsideGeo);
-        const ready = hasPhotoReady && hasGpsReady && !geoBlocked;
+        const hasRegisteredPhoto = isSafeImageDataUrl(targetEmp?.photoDataUrl);
+        const hasFaceReady = !hasRegisteredPhoto || Boolean(liveSelfieVerification?.matched);
+        const ready = hasPhotoReady && hasFaceReady && hasGpsReady && !geoBlocked;
 
         return (
           <div
@@ -3015,10 +3069,24 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       alt="Foto kamera langsung"
                       className="h-14 w-14 rounded-lg border border-slate-200 object-cover"
                     />
-                    <span className="font-semibold text-emerald-700">Foto kamera siap</span>
+                    <div className="min-w-0 flex-1">
+                      <span className="block font-semibold text-emerald-700">
+                        {liveSelfieVerification?.matched
+                          ? `Wajah cocok · ${liveSelfieVerification.confidence}%`
+                          : 'Foto kamera depan siap'}
+                      </span>
+                      {liveSelfieVerification?.reason && (
+                        <span className="block truncate text-[10px] text-emerald-800/80">
+                          {liveSelfieVerification.reason}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setLiveSelfieDataUrl('')}
+                      onClick={() => {
+                        setLiveSelfieDataUrl('');
+                        setLiveSelfieVerification(null);
+                      }}
                       className="ml-auto text-slate-400 hover:text-rose-600 cursor-pointer"
                     >
                       <X className="h-4 w-4" />
@@ -3083,11 +3151,29 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
       <LiveCameraCaptureModal
         open={liveCameraOpen}
-        title="Foto Kamera Langsung Absensi"
+        title="Foto Kamera Depan Absensi"
         defaultFacingMode="user"
+        lockFrontCamera
+        referencePhotoDataUrl={
+          liveCaptureTarget ? employeeMap.get(liveCaptureTarget.empId)?.photoDataUrl : undefined
+        }
+        referenceName={
+          liveCaptureTarget ? employeeMap.get(liveCaptureTarget.empId)?.name : undefined
+        }
+        requireFaceMatch={
+          liveCaptureTarget
+            ? isSafeImageDataUrl(employeeMap.get(liveCaptureTarget.empId)?.photoDataUrl)
+            : false
+        }
+        hintText={
+          liveCaptureTarget && isSafeImageDataUrl(employeeMap.get(liveCaptureTarget.empId)?.photoDataUrl)
+            ? 'Kamera depan aktif otomatis. Foto akan langsung dicocokkan dengan foto profil terdaftar.'
+            : 'Kamera depan aktif otomatis. Lengkapi foto selfie profil untuk mengaktifkan pencocokan wajah otomatis.'
+        }
         onClose={() => setLiveCameraOpen(false)}
-        onCapture={(dataUrl) => {
+        onCapture={(dataUrl, verification) => {
           setLiveSelfieDataUrl(dataUrl);
+          setLiveSelfieVerification(verification ?? null);
           setLiveCaptureError('');
           setLiveCameraOpen(false);
         }}

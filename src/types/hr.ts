@@ -136,6 +136,12 @@ export interface AttendanceRecord {
   checkOutDistanceM?: number;
   checkInLocationLabel?: string;
   checkOutLocationLabel?: string;
+  checkInFaceMatched?: boolean;
+  checkInFaceConfidence?: number;
+  checkInFaceNote?: string;
+  checkOutFaceMatched?: boolean;
+  checkOutFaceConfidence?: number;
+  checkOutFaceNote?: string;
 }
 
 export interface GeofenceLocation {

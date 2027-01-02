@@ -82,6 +82,7 @@ import { resolveGoogleMapsUrl } from '../utils/maps';
 import { QuickMessageModal, QuickMessagePayload } from './QuickMessageModal';
 import { LiveCameraCaptureModal } from './LiveCameraCaptureModal';
 import { GeofenceMiniMap } from './GeofenceMiniMap';
+import type { FaceVerificationResult } from '../utils/faceVerify';
 
 interface EmployeePortalViewProps {
   employees: Employee[];
@@ -211,6 +212,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   // Live GPS & Camera state
   const [cameraOpen, setCameraOpen] = useState(false);
   const [selfieDataUrl, setSelfieDataUrl] = useState('');
+  const [selfieVerification, setSelfieVerification] = useState<FaceVerificationResult | null>(null);
   const [gpsCoords, setGpsCoords] = useState<{
     lat: number;
     lng: number;
@@ -462,11 +464,17 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
   const geofenceBlocked =
     geofenceSettings.enabled &&
     (allowedLocations.length === 0 || isOutsideGeofence);
-  const canSubmitPresence = hasLiveSelfie && hasLiveGps && !geofenceBlocked;
+  const hasRegisteredPhoto = isSafeImageDataUrl(employee.photoDataUrl);
+  const hasVerifiedFace = !hasRegisteredPhoto || Boolean(selfieVerification?.matched);
+  const canSubmitPresence = hasLiveSelfie && hasVerifiedFace && hasLiveGps && !geofenceBlocked;
 
   const validatePresenceProof = (): boolean => {
     if (!hasLiveSelfie) {
-      setCheckError('Wajib ambil foto kamera langsung terlebih dahulu.');
+      setCheckError('Wajib ambil foto kamera depan langsung terlebih dahulu.');
+      return false;
+    }
+    if (hasRegisteredPhoto && !selfieVerification?.matched) {
+      setCheckError('Foto selfie belum cocok dengan foto profil yang terdaftar. Silakan foto ulang.');
       return false;
     }
     if (!hasLiveGps || !gpsCoords) {
@@ -494,6 +502,7 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
 
   const resetPresenceProof = () => {
     setSelfieDataUrl('');
+    setSelfieVerification(null);
     setGpsCoords(null);
     setGpsStatus('');
     setGpsError('');
@@ -529,6 +538,13 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       checkInAccuracy: gpsCoords.accuracy,
       checkInDistanceM: gpsCoords.distanceM,
       checkInLocationLabel: matchedLabel,
+      ...(selfieVerification
+        ? {
+            checkInFaceMatched: selfieVerification.matched,
+            checkInFaceConfidence: selfieVerification.confidence,
+            checkInFaceNote: selfieVerification.reason,
+          }
+        : {}),
     });
     resetPresenceProof();
     setCheckMsg(`Check In berhasil dicatat pukul ${nowTime}.`);
@@ -559,6 +575,13 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
             checkInAccuracy: gpsCoords.accuracy,
             checkInDistanceM: gpsCoords.distanceM,
             checkInLocationLabel: matchedLabel,
+            ...(selfieVerification
+              ? {
+                  checkInFaceMatched: selfieVerification.matched,
+                  checkInFaceConfidence: selfieVerification.confidence,
+                  checkInFaceNote: selfieVerification.reason,
+                }
+              : {}),
           }),
       checkOutPhotoDataUrl: selfieDataUrl,
       checkOutLat: gpsCoords.lat,
@@ -566,6 +589,13 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
       checkOutAccuracy: gpsCoords.accuracy,
       checkOutDistanceM: gpsCoords.distanceM,
       checkOutLocationLabel: matchedLabel,
+      ...(selfieVerification
+        ? {
+            checkOutFaceMatched: selfieVerification.matched,
+            checkOutFaceConfidence: selfieVerification.confidence,
+            checkOutFaceNote: selfieVerification.reason,
+          }
+        : {}),
     });
     resetPresenceProof();
     setCheckMsg(`Check Out berhasil dicatat pukul ${nowTime}.`);
@@ -820,12 +850,24 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
                   alt="Preview kamera langsung"
                   className="h-12 w-12 rounded-lg border border-slate-200 object-cover"
                 />
-                <span className="text-[11px] font-medium text-emerald-700">
-                  Foto kamera siap dikirim
-                </span>
+                <div className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-semibold text-emerald-700">
+                    {selfieVerification?.matched
+                      ? `Wajah cocok · ${selfieVerification.confidence}%`
+                      : 'Foto kamera depan siap dikirim'}
+                  </span>
+                  {selfieVerification?.reason && (
+                    <span className="block truncate text-[10px] text-slate-500">
+                      {selfieVerification.reason}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={() => setSelfieDataUrl('')}
+                  onClick={() => {
+                    setSelfieDataUrl('');
+                    setSelfieVerification(null);
+                  }}
                   title="Hapus foto"
                   className="ml-auto text-slate-400 hover:text-rose-600 cursor-pointer"
                 >
@@ -1856,9 +1898,19 @@ export const EmployeePortalView: React.FC<EmployeePortalViewProps> = ({
         open={cameraOpen}
         title="Foto Selfie Absensi"
         defaultFacingMode="user"
+        lockFrontCamera
+        referencePhotoDataUrl={employee.photoDataUrl}
+        referenceName={employee.name}
+        requireFaceMatch={hasRegisteredPhoto}
+        hintText={
+          hasRegisteredPhoto
+            ? 'Kamera depan aktif otomatis. Foto akan langsung dicocokkan dengan foto profil terdaftar Anda.'
+            : 'Kamera depan aktif otomatis. Lengkapi foto selfie profil untuk mengaktifkan verifikasi wajah otomatis.'
+        }
         onClose={() => setCameraOpen(false)}
-        onCapture={(dataUrl) => {
+        onCapture={(dataUrl, verification) => {
           setSelfieDataUrl(dataUrl);
+          setSelfieVerification(verification ?? null);
           setCheckError('');
           setCheckMsg('');
           setCameraOpen(false);
