@@ -3,13 +3,16 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api.dart';
 import 'core/background.dart';
+import 'core/modules.dart';
 import 'core/profile.dart';
 import 'core/repo.dart';
 import 'core/sync.dart';
 import 'core/theme.dart';
+import 'screens/accounting_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/attendance_screen.dart';
+import 'screens/module_screen.dart';
 import 'screens/tasks_screen.dart';
 import 'screens/tickets_screen.dart';
 import 'screens/more_screen.dart';
@@ -204,37 +207,96 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      HomeScreen(
-        onOpenAttendance: () => setState(() => _index = 1),
-        onOpenTasks: () => setState(() => _index = 2),
-        onOpenTickets: () => setState(() => _index = 3),
-        onOpenMore: () => setState(() => _index = 4),
-      ),
-      const AttendanceScreen(),
-      const TasksScreen(),
-      const TicketsScreen(),
-      MoreScreen(onLogout: widget.onLogout, onToggleTheme: widget.onToggleTheme, onOpenProfile: widget.onOpenProfile),
-    ];
-    return Scaffold(
-      body: IndexedStack(index: _index, children: pages),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: NK.outline)),
-        ),
-        child: NavigationBar(
-          selectedIndex: _index,
-          onDestinationSelected: (i) => setState(() => _index = i),
-          height: 68,
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Beranda'),
-            NavigationDestination(icon: Icon(Icons.verified_user_outlined), selectedIcon: Icon(Icons.verified_user_rounded), label: 'Absensi'),
-            NavigationDestination(icon: Icon(Icons.assignment_outlined), selectedIcon: Icon(Icons.assignment_rounded), label: 'Tugas'),
-            NavigationDestination(icon: Icon(Icons.confirmation_number_outlined), selectedIcon: Icon(Icons.confirmation_number_rounded), label: 'Tiket'),
-            NavigationDestination(icon: Icon(Icons.more_horiz_rounded), selectedIcon: Icon(Icons.more_horiz_rounded), label: 'Lainnya'),
-          ],
-        ),
-      ),
+    return ListenableBuilder(
+      listenable: Repo.I,
+      builder: (context, _) {
+        final allowed = Repo.I.rbacPages;
+        final isWildcard = allowed.contains('*');
+        final useAccountingTab = !isWildcard && allowed.contains('akuntansi') && !allowed.contains('pekerjaan');
+        final useApprovalTab = !isWildcard && allowed.contains('approval') && !allowed.contains('tiket');
+
+        final approvalDef = moduleDefs['Pusat Persetujuan'];
+
+        final pages = [
+          HomeScreen(
+            onOpenAttendance: () => setState(() => _index = 1),
+            onOpenTasks: () {
+              if (useAccountingTab) {
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TasksScreen()));
+              } else {
+                setState(() => _index = 2);
+              }
+            },
+            onOpenTickets: () {
+              if (useApprovalTab) {
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TicketsScreen()));
+              } else {
+                setState(() => _index = 3);
+              }
+            },
+            onOpenMore: () => setState(() => _index = 4),
+          ),
+          const AttendanceScreen(),
+          useAccountingTab ? const AccountingScreen() : const TasksScreen(),
+          (useApprovalTab && approvalDef != null) ? ModuleScreen(def: approvalDef) : const TicketsScreen(),
+          MoreScreen(onLogout: widget.onLogout, onToggleTheme: widget.onToggleTheme, onOpenProfile: widget.onOpenProfile),
+        ];
+
+        final safeIndex = _index.clamp(0, pages.length - 1);
+
+        return Scaffold(
+          body: IndexedStack(index: safeIndex, children: pages),
+          bottomNavigationBar: Container(
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: NK.outline)),
+            ),
+            child: NavigationBar(
+              selectedIndex: safeIndex,
+              onDestinationSelected: (i) => setState(() => _index = i),
+              height: 68,
+              destinations: [
+                const NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home_rounded),
+                  label: 'Beranda',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.verified_user_outlined),
+                  selectedIcon: Icon(Icons.verified_user_rounded),
+                  label: 'Absensi',
+                ),
+                useAccountingTab
+                    ? const NavigationDestination(
+                        icon: Icon(Icons.account_balance_outlined),
+                        selectedIcon: Icon(Icons.account_balance_rounded),
+                        label: 'Akuntansi',
+                      )
+                    : const NavigationDestination(
+                        icon: Icon(Icons.assignment_outlined),
+                        selectedIcon: Icon(Icons.assignment_rounded),
+                        label: 'Tugas',
+                      ),
+                (useApprovalTab && approvalDef != null)
+                    ? const NavigationDestination(
+                        icon: Icon(Icons.fact_check_outlined),
+                        selectedIcon: Icon(Icons.fact_check_rounded),
+                        label: 'Approval',
+                      )
+                    : const NavigationDestination(
+                        icon: Icon(Icons.confirmation_number_outlined),
+                        selectedIcon: Icon(Icons.confirmation_number_rounded),
+                        label: 'Tiket',
+                      ),
+                const NavigationDestination(
+                  icon: Icon(Icons.more_horiz_rounded),
+                  selectedIcon: Icon(Icons.more_horiz_rounded),
+                  label: 'Lainnya',
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

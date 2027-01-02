@@ -11,7 +11,8 @@ Aplikasi pendamping mobile resmi untuk **KelolaKerja — HRIS & Operasional ISP*
 - **Tiket SLA & PM/BAST:** Daftar insiden dengan severity badge & checklist pemeliharaan.
 - **Akuntansi (Double-Entry):** Layar khusus 4 tab (**Ringkasan**, **Jurnal Umum + Jurnal Manual seimbang**, **Daftar Akun COA 27 akun ISP**, serta **Laba Rugi & Neraca** + ekspor PDF), menghormati penguncian periode Tutup Buku.
 - **Laporan & Analitik:** Grafik tren absensi/disiplin, komparasi SLA & PM, serta ekspor PDF/CSV.
-- **21 Modul Lainnya (Offline-First):** SDM, Sales & Proyek, Inventory & Aset, dan 7 modul operasional ISP dengan cache lokal & antrean sinkronisasi (`SyncQueue`).
+- **Navigasi Adaptif & Tab Lainnya:** Bottom Navigation 5 tab otomatis menyesuaikan peran (mis. akun **Finance** melihat **Akuntansi** & **Approval** di tab utama), sementara tab **Lainnya** dilengkapi pencarian cepat serta 5 grup menu yang sejajar dengan web.
+- **21+ Modul Lainnya (Offline-First):** Operasional Lapangan, Keuangan & Proyek, Infrastruktur & ISP, Master & Gudang, dan SDM dengan cache lokal & antrean sinkronisasi (`SyncQueue`).
 
 ## Prasyarat Build
 

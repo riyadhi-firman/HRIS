@@ -2,24 +2,27 @@ import React, { useEffect } from 'react';
 import {
   ArrowLeftRight,
   Award,
+  Banknote,
   BarChart3,
   Briefcase,
   Building2,
+  CalendarCheck,
   CalendarDays,
   CalendarOff,
   Car,
-  ClipboardCheck,
+  CheckSquare,
+  ChevronDown,
   ClipboardList,
   Database,
   FileSpreadsheet,
   FolderOpen,
+  GitBranch,
   Globe,
   HardHat,
   History,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
-  Network,
   PackageX,
   PanelLeftClose,
   PanelLeftOpen,
@@ -33,6 +36,7 @@ import {
   UserCircle2,
   Users,
   Wallet,
+  Waypoints,
   Wrench,
   X,
 } from 'lucide-react';
@@ -81,13 +85,13 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         title: 'Pusat Persetujuan Berjenjang',
         subtitle:
           'Kotak masuk approval berjenjang lintas modul (Cuti, Lembur, Tukar Shift, Koreksi Absensi, Reimbursement, PO) beserta pengaturan alur',
-        icon: ClipboardCheck,
+        icon: CheckSquare,
         roles: ['Admin', 'Supervisor', 'Finance'],
       },
     ],
   },
   {
-    label: 'Operasional',
+    label: 'Operasional Lapangan',
     items: [
       {
         id: 'jadwal',
@@ -107,13 +111,13 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         roles: ['Admin', 'Supervisor'],
       },
       {
-        id: 'penjualan',
-        label: 'Penjualan & BoQ',
-        title: 'BoQ, Penawaran, PO & Laba Proyek',
+        id: 'lembur',
+        label: 'Lembur & Tukar Shift',
+        title: 'Pengajuan Lembur & Tukar Shift',
         subtitle:
-          'Susun BoQ dari katalog inventory, terbitkan penawaran harga, catat PO pelanggan, tagih termin invoice, dan pantau laba proyek vs HPP',
-        icon: FileSpreadsheet,
-        roles: ['Admin', 'Supervisor', 'Finance'],
+          'Ajukan dan setujui lembur (masuk otomatis ke Payroll) serta tukar shift (tersinkron ke Jadwal Kerja)',
+        icon: ArrowLeftRight,
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'tiket',
@@ -125,24 +129,6 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         roles: ['Admin', 'Supervisor', 'Karyawan'],
       },
       {
-        id: 'laporan',
-        label: 'Laporan',
-        title: 'Laporan & Rekap Bulanan',
-        subtitle:
-          'Ringkasan pekerjaan per status, divisi, pelanggan, tim, dan pemakaian material',
-        icon: BarChart3,
-        roles: ['Admin', 'Supervisor', 'Finance'],
-      },
-      {
-        id: 'lembur',
-        label: 'Lembur & Tukar Shift',
-        title: 'Pengajuan Lembur & Tukar Shift',
-        subtitle:
-          'Ajukan dan setujui lembur (masuk otomatis ke Payroll) serta tukar shift (tersinkron ke Jadwal Kerja)',
-        icon: ArrowLeftRight,
-        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
-      },
-      {
         id: 'pm',
         label: 'PM & BAST Digital',
         title: 'Preventive Maintenance & BAST Digital',
@@ -152,13 +138,27 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         roles: ['Admin', 'Supervisor', 'Karyawan'],
       },
       {
-        id: 'reimburse',
-        label: 'Reimbursement',
-        title: 'Reimbursement, Kasbon & Biaya Lapangan',
+        id: 'k3',
+        label: 'K3 & Izin Kerja',
+        title: 'K3, Work Permit & Log Insiden (HSE)',
         subtitle:
-          'Ajukan dan setujui klaim BBM, tol, makan lembur, material darurat, dan kasbon dengan foto struk',
-        icon: Receipt,
-        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
+          'Izin kerja berisiko tinggi (tower, listrik, galian FO), checklist APD, dan laporan near-miss',
+        icon: HardHat,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+    ],
+  },
+  {
+    label: 'Keuangan & Proyek',
+    items: [
+      {
+        id: 'penjualan',
+        label: 'Penjualan & BoQ',
+        title: 'BoQ, Penawaran, PO & Laba Proyek',
+        subtitle:
+          'Susun BoQ dari katalog inventory, terbitkan penawaran harga, catat PO pelanggan, tagih termin invoice, dan pantau laba proyek vs HPP',
+        icon: FileSpreadsheet,
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'pengajuan_pembelian',
@@ -170,13 +170,72 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
+        id: 'reimburse',
+        label: 'Reimbursement',
+        title: 'Reimbursement, Kasbon & Biaya Lapangan',
+        subtitle:
+          'Ajukan dan setujui klaim BBM, tol, makan lembur, material darurat, dan kasbon dengan foto struk',
+        icon: Receipt,
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
+      },
+      {
+        id: 'kas',
+        label: 'Kas Operasional',
+        title: 'Buku Kas Kecil & Arus Kas Operasional',
+        subtitle:
+          'Catat kas masuk/keluar non-proyek (utilitas, upstream, BBM, reimbursement) beserta saldo',
+        icon: Wallet,
+        roles: ['Admin', 'Finance'],
+      },
+      {
         id: 'payroll',
         label: 'Rekap Payroll',
         title: 'Rekap Lembur & Estimasi Payroll',
         subtitle:
           'Hitung otomatis jam kerja, lembur, piket libur (M), potongan telat/alpha, dan slip gaji',
-        icon: Wallet,
+        icon: Banknote,
         roles: ['Admin', 'Finance'],
+      },
+      {
+        id: 'akuntansi',
+        label: 'Akuntansi',
+        title: 'Akuntansi, Jurnal Umum & Laporan Keuangan',
+        subtitle:
+          'Daftar akun (COA), jurnal debit-kredit, buku besar, neraca saldo, laba rugi, neraca & tutup buku',
+        icon: Scale,
+        roles: ['Admin', 'Finance'],
+      },
+    ],
+  },
+  {
+    label: 'Infrastruktur & ISP',
+    items: [
+      {
+        id: 'infrastruktur',
+        label: 'Aset POP / ODP',
+        title: 'Aset Infrastruktur Jaringan (POP / ODC / ODP / Tower)',
+        subtitle:
+          'Pantau kapasitas port terpakai, sumber daya listrik, masa sewa lokasi, dan jadwal PM node',
+        icon: RadioTower,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'ipam',
+        label: 'IPAM & VLAN',
+        title: 'Alokasi IP & VLAN (IPAM Ringan)',
+        subtitle:
+          'Kelola blok subnet IP publik/privat, VLAN, gateway, dan deteksi konflik alamat IP',
+        icon: Waypoints,
+        roles: ['Admin', 'Supervisor', 'Karyawan'],
+      },
+      {
+        id: 'upstream',
+        label: 'Vendor Upstream',
+        title: 'Manajemen Vendor & Sewa Link Upstream',
+        subtitle:
+          'Kontrak bandwidth transit/IIX/colocation, SLA vendor, jatuh tempo sewa, dan log gangguan',
+        icon: Globe,
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'armada',
@@ -196,37 +255,10 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         icon: PackageX,
         roles: ['Admin', 'Supervisor', 'Karyawan'],
       },
-      {
-        id: 'kas',
-        label: 'Kas Operasional',
-        title: 'Buku Kas Kecil & Arus Kas Operasional',
-        subtitle:
-          'Catat kas masuk/keluar non-proyek (utilitas, upstream, BBM, reimbursement) beserta saldo',
-        icon: Wallet,
-        roles: ['Admin', 'Finance'],
-      },
-      {
-        id: 'akuntansi',
-        label: 'Akuntansi',
-        title: 'Akuntansi, Jurnal Umum & Laporan Keuangan',
-        subtitle:
-          'Daftar akun (COA), jurnal debit-kredit, buku besar, neraca saldo, laba rugi, neraca & tutup buku',
-        icon: Scale,
-        roles: ['Admin', 'Finance'],
-      },
-      {
-        id: 'k3',
-        label: 'K3 & Izin Kerja',
-        title: 'K3, Work Permit & Log Insiden (HSE)',
-        subtitle:
-          'Izin kerja berisiko tinggi (tower, listrik, galian FO), checklist APD, dan laporan near-miss',
-        icon: HardHat,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
-      },
     ],
   },
   {
-    label: 'Master Data',
+    label: 'Master & Laporan',
     items: [
       {
         id: 'pelanggan',
@@ -265,30 +297,12 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
-        id: 'infrastruktur',
-        label: 'Aset POP / ODP',
-        title: 'Aset Infrastruktur Jaringan (POP / ODC / ODP / Tower)',
+        id: 'laporan',
+        label: 'Laporan',
+        title: 'Laporan & Rekap Bulanan',
         subtitle:
-          'Pantau kapasitas port terpakai, sumber daya listrik, masa sewa lokasi, dan jadwal PM node',
-        icon: RadioTower,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
-      },
-      {
-        id: 'ipam',
-        label: 'IPAM & VLAN',
-        title: 'Alokasi IP & VLAN (IPAM Ringan)',
-        subtitle:
-          'Kelola blok subnet IP publik/privat, VLAN, gateway, dan deteksi konflik alamat IP',
-        icon: Network,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
-      },
-      {
-        id: 'upstream',
-        label: 'Vendor Upstream',
-        title: 'Manajemen Vendor & Sewa Link Upstream',
-        subtitle:
-          'Kontrak bandwidth transit/IIX/colocation, SLA vendor, jatuh tempo sewa, dan log gangguan',
-        icon: Globe,
+          'Ringkasan pekerjaan per status, divisi, pelanggan, tim, dan pemakaian material',
+        icon: BarChart3,
         roles: ['Admin', 'Supervisor', 'Finance'],
       },
     ],
@@ -301,7 +315,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         label: 'Struktur & Divisi',
         title: 'Struktur Perusahaan & Divisi',
         subtitle: 'Bagan organisasi, profil perusahaan, dan pengelompokan divisi',
-        icon: Network,
+        icon: GitBranch,
         roles: ['Admin'],
       },
       {
@@ -343,7 +357,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         label: 'Absensi',
         title: 'Absensi & Rekap Kehadiran',
         subtitle: 'Pencatatan kehadiran harian tersinkron jadwal dan laporan bulanan',
-        icon: ClipboardCheck,
+        icon: CalendarCheck,
         roles: ['Admin', 'Supervisor'],
       },
       {
@@ -444,7 +458,7 @@ interface SidebarContentProps {
   onOpenSettings: () => void;
 }
 
-const ROLE_OPTIONS: UserRole[] = ['Admin', 'Supervisor', 'Karyawan'];
+const ROLE_OPTIONS: UserRole[] = ['Admin', 'Supervisor', 'Finance', 'Karyawan'];
 
 const SidebarContent: React.FC<SidebarContentProps> = ({
   isCollapsed,
@@ -522,6 +536,24 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     items: g.items.filter((it) => hasAnyPermission(rolePermissions, roles, it.id, 'view')),
   })).filter((g) => g.items.length > 0);
 
+  const activeGroupLabel =
+    visibleGroups.find((g) => g.items.some((it) => it.id === activePage))?.label ?? 'Utama';
+
+  const [openGroups, setOpenGroups] = React.useState<Record<string, boolean>>(() => ({
+    Utama: true,
+    [activeGroupLabel]: true,
+  }));
+
+  useEffect(() => {
+    setOpenGroups((prev) =>
+      prev[activeGroupLabel] ? prev : { ...prev, [activeGroupLabel]: true },
+    );
+  }, [activeGroupLabel]);
+
+  const toggleGroup = (label: string) => {
+    setOpenGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+  };
+
   return (
     <>
       {/* Brand Header */}
@@ -532,7 +564,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
       >
         {!isCollapsed && (
           <span className="truncate text-lg font-extrabold tracking-tight text-[#163A6C]">
-            NetKerja
+            KelolaKerja
           </span>
         )}
         {isMobile ? (
@@ -583,78 +615,119 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           isCollapsed ? 'px-2 py-3' : 'px-3 py-3'
         }`}
       >
-        <div className="space-y-4">
-          {visibleGroups.map((group, groupIndex) => (
-            <div key={group.label}>
-              {isCollapsed ? (
-                groupIndex > 0 && <div className="mx-1 mb-2 border-t border-slate-200/80" />
-              ) : (
-                <p className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {group.label}
-                </p>
-              )}
+        <div className="space-y-3">
+          {visibleGroups.map((group, groupIndex) => {
+            const isExpanded = isCollapsed || Boolean(openGroups[group.label]);
+            const groupBadge = group.items.reduce<{ count: number; tone: 'rose' | 'amber' } | null>(
+              (acc, it) => {
+                const b = getBadge(it.id);
+                if (!b) return acc;
+                if (!acc) return { ...b };
+                return {
+                  count: acc.count + b.count,
+                  tone: acc.tone === 'rose' || b.tone === 'rose' ? 'rose' : 'amber',
+                };
+              },
+              null,
+            );
 
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activePage === item.id;
-                  const badge = getBadge(item.id);
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelect(item.id)}
-                      aria-current={isActive ? 'page' : undefined}
-                      title={isCollapsed ? item.label : undefined}
-                      className={`group relative flex w-full items-center rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                        isCollapsed
-                          ? 'justify-center px-2 py-2.5'
-                          : 'justify-between gap-2 px-2.5 py-2 text-left'
-                      } ${
-                        isActive
-                          ? 'bg-[#163A6C] text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                      }`}
-                    >
-                      <span
-                        className={`flex min-w-0 items-center ${
-                          isCollapsed ? 'justify-center' : 'gap-2.5'
-                        }`}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {!isCollapsed && <span className="truncate">{item.label}</span>}
-                      </span>
-
-                      {badge && !isCollapsed && (
+            return (
+              <div key={group.label}>
+                {isCollapsed ? (
+                  groupIndex > 0 && <div className="mx-1 mb-2 border-t border-slate-200/80" />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.label)}
+                    aria-expanded={isExpanded}
+                    className="mb-1 flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[10px] font-bold uppercase tracking-wider text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
+                  >
+                    <span className="truncate">{group.label}</span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {!isExpanded && groupBadge && (
                         <span
-                          className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums ${
-                            isActive
-                              ? badge.tone === 'rose'
-                                ? 'bg-rose-500/25 text-rose-100'
-                                : 'bg-white/20 text-white'
-                              : badge.tone === 'rose'
-                                ? 'bg-rose-50 text-rose-600'
-                                : 'bg-amber-50 text-amber-700'
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                            groupBadge.tone === 'rose'
+                              ? 'bg-rose-50 text-rose-600'
+                              : 'bg-amber-50 text-amber-700'
                           }`}
                         >
-                          {badge.count}
+                          {groupBadge.count}
                         </span>
                       )}
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                          isExpanded ? 'rotate-0' : '-rotate-90'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                )}
 
-                      {badge && isCollapsed && (
-                        <span
-                          className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ${
-                            isActive ? 'ring-[#163A6C]' : 'ring-white'
-                          } ${badge.tone === 'rose' ? 'bg-rose-500' : 'bg-amber-500'}`}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
+                {isExpanded && (
+                  <div className="space-y-0.5">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activePage === item.id;
+                      const badge = getBadge(item.id);
+
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => onSelect(item.id)}
+                          aria-current={isActive ? 'page' : undefined}
+                          title={isCollapsed ? item.label : undefined}
+                          className={`group relative flex w-full items-center rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                            isCollapsed
+                              ? 'justify-center px-2 py-2.5'
+                              : 'justify-between gap-2 px-2.5 py-2 text-left'
+                          } ${
+                            isActive
+                              ? 'bg-[#163A6C] text-white shadow-xs'
+                              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
+                        >
+                          <span
+                            className={`flex min-w-0 items-center ${
+                              isCollapsed ? 'justify-center' : 'gap-2.5'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" />
+                            {!isCollapsed && <span className="truncate">{item.label}</span>}
+                          </span>
+
+                          {badge && !isCollapsed && (
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none tabular-nums ${
+                                isActive
+                                  ? badge.tone === 'rose'
+                                    ? 'bg-rose-500/25 text-rose-100'
+                                    : 'bg-white/20 text-white'
+                                  : badge.tone === 'rose'
+                                    ? 'bg-rose-50 text-rose-600'
+                                    : 'bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              {badge.count}
+                            </span>
+                          )}
+
+                          {badge && isCollapsed && (
+                            <span
+                              className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ${
+                                isActive ? 'ring-[#163A6C]' : 'ring-white'
+                              } ${badge.tone === 'rose' ? 'bg-rose-500' : 'bg-amber-500'}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </nav>
 

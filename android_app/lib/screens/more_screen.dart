@@ -15,7 +15,7 @@ import 'accounting_screen.dart';
 import 'module_screen.dart';
 import 'settings_pages.dart';
 
-class MoreScreen extends StatelessWidget {
+class MoreScreen extends StatefulWidget {
   final VoidCallback onLogout;
   final VoidCallback onToggleTheme;
   final VoidCallback onOpenProfile;
@@ -26,11 +26,26 @@ class MoreScreen extends StatelessWidget {
     required this.onOpenProfile,
   });
 
+  @override
+  State<MoreScreen> createState() => _MoreScreenState();
+}
+
+class _MoreScreenState extends State<MoreScreen> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   static const _groups = <(String, List<String>)>[
-    ('SDM', ['Cuti', 'Lembur & Tukar Shift', 'KPI & Kontrak', 'Reimbursement', 'Payroll']),
-    ('Operasional & Penjualan', ['Pengajuan NOC', 'Sales & Proyek', 'Purchase Request']),
+    ('Operasional Lapangan', ['Jadwal Shift', 'Pengajuan NOC', 'K3 & Izin Kerja']),
+    ('Keuangan & Proyek', ['Akuntansi', 'Kas Operasional', 'Reimbursement', 'Payroll', 'Sales & Proyek', 'Purchase Request']),
+    ('Infrastruktur & ISP', ['Aset POP / ODP', 'IPAM & VLAN', 'Vendor Upstream', 'Armada & BBM', 'RMA & Garansi']),
     ('Master & Gudang', ['Inventory & Aset', 'Pelanggan / CMDB', 'Dokumen & SOP']),
-    ('Modul ISP', ['Armada & BBM', 'Aset POP / ODP', 'IPAM & VLAN', 'RMA & Garansi', 'Kas Operasional', 'Vendor Upstream', 'K3 & Izin Kerja']),
+    ('SDM', ['Cuti', 'Lembur & Tukar Shift', 'KPI & Kontrak']),
   ];
 
   static (IconData, Color, Color) _iconFor(String title) {
@@ -41,6 +56,7 @@ class MoreScreen extends StatelessWidget {
       'KPI & Kontrak' => (Icons.trending_up_rounded, NK.success, NK.successBg),
       'Reimbursement' => (Icons.receipt_long_outlined, NK.warning, NK.warningBg),
       'Payroll' => (Icons.payments_outlined, NK.success, NK.successBg),
+      'Akuntansi' => (Icons.account_balance_outlined, NK.navy, NK.navyContainer),
       'Pengajuan NOC' => (Icons.router_outlined, NK.info, NK.infoBg),
       'Sales & Proyek' => (Icons.business_center_outlined, NK.navy, NK.navyContainer),
       'Purchase Request' => (Icons.shopping_cart_outlined, NK.warning, NK.warningBg),
@@ -58,20 +74,46 @@ class MoreScreen extends StatelessWidget {
     };
   }
 
+  bool _matches(String title, [String subtitle = '']) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return title.toLowerCase().contains(q) || subtitle.toLowerCase().contains(q);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Repo.I,
       builder: (context, _) {
         final allowed = Repo.I.rbacPages;
+        final showApproval = menuAllowed('Pusat Persetujuan', allowed) && _matches('Pusat Persetujuan', 'Persetujuan berjenjang cuti lembur pr');
+        final showReports = menuAllowed('Laporan & Analitik', allowed) && _matches('Laporan & Analitik', 'Tren absensi disiplin sla divisi');
+
         return Scaffold(
           backgroundColor: NK.surface,
           appBar: AppBar(title: const Text('Lainnya')),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
             children: [
-              // Utama — featured highlight cards matching PRD Section 3
-              if (menuAllowed('Pusat Persetujuan', allowed)) ...[
+              TextField(
+                controller: _searchCtrl,
+                decoration: InputDecoration(
+                  hintText: 'Cari modul atau menu...',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                        )
+                      : null,
+                ),
+                onChanged: (v) => setState(() => _query = v),
+              ),
+              const SizedBox(height: 14),
+              if (showApproval) ...[
                 _cardMenu(
                   'Pusat Persetujuan',
                   'Persetujuan berjenjang (Cuti, Lembur, PR)',
@@ -82,18 +124,7 @@ class MoreScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
               ],
-              if (menuAllowed('Jadwal Shift', allowed)) ...[
-                _cardMenu(
-                  'Jadwal Shift',
-                  'Kalender shift & hari libur nasional',
-                  NK.info,
-                  NK.infoBg,
-                  Icons.calendar_month_outlined,
-                  context,
-                ),
-                const SizedBox(height: 10),
-              ],
-              if (menuAllowed('Laporan & Analitik', allowed)) ...[
+              if (showReports) ...[
                 _cardMenu(
                   'Laporan & Analitik',
                   'Tren Absensi, Disiplin & SLA per Divisi',
@@ -102,22 +133,11 @@ class MoreScreen extends StatelessWidget {
                   Icons.bar_chart_rounded,
                   context,
                 ),
-                const SizedBox(height: 10),
-              ],
-              if (menuAllowed('Akuntansi', allowed)) ...[
-                _cardMenu(
-                  'Akuntansi',
-                  'COA, Jurnal Umum, Laba Rugi, Neraca & PDF',
-                  NK.navy,
-                  NK.navyContainer,
-                  Icons.account_balance_outlined,
-                  context,
-                ),
                 const SizedBox(height: 18),
               ],
               for (final group in _groups) ...[
                 Builder(builder: (ctx) {
-                  final items = group.$2.where((t) => menuAllowed(t, allowed)).toList();
+                  final items = group.$2.where((t) => menuAllowed(t, allowed) && _matches(t, group.$1)).toList();
                   if (items.isEmpty) return const SizedBox.shrink();
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -186,7 +206,7 @@ class MoreScreen extends StatelessWidget {
                       title: const Text('Lengkapi Data Profil'),
                       subtitle: const Text('Foto selfie, KTP, kontak darurat, rekening'),
                       trailing: Icon(Icons.chevron_right, color: NK.textSecondary),
-                      onTap: onOpenProfile,
+                      onTap: widget.onOpenProfile,
                     ),
                     const Divider(height: 1),
                     ListTile(
@@ -273,13 +293,13 @@ class MoreScreen extends StatelessWidget {
                       secondary: const Icon(Icons.dark_mode_outlined),
                       title: const Text('Mode Gelap'),
                       value: NK.dark,
-                      onChanged: (_) => onToggleTheme(),
+                      onChanged: (_) => widget.onToggleTheme(),
                     ),
                     const Divider(height: 1),
                     ListTile(
                       leading: Icon(Icons.logout, color: NK.danger),
                       title: Text('Keluar', style: TextStyle(color: NK.danger, fontWeight: FontWeight.w600)),
-                      onTap: onLogout,
+                      onTap: widget.onLogout,
                     ),
                   ],
                 ),
