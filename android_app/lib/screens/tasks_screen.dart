@@ -18,7 +18,7 @@ class TasksScreen extends StatefulWidget {
 
 class _TasksScreenState extends State<TasksScreen> {
   String _filter = 'Semua';
-  static const _filters = ['Semua', 'Berjalan', 'Review', 'Selesai'];
+  static const _filters = ['Semua', 'Belum Mulai', 'Berjalan', 'Menunggu Review', 'Selesai', 'Ditunda'];
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +29,7 @@ class _TasksScreenState extends State<TasksScreen> {
         final items = all.where((t) {
           final st = (t['status'] ?? '').toString();
           if (_filter == 'Semua') return true;
-          if (_filter == 'Review') return st == 'Menunggu Review' || st == 'Review';
+          if (_filter == 'Menunggu Review') return st == 'Menunggu Review' || st == 'Review';
           return st == _filter;
         }).toList();
         return Scaffold(
@@ -363,7 +363,7 @@ class _TasksScreenState extends State<TasksScreen> {
                     onPressed: () async {
                       final updated = Map<String, dynamic>.from(t)
                         ..['title'] = newTitle
-                        ..['status'] = newStatus == 'Review' ? 'Menunggu Review' : newStatus
+                        ..['status'] = newStatus
                         ..['progress'] = newProgress
                         ..['evidencePhotos'] = photos;
                       if (techSig.isNotEmpty) updated['techSignatureDataUrl'] = techSig;

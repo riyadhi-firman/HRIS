@@ -1,5 +1,5 @@
 /// Daftar menu aplikasi (label + deskripsi). Bukan data demo — hanya katalog menu statis.
-class DemoData {
+class AppMenus {
   static final quickMenus = <(String, String)>[
     ('Pusat Persetujuan', 'Setujui/tolak pengajuan berjenjang'),
     ('Jadwal Shift', 'Kalender shift & libur nasional'),

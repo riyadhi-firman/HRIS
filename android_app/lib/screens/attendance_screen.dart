@@ -38,6 +38,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     });
     _applyGeofence();
     _locate();
+    Repo.I.addListener(_onRepoChanged);
+  }
+
+  void _onRepoChanged() {
+    if (!mounted) return;
+    final before = '$_lat,$_lng,$_radius,$_label';
+    _applyGeofence();
+    final after = '$_lat,$_lng,$_radius,$_label';
+    if (before != after) {
+      setState(() {});
+      _locate();
+    }
   }
 
   void _applyGeofence() {
@@ -56,6 +68,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   void dispose() {
+    Repo.I.removeListener(_onRepoChanged);
     _ticker?.cancel();
     super.dispose();
   }

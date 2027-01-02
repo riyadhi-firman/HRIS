@@ -21,7 +21,7 @@ class MoreScreen extends StatelessWidget {
       listenable: Repo.I,
       builder: (context, _) {
         final allowed = Repo.I.rbacPages;
-        final menus = DemoData.quickMenus.where((m) => menuAllowed(m.$1, allowed)).toList();
+        final menus = AppMenus.quickMenus.where((m) => menuAllowed(m.$1, allowed)).toList();
         return Scaffold(
       backgroundColor: NK.surface,
       appBar: AppBar(title: const Text('Lainnya')),

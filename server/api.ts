@@ -1052,17 +1052,26 @@ export function registerApi(app: Express) {
 
   // ---- Geofence config (satu dokumen) ----
   app.get('/api/geofence', requireAuth, (_req, res) => {
-    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_geofence', 'default') as
-      | { doc: string }
-      | undefined;
-    if (row) {
-      res.json({ ok: true, config: JSON.parse(row.doc) });
-      return;
-    }
+    // Sumber utama: pengaturan geofence dari web (state.geofenceSettings).
+    // Fallback: dokumen set_geofence yang diisi dari aplikasi Android.
     const fromWeb = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('geofenceSettings', 'main') as
       | { doc: string }
       | undefined;
-    res.json({ ok: true, config: fromWeb ? JSON.parse(fromWeb.doc) : null });
+    if (fromWeb) {
+      try {
+        const cfg = JSON.parse(fromWeb.doc) as Record<string, unknown>;
+        if (cfg && cfg.enabled === true && typeof cfg.lat === 'number' && typeof cfg.lng === 'number') {
+          res.json({ ok: true, config: cfg, source: 'web' });
+          return;
+        }
+      } catch {
+        // lanjut ke fallback
+      }
+    }
+    const row = db.prepare('SELECT doc FROM collections WHERE name = ? AND id = ?').get('set_geofence', 'default') as
+      | { doc: string }
+      | undefined;
+    res.json({ ok: true, config: row ? JSON.parse(row.doc) : null, source: row ? 'android' : 'none' });
   });
 
   app.put('/api/geofence', requireAuth, (req, res) => {
