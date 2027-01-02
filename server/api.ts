@@ -326,6 +326,50 @@ export function registerApi(app: Express) {
     });
   });
 
+  // Login/sinkron dari web memakai hash PBKDF2 lokal (tanpa plaintext password server).
+  // Hash + salt adalah kredensial; dipakai agar akun buatan web bisa masuk ke tabel users.
+  app.post('/api/auth/sync-login', (req, res) => {
+    const b = req.body ?? {};
+    const u = normalizeUsername(b.username);
+    const hash = typeof b.passwordHash === 'string' ? b.passwordHash : '';
+    const salt = typeof b.passwordSalt === 'string' ? b.passwordSalt : '';
+    if (!/^[a-z0-9._-]{3,32}$/.test(u) || hash.length !== 64 || salt.length !== 32) {
+      res.status(400).json({ ok: false, error: 'Data akun tidak valid.' });
+      return;
+    }
+    const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(b.role)) ? String(b.role) : 'Karyawan';
+    const status = b.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
+    let row = db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
+      | { id: string; username: string; display_name: string; role: string; status: string; password_hash: string; password_salt: string }
+      | undefined;
+    if (row) {
+      if (row.password_hash !== hash || row.password_salt !== salt) {
+        res.status(401).json({ ok: false, error: 'Kredensial tidak cocok dengan akun server.' });
+        return;
+      }
+      if (row.status !== 'Aktif') {
+        res.status(401).json({ ok: false, error: 'Akun ini sedang dinonaktifkan.' });
+        return;
+      }
+      db.prepare('UPDATE users SET display_name = ?, role = ?, employee_id = ?, last_login_at = ? WHERE id = ?').run(
+        String(b.displayName ?? row.display_name), role, String(b.employeeId ?? ''), nowIso(), row.id,
+      );
+    } else {
+      const id = `usr_${crypto.randomUUID()}`;
+      db.prepare(
+        `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, u, String(b.displayName ?? u), role, String(b.employeeId ?? ''), hash, salt, status, String(b.createdAt ?? nowIso()), nowIso());
+      row = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as typeof row;
+    }
+    const token = signToken({ sub: row!.id, role: row!.role });
+    res.json({
+      ok: true,
+      token,
+      user: { id: row!.id, username: row!.username, displayName: row!.display_name, role: row!.role },
+    });
+  });
+
   app.get('/api/auth/me', requireAuth, (req, res) => {
     res.json({ ok: true, user: (req as AuthedReq).user });
   });

@@ -809,15 +809,19 @@ export default function App() {
     }));
     // Daftarkan admin pertama ke server agar bisa login di aplikasi Android.
     try {
-      const { apiLogin, apiSetupAdmin } = await import('./utils/api');
-      try {
-        await apiSetupAdmin(cleanUsername, payload.password, payload.displayName);
-      } catch {
-        // server mungkin sudah punya admin -> lanjut login
-      }
-      await apiLogin(cleanUsername, payload.password);
+      const { apiSyncLogin } = await import('./utils/api');
+      await apiSyncLogin({
+        username: account.username,
+        displayName: account.displayName,
+        role: account.role,
+        employeeId: account.employeeId,
+        status: account.status,
+        passwordHash: account.passwordHash,
+        passwordSalt: account.passwordSalt,
+        createdAt: account.createdAt,
+      });
     } catch {
-      // server tidak terjangkau; akun tetap tersimpan lokal
+      // server tidak terjangkau / sudah ada admin dengan kredensial lain
     }
     setCurrentUserId(account.id);
     setAccessProfile({
@@ -851,14 +855,23 @@ export default function App() {
         target.passwordHash,
       );
     }
-    if (verifiedLocally) {
-      // Sudah terverifikasi lokal; ambil token API agar akun bisa disinkronkan ke server
-      // (dibutuhkan supaya akun buatan web bisa login di aplikasi Android).
+    if (verifiedLocally && target) {
+      // Sudah terverifikasi lokal. Sinkronkan akun ke server memakai hash PBKDF2
+      // (tanpa plaintext) agar akun buatan web bisa login di aplikasi Android.
       try {
-        const { apiLogin } = await import('./utils/api');
-        await apiLogin(cleanUsername, password);
+        const { apiSyncLogin } = await import('./utils/api');
+        await apiSyncLogin({
+          username: target.username,
+          displayName: target.displayName,
+          role: target.role,
+          employeeId: target.employeeId,
+          status: target.status,
+          passwordHash: target.passwordHash,
+          passwordSalt: target.passwordSalt,
+          createdAt: target.createdAt,
+        });
       } catch {
-        // server tidak terjangkau / akun belum ada di server -> sync akan dicoba lagi nanti
+        // server tidak terjangkau / kredensial server berbeda -> coba lagi saat login berikutnya
       }
     }
     if (!verifiedLocally) {

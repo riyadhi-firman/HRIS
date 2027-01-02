@@ -52,6 +52,25 @@ export async function apiLogin(
   return r;
 }
 
+/** Login/sinkron memakai hash PBKDF2 lokal (tanpa mengirim plaintext password). */
+export async function apiSyncLogin(account: {
+  username: string;
+  displayName: string;
+  role: string;
+  employeeId?: string;
+  status?: string;
+  passwordHash: string;
+  passwordSalt: string;
+  createdAt?: string;
+}): Promise<{ token: string; user: { id: string; username: string; displayName: string; role: string } }> {
+  const r = await request<{ token: string; user: { id: string; username: string; displayName: string; role: string } }>(
+    '/api/auth/sync-login',
+    { method: 'POST', body: JSON.stringify(account) },
+  );
+  setApiToken(r.token);
+  return r;
+}
+
 export async function apiSetupAdmin(username: string, password: string, displayName: string) {
   return request<{ user: { id: string; username: string; displayName: string; role: string } }>('/api/auth/setup', {
     method: 'POST',
