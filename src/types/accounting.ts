@@ -29,7 +29,12 @@ export type JournalSource =
   | 'Invoice Proyek'
   | 'Reimbursement'
   | 'Payroll'
-  | 'Penyusutan Aset';
+  | 'Penyusutan Aset'
+  | 'Pembelian (PO)'
+  | 'Pemakaian Stok (HPP)'
+  | 'Tutup Buku'
+  | 'Rekonsiliasi Bank'
+  | 'Setoran Pajak';
 
 export type JournalStatus = 'Draft' | 'Posted';
 
@@ -47,3 +52,35 @@ export interface JournalEntry {
   createdAt: string;
   updatedAt?: string;
 }
+
+export interface AccountingPeriodClose {
+  monthKey: string; // YYYY-MM
+  closedAt: string; // ISO
+  closedBy: string;
+  closingJournalId?: string;
+  closingEntryNumber?: string;
+  totalRevenue: number;
+  totalExpense: number;
+  netIncome: number;
+  note?: string;
+}
+
+export type BankReconStatus = 'Belum Cocok' | 'Cocok' | 'Diabaikan';
+
+export interface BankStatementLine {
+  id: string;
+  bankAccountCode: string; // e.g. '1102'
+  date: string; // YYYY-MM-DD
+  description: string;
+  reference?: string;
+  amount: number; // positive = masuk (debit bank / inflow), negative = keluar (outflow)
+  status: BankReconStatus;
+  matchedJournalId?: string;
+  matchedEntryNumber?: string;
+  note?: string;
+  importedAt: string;
+}
+
+export type AccountingBudgets = Record<string, Record<string, number>>; // monthKey -> accountCode -> amount
+
+

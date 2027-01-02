@@ -103,6 +103,42 @@ export const ROLE_QUICK_STARTS: RoleQuickStart[] = [
     ],
   },
   {
+    role: 'Finance',
+    tagline: 'Pengelolaan akuntansi double-entry, kas operasional, payroll, penagihan invoice, PO, dan tutup buku bulanan.',
+    checklist: [
+      {
+        title: 'Atur Daftar Akun (COA) & Saldo Awal',
+        desc: 'Periksa akun default ISP di menu Akuntansi dan catat jurnal saldo awal kas, bank, piutang, aset, dan modal.',
+        pageId: 'akuntansi',
+      },
+      {
+        title: 'Sinkron Otomatis Transaksi Operasional',
+        desc: 'Tarik otomatis data Kas, Invoice, Reimbursement, Payroll, Penyusutan Aset, PO, dan HPP stok ke Jurnal Umum.',
+        pageId: 'akuntansi',
+      },
+      {
+        title: 'Verifikasi Reimbursement & Pembelian',
+        desc: 'Setujui klaim biaya lapangan dan PO pembelian perangkat sebelum dicairkan dan dijurnal.',
+        pageId: 'approval',
+      },
+      {
+        title: 'Pantau Kas Operasional & Payroll',
+        desc: 'Kelola arus kas masuk/keluar non-proyek dan finalisasi periode rekap gaji bulanan.',
+        pageId: 'kas',
+      },
+      {
+        title: 'Cetak Laporan Laba Rugi & Neraca',
+        desc: 'Review Buku Besar, Neraca Saldo, Laba Rugi, serta Neraca dan ekspor CSV/cetak untuk manajemen.',
+        pageId: 'akuntansi',
+      },
+      {
+        title: 'Tutup Buku & Kunci Periode Bulanan',
+        desc: 'Buat jurnal penutup otomatis ke Laba Ditahan dan kunci periode agar laporan final tidak berubah.',
+        pageId: 'akuntansi',
+      },
+    ],
+  },
+  {
     role: 'Karyawan',
     tagline: 'Akses mandiri harian untuk absensi, jadwal shift, pengajuan cuti/lembur, dan tugas lapangan.',
     checklist: [

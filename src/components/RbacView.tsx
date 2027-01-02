@@ -85,12 +85,14 @@ const ALL_ACTIONS: PermissionAction[] = [
 const ROLE_DESC: Record<UserRole, string> = {
   Admin: 'Akses penuh manajemen perusahaan, payroll, audit, dan pengaturan hak akses.',
   Supervisor: 'Akses operasional, penjadwalan, master data, dan persetujuan cuti/lembur.',
+  Finance: 'Akses penuh Akuntansi, Kas Operasional, Payroll, invoice, PO, dan persetujuan keuangan.',
   Karyawan: 'Akses mandiri ke portal pribadi, jadwal shift, pengajuan cuti, dan lembur.',
 };
 
 const ROLE_BADGE: Record<UserRole, string> = {
   Admin: 'border-indigo-200 bg-indigo-50 text-indigo-800',
   Supervisor: 'border-blue-200 bg-blue-50 text-blue-800',
+  Finance: 'border-violet-200 bg-violet-50 text-violet-800',
   Karyawan: 'border-emerald-200 bg-emerald-50 text-emerald-800',
 };
 
@@ -330,7 +332,7 @@ export const RbacView: React.FC<RbacViewProps> = ({
   };
 
   const roleCounts = useMemo(() => {
-    const counts: Record<UserRole, number> = { Admin: 0, Supervisor: 0, Karyawan: 0 };
+    const counts: Record<UserRole, number> = { Admin: 0, Supervisor: 0, Finance: 0, Karyawan: 0 };
     employees.forEach((e) => {
       const r: UserRole = e.appRole ?? 'Karyawan';
       counts[r] += 1;

@@ -1,4 +1,6 @@
 import {
+  AccountingPeriodClose,
+  BankStatementLine,
   CashTransaction,
   ChartOfAccount,
   FleetFuelLog,
@@ -14,7 +16,11 @@ import {
   UpstreamOutage,
   UpstreamVendor,
 } from '../../types';
-import { resolveAccounts } from '../../utils/accounting';
+import {
+  buildClosingJournalEntry,
+  isPeriodLocked,
+  resolveAccounts,
+} from '../../utils/accounting';
 import { ModuleActionDeps } from '../shared/types';
 
 export function useIspOpsActions({
@@ -569,6 +575,10 @@ export function useIspOpsActions({
   };
 
   const handleAddJournal = (entry: Omit<JournalEntry, 'id' | 'createdAt' | 'updatedAt'>) => {
+    if (isPeriodLocked(state.accountingClosedPeriods, entry.date)) {
+      showToast(`Periode ${entry.date.slice(0, 7)} sudah ditutup / dikunci. Buka periode terlebih dahulu.`);
+      return;
+    }
     const newEntry: JournalEntry = {
       ...entry,
       id: `jrn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -583,17 +593,33 @@ export function useIspOpsActions({
   };
 
   const handleUpdateJournal = (entry: JournalEntry) => {
-    setState((prev) => ({
-      ...prev,
-      journalEntries: (prev.journalEntries ?? []).map((j) => (j.id === entry.id ? entry : j)),
-      auditLogs: appendAudit(prev, 'Akuntansi', 'Ubah Jurnal', `${entry.entryNumber} · ${entry.status}`),
-    }));
+    if (isPeriodLocked(state.accountingClosedPeriods, entry.date)) {
+      showToast(`Periode ${entry.date.slice(0, 7)} sudah ditutup / dikunci.`);
+      return;
+    }
+    setState((prev) => {
+      const existing = (prev.journalEntries ?? []).find((j) => j.id === entry.id);
+      if (existing && isPeriodLocked(prev.accountingClosedPeriods, existing.date)) {
+        return prev;
+      }
+      return {
+        ...prev,
+        journalEntries: (prev.journalEntries ?? []).map((j) => (j.id === entry.id ? entry : j)),
+        auditLogs: appendAudit(prev, 'Akuntansi', 'Ubah Jurnal', `${entry.entryNumber} · ${entry.status}`),
+      };
+    });
     showToast(`Jurnal ${entry.entryNumber} diperbarui.`);
   };
 
   const handleDeleteJournal = (id: string) => {
+    const existing = (state.journalEntries ?? []).find((j) => j.id === id);
+    if (existing && isPeriodLocked(state.accountingClosedPeriods, existing.date)) {
+      showToast(`Jurnal di periode ${existing.date.slice(0, 7)} tidak dapat dihapus karena periode sudah dikunci.`);
+      return;
+    }
     setState((prev) => {
       const target = (prev.journalEntries ?? []).find((j) => j.id === id);
+      if (target && isPeriodLocked(prev.accountingClosedPeriods, target.date)) return prev;
       return {
         ...prev,
         journalEntries: (prev.journalEntries ?? []).filter((j) => j.id !== id),
@@ -604,18 +630,137 @@ export function useIspOpsActions({
   };
 
   const handleSyncJournals = (newEntries: JournalEntry[], summaryText: string) => {
-    if (newEntries.length === 0) return;
+    const allowed = newEntries.filter((e) => !isPeriodLocked(state.accountingClosedPeriods, e.date));
+    if (allowed.length === 0) {
+      showToast('Tidak ada jurnal baru yang dapat disinkronkan (mungkin periode sudah dikunci).');
+      return;
+    }
     setState((prev) => ({
       ...prev,
-      journalEntries: [...newEntries, ...(prev.journalEntries ?? [])],
+      journalEntries: [...allowed, ...(prev.journalEntries ?? [])],
       auditLogs: appendAudit(
         prev,
         'Akuntansi',
         'Sinkron Jurnal Otomatis',
-        `${newEntries.length} jurnal baru (${summaryText})`,
+        `${allowed.length} jurnal baru (${summaryText})`,
       ),
     }));
-    showToast(`${newEntries.length} jurnal berhasil disinkronkan.`);
+    showToast(`${allowed.length} jurnal berhasil disinkronkan.`);
+  };
+
+  const handleClosePeriod = (monthKey: string, note?: string, closedBy = 'Admin') => {
+    if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+    if (state.accountingClosedPeriods?.[monthKey]) {
+      showToast(`Periode ${monthKey} sudah ditutup.`);
+      return;
+    }
+    setState((prev) => {
+      const accounts = resolveAccounts(prev.accountingAccounts);
+      const entries = prev.journalEntries ?? [];
+      const built = buildClosingJournalEntry(accounts, entries, monthKey, closedBy);
+      const record: AccountingPeriodClose = {
+        monthKey,
+        closedAt: new Date().toISOString(),
+        closedBy,
+        closingJournalId: built.entry?.id,
+        closingEntryNumber: built.entry?.entryNumber,
+        totalRevenue: built.totalRevenue,
+        totalExpense: built.totalExpense,
+        netIncome: built.netIncome,
+        note: note?.trim() || undefined,
+      };
+      return {
+        ...prev,
+        journalEntries: built.entry ? [built.entry, ...entries] : entries,
+        accountingClosedPeriods: {
+          ...(prev.accountingClosedPeriods ?? {}),
+          [monthKey]: record,
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Akuntansi',
+          'Tutup Buku Periode',
+          `${monthKey} · Laba/Rugi ${built.netIncome}${built.entry ? ` · ${built.entry.entryNumber}` : ''}`,
+        ),
+      };
+    });
+    showToast(`Periode ${monthKey} berhasil ditutup & dikunci.`);
+  };
+
+  const handleReopenPeriod = (monthKey: string) => {
+    const existing = state.accountingClosedPeriods?.[monthKey];
+    if (!existing) return;
+    setState((prev) => {
+      const nextClosed = { ...(prev.accountingClosedPeriods ?? {}) };
+      const info = nextClosed[monthKey];
+      delete nextClosed[monthKey];
+      const nextEntries = info?.closingJournalId
+        ? (prev.journalEntries ?? []).filter((j) => j.id !== info.closingJournalId)
+        : prev.journalEntries ?? [];
+      return {
+        ...prev,
+        journalEntries: nextEntries,
+        accountingClosedPeriods: nextClosed,
+        auditLogs: appendAudit(
+          prev,
+          'Akuntansi',
+          'Buka Kembali Periode',
+          `${monthKey}${info?.closingEntryNumber ? ` (hapus jurnal penutup ${info.closingEntryNumber})` : ''}`,
+        ),
+      };
+    });
+    showToast(`Periode ${monthKey} dibuka kembali.`);
+  };
+
+  const handleImportBankStatements = (rows: BankStatementLine[]) => {
+    if (rows.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      accountingBankStatements: [...rows, ...(prev.accountingBankStatements ?? [])],
+      auditLogs: appendAudit(
+        prev,
+        'Akuntansi',
+        'Impor Mutasi Bank',
+        `${rows.length} baris mutasi (${rows[0].bankAccountCode})`,
+      ),
+    }));
+    showToast(`${rows.length} baris mutasi bank diimpor.`);
+  };
+
+  const handleReplaceBankStatements = (rows: BankStatementLine[], summary: string) => {
+    setState((prev) => ({
+      ...prev,
+      accountingBankStatements: rows,
+      auditLogs: appendAudit(prev, 'Akuntansi', 'Rekonsiliasi Bank', summary),
+    }));
+    showToast(summary);
+  };
+
+  const handleDeleteBankStatement = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      accountingBankStatements: (prev.accountingBankStatements ?? []).filter((r) => r.id !== id),
+      auditLogs: appendAudit(prev, 'Akuntansi', 'Hapus Mutasi Bank', id),
+    }));
+    showToast('Baris mutasi bank dihapus.');
+  };
+
+  const handleSaveMonthBudget = (monthKey: string, values: Record<string, number>) => {
+    if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+    setState((prev) => ({
+      ...prev,
+      accountingBudgets: {
+        ...(prev.accountingBudgets ?? {}),
+        [monthKey]: values,
+      },
+      auditLogs: appendAudit(
+        prev,
+        'Akuntansi',
+        'Simpan Anggaran Bulanan',
+        `${monthKey} (${Object.keys(values).length} akun)`,
+      ),
+    }));
+    showToast(`Anggaran periode ${monthKey} disimpan.`);
   };
 
   return {
@@ -656,6 +801,12 @@ export function useIspOpsActions({
     handleUpdateJournal,
     handleDeleteJournal,
     handleSyncJournals,
+    handleClosePeriod,
+    handleReopenPeriod,
+    handleImportBankStatements,
+    handleReplaceBankStatements,
+    handleDeleteBankStatement,
+    handleSaveMonthBudget,
   };
 }
 

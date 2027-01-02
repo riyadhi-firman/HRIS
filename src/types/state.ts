@@ -71,7 +71,13 @@ import type {
   UpstreamOutage,
   UpstreamVendor,
 } from './ispOps';
-import type { ChartOfAccount, JournalEntry } from './accounting';
+import type {
+  AccountingBudgets,
+  AccountingPeriodClose,
+  BankStatementLine,
+  ChartOfAccount,
+  JournalEntry,
+} from './accounting';
 
 export interface AppState {
   version: number;
@@ -140,4 +146,7 @@ export interface AppState {
   // Modul Akuntansi (Double-Entry)
   accountingAccounts?: ChartOfAccount[];
   journalEntries?: JournalEntry[];
+  accountingClosedPeriods?: Record<string, AccountingPeriodClose>;
+  accountingBankStatements?: BankStatementLine[];
+  accountingBudgets?: AccountingBudgets;
 }

@@ -1,6 +1,9 @@
 import type {
   AccountCategory,
+  AccountingBudgets,
+  AccountingPeriodClose,
   AppState,
+  BankStatementLine,
   ChartOfAccount,
   JournalEntry,
   JournalLine,
@@ -23,6 +26,7 @@ export const DEFAULT_CHART_OF_ACCOUNTS: ChartOfAccount[] = [
   { id: 'acc-1103', code: '1103', name: 'Piutang Usaha', category: 'Aset', normalBalance: 'Debit', description: 'Tagihan invoice pelanggan yang belum dibayar', isSystem: true, active: true },
   { id: 'acc-1104', code: '1104', name: 'Persediaan Material & Perangkat', category: 'Aset', normalBalance: 'Debit', description: 'Stok kabel, router, ONU, ODP, dan material instalasi', isSystem: true, active: true },
   { id: 'acc-1105', code: '1105', name: 'Uang Muka / Kasbon Karyawan', category: 'Aset', normalBalance: 'Debit', description: 'Kasbon dan uang muka operasional karyawan', isSystem: true, active: true },
+  { id: 'acc-1106', code: '1106', name: 'PPN Masukan', category: 'Aset', normalBalance: 'Debit', description: 'Pajak Pertambahan Nilai atas pembelian perangkat/jasa yang dapat dikreditkan', isSystem: true, active: true },
   { id: 'acc-1201', code: '1201', name: 'Peralatan & Aset Tetap', category: 'Aset', normalBalance: 'Debit', description: 'Aset tetap, alat ukur, splicer, server, dan kendaraan', isSystem: true, active: true },
   { id: 'acc-1202', code: '1202', name: 'Akumulasi Penyusutan Aset Tetap', category: 'Aset', normalBalance: 'Kredit', description: 'Akun kontra aset untuk akumulasi depresiasi garis lurus', isSystem: true, active: true },
 
@@ -308,6 +312,7 @@ export function computeIncomeStatement(
   const end = range?.endDate || '';
   const posted = entries.filter((e) => {
     if (e.status !== 'Posted') return false;
+    if (e.source === 'Tutup Buku') return false;
     if (start && e.date < start) return false;
     if (end && e.date > end) return false;
     return true;
@@ -371,7 +376,33 @@ export function computeBalanceSheet(
   isBalanced: boolean;
 } {
   const tb = computeTrialBalance(accounts, entries, { endDate: asOfDate });
-  const income = computeIncomeStatement(accounts, entries, { endDate: asOfDate });
+
+  // Unclosed current earnings: sum all posted 4xxx/5xxx entries INCLUDING 'Tutup Buku'
+  // so closed periods (transferred into 3201 Laba Ditahan) are never double-counted.
+  const end = asOfDate || '';
+  const sumPL = new Map<string, { debit: number; credit: number }>();
+  for (const e of entries) {
+    if (e.status !== 'Posted') continue;
+    if (end && e.date > end) continue;
+    for (const l of e.lines) {
+      const cur = sumPL.get(l.accountCode) ?? { debit: 0, credit: 0 };
+      cur.debit += Math.max(0, Number(l.debit) || 0);
+      cur.credit += Math.max(0, Number(l.credit) || 0);
+      sumPL.set(l.accountCode, cur);
+    }
+  }
+  let unclosedRevenue = 0;
+  let unclosedExpense = 0;
+  for (const account of accounts) {
+    const s = sumPL.get(account.code);
+    if (!s) continue;
+    if (account.category === 'Pendapatan') {
+      unclosedRevenue += account.normalBalance === 'Kredit' ? s.credit - s.debit : s.debit - s.credit;
+    } else if (account.category === 'Beban') {
+      unclosedExpense += account.normalBalance === 'Debit' ? s.debit - s.credit : s.credit - s.debit;
+    }
+  }
+  const currentEarnings = roundMoney(unclosedRevenue - unclosedExpense);
 
   const assets: StatementLine[] = [];
   const liabilities: StatementLine[] = [];
@@ -395,14 +426,14 @@ export function computeBalanceSheet(
   const totalAssets = roundMoney(assets.reduce((s, x) => s + x.amount, 0));
   const totalLiabilities = roundMoney(liabilities.reduce((s, x) => s + x.amount, 0));
   const baseEquity = roundMoney(equities.reduce((s, x) => s + x.amount, 0));
-  const totalEquity = roundMoney(baseEquity + income.netIncome);
+  const totalEquity = roundMoney(baseEquity + currentEarnings);
   const totalLiabilitiesAndEquity = roundMoney(totalLiabilities + totalEquity);
 
   return {
     assets,
     liabilities,
     equities,
-    currentEarnings: income.netIncome,
+    currentEarnings,
     totalAssets,
     totalLiabilities,
     totalEquity,
@@ -426,10 +457,104 @@ function mapCashMethodToAccountCode(method: string): string {
   return method === 'Tunai' ? '1101' : '1102';
 }
 
+export function isPeriodLocked(
+  closedPeriods: Record<string, AccountingPeriodClose> | undefined,
+  dateOrMonth: string | undefined,
+): boolean {
+  if (!closedPeriods || !dateOrMonth) return false;
+  const monthKey = dateOrMonth.slice(0, 7);
+  return Boolean(closedPeriods[monthKey]);
+}
+
+export function getMonthLastDate(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split('-');
+  const y = Number(yStr) || new Date().getFullYear();
+  const m = Number(mStr) || 1;
+  const lastDay = new Date(y, m, 0).getDate();
+  return `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+}
+
+/**
+ * Menghasilkan jurnal penutup otomatis untuk memindahkan saldo Pendapatan (4xxx)
+ * dan Beban (5xxx) periode tertentu ke Laba Ditahan (3201).
+ */
+export function buildClosingJournalEntry(
+  accounts: ChartOfAccount[],
+  entries: JournalEntry[],
+  monthKey: string,
+  actorName: string,
+): {
+  entry: JournalEntry | null;
+  totalRevenue: number;
+  totalExpense: number;
+  netIncome: number;
+} {
+  const startDate = `${monthKey}-01`;
+  const endDate = getMonthLastDate(monthKey);
+  const income = computeIncomeStatement(accounts, entries, { startDate, endDate });
+  const retainedAcc =
+    accounts.find((a) => a.code === '3201') ??
+    DEFAULT_CHART_OF_ACCOUNTS.find((a) => a.code === '3201')!;
+
+  const lines: JournalLine[] = [];
+  for (const r of income.revenues) {
+    if (r.amount > 0) {
+      lines.push(makeLine(r.account, r.amount, 0, `Tutup pendapatan ${monthKey}`, `cr-${r.account.code}`));
+    } else if (r.amount < 0) {
+      lines.push(makeLine(r.account, 0, Math.abs(r.amount), `Tutup koreksi pendapatan ${monthKey}`, `dr-${r.account.code}`));
+    }
+  }
+  for (const ex of income.expenses) {
+    if (ex.amount > 0) {
+      lines.push(makeLine(ex.account, 0, ex.amount, `Tutup beban ${monthKey}`, `ce-${ex.account.code}`));
+    } else if (ex.amount < 0) {
+      lines.push(makeLine(ex.account, Math.abs(ex.amount), 0, `Tutup koreksi beban ${monthKey}`, `de-${ex.account.code}`));
+    }
+  }
+
+  if (income.netIncome > 0) {
+    lines.push(makeLine(retainedAcc, 0, income.netIncome, `Laba bersih ${monthKey} ke Laba Ditahan`, 'ret'));
+  } else if (income.netIncome < 0) {
+    lines.push(makeLine(retainedAcc, Math.abs(income.netIncome), 0, `Rugi bersih ${monthKey} ke Laba Ditahan`, 'ret'));
+  }
+
+  if (lines.length < 2) {
+    return {
+      entry: null,
+      totalRevenue: income.totalRevenue,
+      totalExpense: income.totalExpense,
+      netIncome: income.netIncome,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const entry: JournalEntry = {
+    id: `jrn-close-${monthKey}-${Date.now()}`,
+    entryNumber: generateJournalNumber(entries, endDate),
+    date: endDate,
+    description: `Jurnal Penutup Periode ${monthKey} (Laba/Rugi ke Laba Ditahan)`,
+    reference: `CLOSE-${monthKey.replace('-', '')}`,
+    source: 'Tutup Buku',
+    sourceId: `close:${monthKey}`,
+    lines,
+    status: 'Posted',
+    createdBy: actorName,
+    createdAt: nowIso,
+  };
+
+  return {
+    entry,
+    totalRevenue: income.totalRevenue,
+    totalExpense: income.totalExpense,
+    netIncome: income.netIncome,
+  };
+}
+
 /**
  * Menghasilkan jurnal otomatis dari data modul operasional (Kas, Invoice Proyek,
- * Reimbursement Dibayar, Arsip Payroll, dan Penyusutan Aset Tetap).
+ * Reimbursement Dibayar, Arsip Payroll, Penyusutan Aset Tetap, Pembelian/PO, dan HPP Stok).
  * Menggunakan kombinasi (source + sourceId) agar sinkronisasi bersifat idempoten (tidak duplikat).
+ * Melewati transaksi yang berada di periode yang sudah ditutup / dikunci.
  */
 export function buildSyncedJournalEntries(
   state: AppState,
@@ -440,9 +565,11 @@ export function buildSyncedJournalEntries(
 ): {
   entries: JournalEntry[];
   breakdown: Record<JournalSource, number>;
+  skippedLockedCount: number;
 } {
   const byCode = new Map(accounts.map((a) => [a.code, a]));
   const acc = (code: string) => byCode.get(code) ?? DEFAULT_CHART_OF_ACCOUNTS.find((d) => d.code === code)!;
+  const closedPeriods = state.accountingClosedPeriods;
 
   const existingKeys = new Set(
     existingEntries
@@ -452,6 +579,7 @@ export function buildSyncedJournalEntries(
 
   const combinedEntries = [...existingEntries];
   const created: JournalEntry[] = [];
+  let skippedLockedCount = 0;
   const breakdown: Record<JournalSource, number> = {
     Manual: 0,
     'Kas Operasional': 0,
@@ -459,6 +587,11 @@ export function buildSyncedJournalEntries(
     Reimbursement: 0,
     Payroll: 0,
     'Penyusutan Aset': 0,
+    'Pembelian (PO)': 0,
+    'Pemakaian Stok (HPP)': 0,
+    'Tutup Buku': 0,
+    'Rekonsiliasi Bank': 0,
+    'Setoran Pajak': 0,
   };
 
   const pushEntry = (params: {
@@ -471,6 +604,10 @@ export function buildSyncedJournalEntries(
   }) => {
     const key = `${params.source}::${params.sourceId}`;
     if (existingKeys.has(key)) return;
+    if (isPeriodLocked(closedPeriods, params.date)) {
+      skippedLockedCount += 1;
+      return;
+    }
     const validLines = params.lines.filter((l) => l.debit > 0 || l.credit > 0);
     const totals = getJournalTotals(validLines);
     if (!totals.isBalanced) return;
@@ -706,5 +843,603 @@ export function buildSyncedJournalEntries(
     });
   }
 
-  return { entries: created, breakdown };
+  // 6. Pembelian / Purchase Orders (GRN diterima & Retur Pembelian)
+  for (const po of state.purchaseOrders ?? []) {
+    if (po.status === 'Draft' || po.status === 'Dibatalkan') continue;
+    if (po.receipts && po.receipts.length > 0) {
+      for (const grn of po.receipts) {
+        const amt = roundMoney(
+          grn.lines.reduce(
+            (sum, line) => sum + Math.max(0, Number(line.qtyReceived) || 0) * Math.max(0, Number(line.unitPrice) || 0),
+            0,
+          ),
+        );
+        if (amt <= 0) continue;
+        pushEntry({
+          date: grn.date || po.date,
+          description: `Penerimaan PO ${po.poNumber} (${grn.grnNumber}) — ${po.supplierName}`,
+          reference: grn.grnNumber || po.poNumber,
+          source: 'Pembelian (PO)',
+          sourceId: `po-grn:${po.id}:${grn.id}`,
+          lines: [
+            makeLine(acc('1104'), amt, 0, `Persediaan masuk ${po.poNumber}`, 'inv'),
+            makeLine(acc('2101'), 0, amt, `Utang ${po.supplierName}`, 'ap'),
+          ],
+        });
+      }
+    } else if (po.status === 'Diterima' || po.status === 'Diterima Sebagian') {
+      const amt =
+        po.status === 'Diterima'
+          ? roundMoney(Number(po.totalAmount) || 0)
+          : roundMoney(
+              po.items.reduce(
+                (sum, item) =>
+                  sum + Math.max(0, Number(item.receivedQty) || 0) * Math.max(0, Number(item.unitPrice) || 0),
+                0,
+              ),
+            );
+      if (amt > 0) {
+        pushEntry({
+          date: (po.receivedAt || po.date).slice(0, 10),
+          description: `Penerimaan PO ${po.poNumber} (${po.status}) — ${po.supplierName}`,
+          reference: po.poNumber,
+          source: 'Pembelian (PO)',
+          sourceId: `po-recv:${po.id}:${po.status}`,
+          lines: [
+            makeLine(acc('1104'), amt, 0, `Persediaan masuk ${po.poNumber}`, 'inv'),
+            makeLine(acc('2101'), 0, amt, `Utang ${po.supplierName}`, 'ap'),
+          ],
+        });
+      }
+    }
+
+    for (const ret of po.returns ?? []) {
+      const retAmt = roundMoney(
+        Number(ret.totalRefundAmount) ||
+          ret.lines.reduce(
+            (sum, line) => sum + Math.max(0, Number(line.qtyReturned) || 0) * Math.max(0, Number(line.unitPrice) || 0),
+            0,
+          ),
+      );
+      if (retAmt <= 0) continue;
+      pushEntry({
+        date: ret.date || po.date,
+        description: `Retur Pembelian ${ret.returnNumber} (${po.poNumber}) — ${po.supplierName}`,
+        reference: ret.returnNumber,
+        source: 'Pembelian (PO)',
+        sourceId: `po-ret:${po.id}:${ret.id}`,
+        lines: [
+          makeLine(acc('2101'), retAmt, 0, `Pengurangan utang ${po.supplierName}`, 'ap'),
+          makeLine(acc('1104'), 0, retAmt, `Retur stok ${po.poNumber}`, 'inv'),
+        ],
+      });
+    }
+  }
+
+  // 7. Pemakaian Stok (HPP) & Penyesuaian Opname
+  const catalogUnitCost = new Map<string, number>();
+  for (const item of state.toolsMaterialsCatalog ?? []) {
+    catalogUnitCost.set(item.id, Math.max(0, Number(item.unitPrice) || Number(item.purchasePrice) || 0));
+  }
+  for (const mov of state.stockMovements ?? []) {
+    if (!mov.qtyChange || mov.qtyChange === 0) continue;
+    const srcLower = (mov.source || '').toLowerCase();
+    // Hindari duplikasi dengan mutasi transfer antar gudang, retur PO, atau stok awal
+    if (
+      srcLower.includes('transfer') ||
+      srcLower.includes('retur pembelian') ||
+      srcLower.includes('stok awal') ||
+      srcLower.includes('restock')
+    ) {
+      continue;
+    }
+    const unitCost = Math.max(0, Number(mov.unitCost) || catalogUnitCost.get(mov.itemId) || 0);
+    const totalCost = roundMoney(Math.abs(mov.qtyChange) * unitCost);
+    if (totalCost <= 0) continue;
+
+    if (mov.type === 'out' && mov.qtyChange < 0) {
+      pushEntry({
+        date: mov.date,
+        description: `HPP ${mov.source} — ${mov.itemName} (${Math.abs(mov.qtyChange)} ${mov.unit})`,
+        reference: mov.itemCode,
+        source: 'Pemakaian Stok (HPP)',
+        sourceId: `mov:${mov.id}`,
+        lines: [
+          makeLine(acc('5101'), totalCost, 0, mov.note || mov.source, 'cogs'),
+          makeLine(acc('1104'), 0, totalCost, `Stok keluar ${mov.itemCode}`, 'inv'),
+        ],
+      });
+    } else if (mov.type === 'adjust') {
+      const isShortage = mov.qtyChange < 0;
+      pushEntry({
+        date: mov.date,
+        description: `Penyesuaian Stok (${isShortage ? 'Selisih Kurang' : 'Selisih Lebih'}) — ${mov.itemName}`,
+        reference: mov.itemCode,
+        source: 'Pemakaian Stok (HPP)',
+        sourceId: `mov:${mov.id}`,
+        lines: isShortage
+          ? [
+              makeLine(acc('5101'), totalCost, 0, mov.note || 'Selisih opname kurang', 'adj'),
+              makeLine(acc('1104'), 0, totalCost, `Penyesuaian ${mov.itemCode}`, 'inv'),
+            ]
+          : [
+              makeLine(acc('1104'), totalCost, 0, `Penyesuaian ${mov.itemCode}`, 'inv'),
+              makeLine(acc('5101'), 0, totalCost, mov.note || 'Selisih opname lebih', 'adj'),
+            ],
+      });
+    }
+  }
+
+  return { entries: created, breakdown, skippedLockedCount };
 }
+
+// =====================================================================
+// Rekonsiliasi Bank (CSV Parser & Auto-Matcher)
+// =====================================================================
+
+function parseFlexibleDate(raw: string): string {
+  const s = raw.trim().replace(/"/g, '');
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const [, d, m, y] = dmy;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  const dmyShort = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$/);
+  if (dmyShort) {
+    const [, d, m, y] = dmyShort;
+    return `20${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function parseFlexibleNumber(raw: string): number {
+  let s = (raw || '').trim().replace(/"/g, '').replace(/[Rp\s]/gi, '');
+  if (!s || s === '-') return 0;
+  let negative = false;
+  if (s.startsWith('(') && s.endsWith(')')) {
+    negative = true;
+    s = s.slice(1, -1);
+  } else if (s.startsWith('-')) {
+    negative = true;
+    s = s.slice(1);
+  }
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma > -1 && lastDot > -1) {
+    if (lastComma > lastDot) {
+      // IDR format: 1.500.000,50
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      // US format: 1,500,000.50
+      s = s.replace(/,/g, '');
+    }
+  } else if (lastComma > -1) {
+    // Only comma: if 3 digits after comma -> thousand separator, else decimal
+    const parts = s.split(',');
+    if (parts.length > 2 || (parts[1] && parts[1].length === 3)) {
+      s = s.replace(/,/g, '');
+    } else {
+      s = s.replace(',', '.');
+    }
+  } else if (lastDot > -1) {
+    const parts = s.split('.');
+    if (parts.length > 2 || (parts[1] && parts[1].length === 3)) {
+      s = s.replace(/\./g, '');
+    }
+  }
+  const n = Number(s);
+  if (!Number.isFinite(n)) return 0;
+  return negative ? -Math.abs(n) : n;
+}
+
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+export function parseBankStatementCsv(
+  csvText: string,
+  bankAccountCode: string,
+): { rows: BankStatementLine[]; error?: string } {
+  const lines = csvText
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) {
+    return { rows: [], error: 'File CSV minimal harus memiliki 1 baris header dan 1 baris transaksi.' };
+  }
+
+  const headerLine = lines[0];
+  const delimiter = headerLine.includes(';')
+    ? ';'
+    : headerLine.includes('\t')
+      ? '\t'
+      : ',';
+  const headers = splitCsvLine(headerLine, delimiter).map((h) => h.toLowerCase());
+
+  const findIdx = (patterns: string[]) =>
+    headers.findIndex((h) => patterns.some((p) => h.includes(p)));
+
+  const dateIdx = findIdx(['tanggal', 'date', 'tgl']);
+  const descIdx = findIdx(['keterangan', 'uraian', 'deskripsi', 'description', 'remark', 'memo']);
+  const refIdx = findIdx(['referensi', 'ref', 'no.', 'nomor']);
+  const debitIdx = findIdx(['debit', 'keluar', 'db', 'tarik']);
+  const creditIdx = findIdx(['kredit', 'credit', 'masuk', 'cr', 'setor']);
+  const amountIdx = findIdx(['nominal', 'jumlah', 'amount', 'mutasi']);
+  const typeIdx = findIdx(['tipe', 'type', 'dk', 'd/k']);
+
+  if (dateIdx < 0) {
+    return { rows: [], error: 'Kolom tanggal tidak ditemukan. Gunakan header seperti: Tanggal,Keterangan,Debit,Kredit atau Tanggal,Keterangan,Jumlah.' };
+  }
+  if (debitIdx < 0 && creditIdx < 0 && amountIdx < 0) {
+    return { rows: [], error: 'Kolom nominal tidak ditemukan. Gunakan kolom Debit/Kredit atau Jumlah/Nominal.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const rows: BankStatementLine[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = splitCsvLine(lines[i], delimiter);
+    const date = parseFlexibleDate(cols[dateIdx] ?? '');
+    if (!date) continue;
+    const description = (descIdx >= 0 ? cols[descIdx] : cols[1])?.replace(/^"|"$/g, '').trim() || 'Mutasi bank';
+    const reference = refIdx >= 0 ? cols[refIdx]?.replace(/^"|"$/g, '').trim() || undefined : undefined;
+
+    let amount = 0;
+    if (debitIdx >= 0 || creditIdx >= 0) {
+      const db = debitIdx >= 0 ? Math.abs(parseFlexibleNumber(cols[debitIdx] ?? '')) : 0;
+      const cr = creditIdx >= 0 ? Math.abs(parseFlexibleNumber(cols[creditIdx] ?? '')) : 0;
+      // Pada mutasi rekening koran bank: Kredit (CR) = uang masuk (+), Debit (DB) = uang keluar (-)
+      amount = roundMoney(cr - db);
+    } else if (amountIdx >= 0) {
+      const rawAmt = parseFlexibleNumber(cols[amountIdx] ?? '');
+      const rawType = typeIdx >= 0 ? (cols[typeIdx] ?? '').toUpperCase().trim() : '';
+      if (rawType === 'D' || rawType === 'DB' || rawType === 'DEBIT' || rawType === 'KELUAR') {
+        amount = -Math.abs(rawAmt);
+      } else if (rawType === 'C' || rawType === 'CR' || rawType === 'KREDIT' || rawType === 'MASUK') {
+        amount = Math.abs(rawAmt);
+      } else {
+        amount = rawAmt;
+      }
+    }
+
+    if (Math.abs(amount) < 0.01) continue;
+    rows.push({
+      id: `bnk-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      bankAccountCode,
+      date,
+      description,
+      reference,
+      amount: roundMoney(amount),
+      status: 'Belum Cocok',
+      importedAt: nowIso,
+    });
+  }
+
+  if (rows.length === 0) {
+    return { rows: [], error: 'Tidak ada baris transaksi valid yang berhasil dibaca dari CSV.' };
+  }
+  return { rows };
+}
+
+function dayDiffAbs(a: string, b: string): number {
+  const ta = new Date(`${a}T00:00:00`).getTime();
+  const tb = new Date(`${b}T00:00:00`).getTime();
+  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return 9999;
+  return Math.abs(Math.round((ta - tb) / 86400000));
+}
+
+export function autoMatchBankStatements(
+  statements: BankStatementLine[],
+  entries: JournalEntry[],
+  bankAccountCode: string,
+  maxDayDiff = 5,
+): { updated: BankStatementLine[]; matchedCount: number } {
+  const alreadyMatchedIds = new Set(
+    statements
+      .filter((s) => s.status === 'Cocok' && s.matchedJournalId)
+      .map((s) => s.matchedJournalId!),
+  );
+
+  // Build candidate list from posted journal entries touching bankAccountCode
+  const candidates: Array<{ id: string; entryNumber: string; date: string; netAmount: number }> = [];
+  for (const e of entries) {
+    if (e.status !== 'Posted') continue;
+    let net = 0;
+    let touched = false;
+    for (const l of e.lines) {
+      if (l.accountCode === bankAccountCode) {
+        touched = true;
+        // On company ledger (Asset Debit normal): debit = money in (+), credit = money out (-)
+        net += (Number(l.debit) || 0) - (Number(l.credit) || 0);
+      }
+    }
+    if (touched && Math.abs(net) >= 0.01) {
+      candidates.push({
+        id: e.id,
+        entryNumber: e.entryNumber,
+        date: e.date,
+        netAmount: roundMoney(net),
+      });
+    }
+  }
+
+  let matchedCount = 0;
+  const updated = statements.map((s) => {
+    if (s.bankAccountCode !== bankAccountCode || s.status !== 'Belum Cocok') return s;
+    let best: (typeof candidates)[number] | null = null;
+    let bestDays = 9999;
+    for (const c of candidates) {
+      if (alreadyMatchedIds.has(c.id)) continue;
+      if (Math.abs(c.netAmount - s.amount) >= 0.01) continue;
+      const diff = dayDiffAbs(s.date, c.date);
+      if (diff <= maxDayDiff && diff < bestDays) {
+        best = c;
+        bestDays = diff;
+      }
+    }
+    if (best) {
+      alreadyMatchedIds.add(best.id);
+      matchedCount += 1;
+      return {
+        ...s,
+        status: 'Cocok' as const,
+        matchedJournalId: best.id,
+        matchedEntryNumber: best.entryNumber,
+      };
+    }
+    return s;
+  });
+
+  return { updated, matchedCount };
+}
+
+// =====================================================================
+// Anggaran vs Realisasi (Budgeting)
+// =====================================================================
+
+export interface BudgetComparisonRow {
+  account: ChartOfAccount;
+  budget: number;
+  actual: number;
+  variance: number; // Revenue: actual - budget (+ bagus); Expense: budget - actual (+ hemat)
+  utilizationPct: number;
+  isOverBudget: boolean;
+}
+
+export function computeBudgetVsActual(
+  accounts: ChartOfAccount[],
+  entries: JournalEntry[],
+  budgets: AccountingBudgets | undefined,
+  monthKey: string,
+): {
+  revenueRows: BudgetComparisonRow[];
+  expenseRows: BudgetComparisonRow[];
+  totalRevenueBudget: number;
+  totalRevenueActual: number;
+  totalExpenseBudget: number;
+  totalExpenseActual: number;
+  budgetNetIncome: number;
+  actualNetIncome: number;
+} {
+  const startDate = `${monthKey}-01`;
+  const endDate = getMonthLastDate(monthKey);
+  const inc = computeIncomeStatement(accounts, entries, { startDate, endDate });
+  const actualMap = new Map<string, number>();
+  for (const r of inc.revenues) actualMap.set(r.account.code, r.amount);
+  for (const e of inc.expenses) actualMap.set(e.account.code, e.amount);
+
+  const monthBudget = budgets?.[monthKey] ?? {};
+  const revenueRows: BudgetComparisonRow[] = [];
+  const expenseRows: BudgetComparisonRow[] = [];
+
+  for (const account of accounts.slice().sort((a, b) => a.code.localeCompare(b.code))) {
+    if (account.category !== 'Pendapatan' && account.category !== 'Beban') continue;
+    const budget = roundMoney(Math.max(0, Number(monthBudget[account.code]) || 0));
+    const actual = roundMoney(actualMap.get(account.code) ?? 0);
+    const utilizationPct = budget > 0 ? roundMoney((actual / budget) * 100) : actual > 0 ? 100 : 0;
+    if (account.category === 'Pendapatan') {
+      revenueRows.push({
+        account,
+        budget,
+        actual,
+        variance: roundMoney(actual - budget),
+        utilizationPct,
+        isOverBudget: false,
+      });
+    } else {
+      expenseRows.push({
+        account,
+        budget,
+        actual,
+        variance: roundMoney(budget - actual),
+        utilizationPct,
+        isOverBudget: budget > 0 && actual > budget,
+      });
+    }
+  }
+
+  const totalRevenueBudget = roundMoney(revenueRows.reduce((s, r) => s + r.budget, 0));
+  const totalRevenueActual = roundMoney(revenueRows.reduce((s, r) => s + r.actual, 0));
+  const totalExpenseBudget = roundMoney(expenseRows.reduce((s, r) => s + r.budget, 0));
+  const totalExpenseActual = roundMoney(expenseRows.reduce((s, r) => s + r.actual, 0));
+
+  return {
+    revenueRows,
+    expenseRows,
+    totalRevenueBudget,
+    totalRevenueActual,
+    totalExpenseBudget,
+    totalExpenseActual,
+    budgetNetIncome: roundMoney(totalRevenueBudget - totalExpenseBudget),
+    actualNetIncome: roundMoney(totalRevenueActual - totalExpenseActual),
+  };
+}
+
+// =====================================================================
+// Rekap Pajak (PPN Keluaran / Masukan & PPh 21)
+// =====================================================================
+
+export interface TaxSummaryResult {
+  ppnKeluaran: number;
+  ppnMasukan: number;
+  ppnNetPayable: number; // Keluaran - Masukan (+ kurang bayar, - lebih bayar)
+  ppnSettled: number; // Dibayar via jurnal Setoran Pajak
+  ppnRemaining: number;
+  pph21Total: number;
+  pph21Settled: number;
+  pph21Remaining: number;
+  invoiceTaxRows: Array<{
+    id: string;
+    invoiceNumber: string;
+    date: string;
+    customerName: string;
+    dpp: number;
+    ppnPercent: number;
+    ppnAmount: number;
+    status: string;
+  }>;
+  ppnMasukanJournalRows: Array<{
+    entryId: string;
+    entryNumber: string;
+    date: string;
+    description: string;
+    amount: number;
+  }>;
+  pphPayrollRows: Array<{
+    monthKey: string;
+    employeeCount: number;
+    grossTotal: number;
+    pph21Total: number;
+    status: string;
+  }>;
+}
+
+export function computeTaxSummary(
+  state: AppState,
+  entries: JournalEntry[],
+  monthKey?: string,
+): TaxSummaryResult {
+  const matchesMonth = (d: string) => (!monthKey ? true : (d || '').startsWith(monthKey));
+
+  let ppnKeluaranJournal = 0;
+  let ppnMasukanJournal = 0;
+  let ppnSettled = 0;
+  let pph21Journal = 0;
+  let pph21Settled = 0;
+  const ppnMasukanJournalRows: TaxSummaryResult['ppnMasukanJournalRows'] = [];
+
+  for (const e of entries) {
+    if (e.status !== 'Posted' || !matchesMonth(e.date)) continue;
+    for (const l of e.lines) {
+      const dr = Math.max(0, Number(l.debit) || 0);
+      const cr = Math.max(0, Number(l.credit) || 0);
+      if (l.accountCode === '2102') {
+        if (e.source === 'Setoran Pajak') {
+          ppnSettled += dr - cr;
+        } else {
+          ppnKeluaranJournal += cr - dr;
+        }
+      } else if (l.accountCode === '1106') {
+        if (e.source !== 'Setoran Pajak') {
+          const amt = dr - cr;
+          ppnMasukanJournal += amt;
+          if (Math.abs(amt) >= 0.01) {
+            ppnMasukanJournalRows.push({
+              entryId: e.id,
+              entryNumber: e.entryNumber,
+              date: e.date,
+              description: l.memo ? `${e.description} (${l.memo})` : e.description,
+              amount: roundMoney(amt),
+            });
+          }
+        }
+      } else if (l.accountCode === '2105') {
+        if (e.source === 'Setoran Pajak') {
+          pph21Settled += dr - cr;
+        } else {
+          pph21Journal += cr - dr;
+        }
+      }
+    }
+  }
+
+  // Reference invoice breakdown
+  const invoiceTaxRows = (state.projectInvoices ?? [])
+    .filter((inv) => inv.status !== 'Draft' && matchesMonth(inv.issueDate) && (Number(inv.ppnAmount) || 0) > 0)
+    .map((inv) => ({
+      id: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      date: inv.issueDate,
+      customerName: inv.customerName,
+      dpp: roundMoney(Number(inv.amount) || 0),
+      ppnPercent: Number(inv.ppnPercent) || 0,
+      ppnAmount: roundMoney(Number(inv.ppnAmount) || 0),
+      status: inv.status,
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const invoicePpnSum = roundMoney(invoiceTaxRows.reduce((s, r) => s + r.ppnAmount, 0));
+  const ppnKeluaran = roundMoney(Math.max(ppnKeluaranJournal, invoicePpnSum));
+  const ppnMasukan = roundMoney(ppnMasukanJournal);
+  const ppnNetPayable = roundMoney(ppnKeluaran - ppnMasukan);
+  const ppnRemaining = roundMoney(Math.max(0, ppnNetPayable - ppnSettled));
+
+  // Reference payroll PPh 21 breakdown
+  const pphPayrollRows: TaxSummaryResult['pphPayrollRows'] = [];
+  for (const [mk, archive] of Object.entries(state.payrollArchives ?? {})) {
+    if (!archive || archive.status === 'Draft' || (monthKey && mk !== monthKey)) continue;
+    const slips = Object.values(archive.slips ?? {});
+    const grossTotal = roundMoney(slips.reduce((s, sl) => s + Math.max(0, Number(sl.row.grossPay) || 0), 0));
+    const pphSum = roundMoney(slips.reduce((s, sl) => s + Math.max(0, Number(sl.row.pph21Amount) || 0), 0));
+    if (pphSum > 0 || grossTotal > 0) {
+      pphPayrollRows.push({
+        monthKey: mk,
+        employeeCount: slips.length,
+        grossTotal,
+        pph21Total: pphSum,
+        status: archive.status,
+      });
+    }
+  }
+  pphPayrollRows.sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  const payrollPphSum = roundMoney(pphPayrollRows.reduce((s, r) => s + r.pph21Total, 0));
+  const pph21Total = roundMoney(Math.max(pph21Journal, payrollPphSum));
+  const pph21Remaining = roundMoney(Math.max(0, pph21Total - pph21Settled));
+
+  return {
+    ppnKeluaran,
+    ppnMasukan,
+    ppnNetPayable,
+    ppnSettled: roundMoney(ppnSettled),
+    ppnRemaining,
+    pph21Total,
+    pph21Settled: roundMoney(pph21Settled),
+    pph21Remaining,
+    invoiceTaxRows,
+    ppnMasukanJournalRows,
+    pphPayrollRows,
+  };
+}
+

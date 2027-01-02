@@ -33,7 +33,7 @@ export type NavPage =
   | 'upstream'
   | 'k3';
 
-export type UserRole = 'Admin' | 'Supervisor' | 'Karyawan';
+export type UserRole = 'Admin' | 'Supervisor' | 'Finance' | 'Karyawan';
 
 export interface AccessProfile {
   role: UserRole;

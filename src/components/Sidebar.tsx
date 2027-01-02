@@ -64,7 +64,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Pantau pekerjaan terlambat, bentrok jadwal, stok menipis, alat dipinjam, dan cuti menunggu',
         icon: LayoutDashboard,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'portal',
@@ -73,7 +73,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Absen check-in/out hari ini, jadwal shift pribadi, daftar tugas, alat dipinjam, dan pengajuan cuti',
         icon: UserCircle2,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'approval',
@@ -82,7 +82,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Kotak masuk approval berjenjang lintas modul (Cuti, Lembur, Tukar Shift, Koreksi Absensi, Reimbursement, PO) beserta pengaturan alur',
         icon: ClipboardCheck,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
     ],
   },
@@ -95,7 +95,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         title: 'Jadwal Kerja Bulanan',
         subtitle: 'Matriks shift, libur nasional, dan piket seluruh divisi',
         icon: CalendarDays,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'pekerjaan',
@@ -113,7 +113,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Susun BoQ dari katalog inventory, terbitkan penawaran harga, catat PO pelanggan, tagih termin invoice, dan pantau laba proyek vs HPP',
         icon: FileSpreadsheet,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'tiket',
@@ -131,7 +131,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Ringkasan pekerjaan per status, divisi, pelanggan, tim, dan pemakaian material',
         icon: BarChart3,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'lembur',
@@ -140,7 +140,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Ajukan dan setujui lembur (masuk otomatis ke Payroll) serta tukar shift (tersinkron ke Jadwal Kerja)',
         icon: ArrowLeftRight,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'pm',
@@ -158,7 +158,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Ajukan dan setujui klaim BBM, tol, makan lembur, material darurat, dan kasbon dengan foto struk',
         icon: Receipt,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'pengajuan_pembelian',
@@ -167,7 +167,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Pengajuan kebutuhan perangkat/material oleh leader tiap divisi dengan approval berjenjang & konversi ke PO',
         icon: ShoppingCart,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'payroll',
@@ -176,7 +176,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Hitung otomatis jam kerja, lembur, piket libur (M), potongan telat/alpha, dan slip gaji',
         icon: Wallet,
-        roles: ['Admin'],
+        roles: ['Admin', 'Finance'],
       },
       {
         id: 'armada',
@@ -185,7 +185,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Pantau kendaraan operasional, jatuh tempo STNK/KIR/servis, odometer, serta konsumsi BBM',
         icon: Car,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'rma',
@@ -203,16 +203,16 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Catat kas masuk/keluar non-proyek (utilitas, upstream, BBM, reimbursement) beserta saldo',
         icon: Wallet,
-        roles: ['Admin'],
+        roles: ['Admin', 'Finance'],
       },
       {
         id: 'akuntansi',
         label: 'Akuntansi',
         title: 'Akuntansi, Jurnal Umum & Laporan Keuangan',
         subtitle:
-          'Daftar akun (COA), jurnal debit-kredit, buku besar, neraca saldo, laba rugi, dan neraca terintegrasi',
+          'Daftar akun (COA), jurnal debit-kredit, buku besar, neraca saldo, laba rugi, neraca & tutup buku',
         icon: Scale,
-        roles: ['Admin'],
+        roles: ['Admin', 'Finance'],
       },
       {
         id: 'k3',
@@ -235,7 +235,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Katalog pelanggan yang bisa langsung dipilih di Jadwal Pekerjaan beserta riwayatnya',
         icon: Building2,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'tool',
@@ -244,7 +244,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Katalog barang, multi-gudang, supplier, Purchase Order, stock opname, barcode/QR, dan peminjaman aset',
         icon: Wrench,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
       {
         id: 'preset',
@@ -262,7 +262,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Pustaka terpusat SOP NOC/lapangan, form K3, panduan perangkat, topologi, dan arsip kontrak pelanggan',
         icon: FolderOpen,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'infrastruktur',
@@ -289,7 +289,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Kontrak bandwidth transit/IIX/colocation, SLA vendor, jatuh tempo sewa, dan log gangguan',
         icon: Globe,
-        roles: ['Admin', 'Supervisor'],
+        roles: ['Admin', 'Supervisor', 'Finance'],
       },
     ],
   },
@@ -336,7 +336,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         title: 'Manajemen Cuti & Izin',
         subtitle: 'Pengajuan, persetujuan otomatis ke jadwal, dan saldo cuti',
         icon: CalendarOff,
-        roles: ['Admin', 'Supervisor', 'Karyawan'],
+        roles: ['Admin', 'Supervisor', 'Finance', 'Karyawan'],
       },
       {
         id: 'absensi',
@@ -352,13 +352,13 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         title: 'Log Audit Aktivitas',
         subtitle: 'Riwayat otomatis perubahan jadwal, pekerjaan, cuti, lembur, stok, dan pengaturan',
         icon: History,
-        roles: ['Admin'],
+        roles: ['Admin', 'Finance'],
       },
       {
         id: 'rbac',
         label: 'Hak Akses (RBAC)',
         title: 'Manajemen Hak Akses (RBAC)',
-        subtitle: 'Atur matriks izin per peran (Admin, Supervisor, Karyawan) dan penetapan peran karyawan',
+        subtitle: 'Atur matriks izin per peran (Admin, Supervisor, Finance, Karyawan) dan penetapan peran karyawan',
         icon: ShieldCheck,
         roles: ['Admin'],
       },

@@ -133,9 +133,16 @@ export const IspOpsModulePages: React.FC<IspOpsModulePagesProps> = ({
           onUpdateJournal={guardAction('akuntansi', 'edit', actions.handleUpdateJournal, 'mengubah jurnal akuntansi')}
           onDeleteJournal={guardAction('akuntansi', 'delete', actions.handleDeleteJournal, 'menghapus jurnal akuntansi')}
           onSyncJournals={guardAction('akuntansi', 'create', actions.handleSyncJournals, 'menyinkronkan jurnal otomatis')}
+          onClosePeriod={guardAction('akuntansi', 'approve', actions.handleClosePeriod, 'menutup buku periode akuntansi')}
+          onReopenPeriod={guardAction('akuntansi', 'approve', actions.handleReopenPeriod, 'membuka kembali periode akuntansi')}
+          onImportBankStatements={guardAction('akuntansi', 'create', actions.handleImportBankStatements, 'mengimpor mutasi bank')}
+          onReplaceBankStatements={guardAction('akuntansi', 'edit', actions.handleReplaceBankStatements, 'memperbarui rekonsiliasi bank')}
+          onDeleteBankStatement={guardAction('akuntansi', 'delete', actions.handleDeleteBankStatement, 'menghapus baris mutasi bank')}
+          onSaveMonthBudget={guardAction('akuntansi', 'edit', actions.handleSaveMonthBudget, 'menyimpan anggaran bulanan')}
           canCreate={canDo('akuntansi', 'create')}
           canEdit={canDo('akuntansi', 'edit')}
           canDelete={canDo('akuntansi', 'delete')}
+          canApprove={canDo('akuntansi', 'approve')}
           canExport={canDo('akuntansi', 'export')}
         />
       );

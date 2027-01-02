@@ -7,8 +7,13 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
+  GitCompareArrows,
+  Landmark,
   Layers,
+  Lock,
+  LockOpen,
   Pencil,
+  PieChart,
   Plus,
   Printer,
   RefreshCw,
@@ -21,6 +26,7 @@ import {
 import type {
   AccountCategory,
   AppState,
+  BankStatementLine,
   ChartOfAccount,
   JournalEntry,
   JournalLine,
@@ -40,11 +46,24 @@ import {
   defaultNormalBalance,
   generateJournalNumber,
   getJournalTotals,
+  isPeriodLocked,
   resolveAccounts,
   roundMoney,
 } from '../utils/accounting';
+import { BankReconTab } from './accounting/BankReconTab';
+import { BudgetTab } from './accounting/BudgetTab';
+import { TaxSummaryTab } from './accounting/TaxSummaryTab';
 
-type AccountingTab = 'jurnal' | 'coa' | 'buku_besar' | 'neraca_saldo' | 'laporan';
+type AccountingTab =
+  | 'jurnal'
+  | 'coa'
+  | 'buku_besar'
+  | 'neraca_saldo'
+  | 'laporan'
+  | 'rekonsiliasi'
+  | 'anggaran'
+  | 'pajak'
+  | 'tutup_buku';
 
 interface AccountingViewProps {
   state: AppState;
@@ -56,9 +75,16 @@ interface AccountingViewProps {
   onUpdateJournal: (entry: JournalEntry) => void;
   onDeleteJournal: (id: string) => void;
   onSyncJournals: (entries: JournalEntry[], summaryText: string) => void;
+  onClosePeriod: (monthKey: string, note?: string, closedBy?: string) => void;
+  onReopenPeriod: (monthKey: string) => void;
+  onImportBankStatements: (rows: BankStatementLine[]) => void;
+  onReplaceBankStatements: (rows: BankStatementLine[], summary: string) => void;
+  onDeleteBankStatement: (id: string) => void;
+  onSaveMonthBudget: (monthKey: string, values: Record<string, number>) => void;
   canCreate?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
+  canApprove?: boolean;
   canExport?: boolean;
 }
 
@@ -78,6 +104,11 @@ const SOURCE_OPTIONS: Array<JournalSource | 'all'> = [
   'Reimbursement',
   'Payroll',
   'Penyusutan Aset',
+  'Pembelian (PO)',
+  'Pemakaian Stok (HPP)',
+  'Rekonsiliasi Bank',
+  'Setoran Pajak',
+  'Tutup Buku',
 ];
 
 function getMonthBounds(monthKey: string): { startDate?: string; endDate?: string } {
@@ -119,9 +150,16 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   onUpdateJournal,
   onDeleteJournal,
   onSyncJournals,
+  onClosePeriod,
+  onReopenPeriod,
+  onImportBankStatements,
+  onReplaceBankStatements,
+  onDeleteBankStatement,
+  onSaveMonthBudget,
   canCreate = true,
   canEdit = true,
   canDelete = true,
+  canApprove = true,
   canExport = true,
 }) => {
   const today = useMemo(() => getLocalTodayISO(), []);
@@ -168,7 +206,35 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   // Sync feedback banner
   const [syncNotice, setSyncNotice] = useState('');
 
+  // Period close state
+  const closedPeriods = useMemo(
+    () => state.accountingClosedPeriods ?? {},
+    [state.accountingClosedPeriods],
+  );
+  const [closeMonth, setCloseMonth] = useState(today.slice(0, 7));
+  const [closeNote, setCloseNote] = useState('');
+  const [confirmReopenMonth, setConfirmReopenMonth] = useState<string | null>(null);
+  const activeClosedInfo = monthFilter ? closedPeriods[monthFilter] : undefined;
+  const closedPeriodList = useMemo(
+    () => Object.values(closedPeriods).sort((a, b) => b.monthKey.localeCompare(a.monthKey)),
+    [closedPeriods],
+  );
+
   const range = useMemo(() => getMonthBounds(monthFilter), [monthFilter]);
+
+  const closePeriodPreview = useMemo(() => {
+    const bounds = getMonthBounds(closeMonth);
+    const inc = computeIncomeStatement(accounts, entries, bounds);
+    const draftCount = entries.filter(
+      (e) => e.status === 'Draft' && e.date.startsWith(closeMonth),
+    ).length;
+    return {
+      ...inc,
+      draftCount,
+      isClosed: Boolean(closedPeriods[closeMonth]),
+      closedInfo: closedPeriods[closeMonth],
+    };
+  }, [accounts, entries, closeMonth, closedPeriods]);
 
   const trialBalance = useMemo(
     () => computeTrialBalance(accounts, entries, range),
@@ -302,6 +368,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       setJrnErr('Tanggal jurnal wajib diisi.');
       return;
     }
+    if (isPeriodLocked(closedPeriods, jrnDate)) {
+      setJrnErr(`Periode ${jrnDate.slice(0, 7)} sudah ditutup / dikunci. Buka kembali periode tersebut terlebih dahulu.`);
+      return;
+    }
     if (!jrnDesc.trim()) {
       setJrnErr('Uraian / deskripsi transaksi wajib diisi.');
       return;
@@ -346,7 +416,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   const handleRunAutoSync = () => {
     if (pendingSyncPreview.entries.length === 0) {
-      setSyncNotice('Semua transaksi dari Kas, Invoice, Reimbursement, Payroll, dan Penyusutan Aset sudah tersinkron.');
+      const lockedMsg =
+        pendingSyncPreview.skippedLockedCount > 0
+          ? ` (${pendingSyncPreview.skippedLockedCount} transaksi di periode terkunci dilewati).`
+          : '.';
+      setSyncNotice(
+        `Semua transaksi dari Kas, Invoice, Reimbursement, Payroll, Penyusutan Aset, PO, dan HPP Stok sudah tersinkron${lockedMsg}`,
+      );
       return;
     }
     const parts = Object.entries(pendingSyncPreview.breakdown)
@@ -354,7 +430,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       .map(([src, count]) => `${src}: ${count}`);
     const summaryText = parts.join(', ');
     onSyncJournals(pendingSyncPreview.entries, summaryText);
-    setSyncNotice(`Berhasil memposting ${pendingSyncPreview.entries.length} jurnal baru (${summaryText}).`);
+    const lockedNote =
+      pendingSyncPreview.skippedLockedCount > 0
+        ? ` · ${pendingSyncPreview.skippedLockedCount} transaksi periode terkunci dilewati.`
+        : '';
+    setSyncNotice(
+      `Berhasil memposting ${pendingSyncPreview.entries.length} jurnal baru (${summaryText})${lockedNote}`,
+    );
   };
 
   const openNewAccount = () => {
@@ -524,6 +606,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     { id: 'buku_besar', label: 'Buku Besar', icon: FileSpreadsheet },
     { id: 'neraca_saldo', label: 'Neraca Saldo', icon: Scale },
     { id: 'laporan', label: 'Laba Rugi & Neraca', icon: TrendingUp },
+    { id: 'rekonsiliasi', label: 'Rekonsiliasi Bank', icon: GitCompareArrows },
+    { id: 'anggaran', label: 'Anggaran', icon: PieChart },
+    { id: 'pajak', label: 'Pajak (PPN/PPh)', icon: Landmark },
+    { id: 'tutup_buku', label: 'Tutup Buku', icon: Lock },
   ];
 
   return (
@@ -594,6 +680,31 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         </div>
       </div>
 
+      {/* Closed Period Lock Banner */}
+      {activeClosedInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 no-print">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Periode <strong>{activeClosedInfo.monthKey}</strong> telah{' '}
+              <strong>Ditutup &amp; Dikunci</strong> oleh {activeClosedInfo.closedBy} (
+              {formatDisplayDateID(activeClosedInfo.closedAt.slice(0, 10))}). Penambahan, perubahan,
+              penghapusan, dan sinkron jurnal ke periode ini dinonaktifkan.
+            </span>
+          </div>
+          {canApprove && (
+            <button
+              type="button"
+              onClick={() => setConfirmReopenMonth(activeClosedInfo.monthKey)}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+            >
+              <LockOpen className="h-3.5 w-3.5" />
+              Buka Kembali
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Sync Banner */}
       {syncNotice && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 no-print">
@@ -638,7 +749,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 type="button"
                 onClick={handleRunAutoSync}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#163A6C]/30 bg-[#163A6C]/5 px-3 text-xs font-bold text-[#163A6C] hover:bg-[#163A6C]/10 cursor-pointer"
-                title="Tarik otomatis transaksi Kas, Invoice, Reimbursement, Payroll, dan Penyusutan Aset"
+                title="Tarik otomatis transaksi Kas, Invoice, Reimbursement, Payroll, Penyusutan Aset, PO, dan HPP Stok"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Sinkron Otomatis
@@ -649,7 +760,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 )}
               </button>
             )}
-            {canExport && (
+            {canExport && !['rekonsiliasi', 'anggaran', 'pajak', 'tutup_buku'].includes(tab) && (
               <button
                 type="button"
                 onClick={handleExportCsv}
@@ -679,11 +790,17 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 Tambah Akun
               </button>
             ) : (
-              canCreate && (
+              canCreate && !['tutup_buku', 'rekonsiliasi', 'anggaran', 'pajak'].includes(tab) && (
                 <button
                   type="button"
                   onClick={openNewJournal}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                  disabled={Boolean(activeClosedInfo)}
+                  title={
+                    activeClosedInfo
+                      ? `Periode ${activeClosedInfo.monthKey} sudah dikunci`
+                      : 'Tambah jurnal manual'
+                  }
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#163A6C] px-3 text-xs font-bold text-white hover:bg-[#0F2A50] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Jurnal Manual
@@ -774,8 +891,8 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                       <td colSpan={9} className="px-4 py-10 text-center text-xs text-slate-500">
                         Belum ada jurnal pada periode ini. Klik{' '}
                         <strong className="text-slate-700">Sinkron Otomatis</strong> untuk menarik
-                        data dari Kas, Invoice, Reimbursement, Payroll &amp; Penyusutan Aset, atau
-                        tambah <strong className="text-slate-700">Jurnal Manual</strong>.
+                        data dari Kas, Invoice, Reimbursement, Payroll, Penyusutan Aset, PO &amp; HPP
+                        Stok, atau tambah <strong className="text-slate-700">Jurnal Manual</strong>.
                       </td>
                     </tr>
                   ) : (
@@ -836,44 +953,54 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                               {formatRupiah(totals.totalCredit)}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                              <div className="inline-flex items-center gap-1">
-                                {canEdit && entry.source === 'Manual' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditJournal(entry)}
-                                    title="Ubah jurnal"
-                                    className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-[#163A6C] cursor-pointer"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                                {canEdit && entry.status === 'Draft' && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onUpdateJournal({
-                                        ...entry,
-                                        status: 'Posted',
-                                        updatedAt: new Date().toISOString(),
-                                      })
-                                    }
-                                    title="Post jurnal"
-                                    className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                                  >
-                                    Post
-                                  </button>
-                                )}
-                                {canDelete && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteJrnId(entry.id)}
-                                    title="Hapus jurnal"
-                                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
+                              {isPeriodLocked(closedPeriods, entry.date) ? (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800"
+                                  title={`Periode ${entry.date.slice(0, 7)} terkunci`}
+                                >
+                                  <Lock className="h-3 w-3" />
+                                  Terkunci
+                                </span>
+                              ) : (
+                                <div className="inline-flex items-center gap-1">
+                                  {canEdit && entry.source === 'Manual' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditJournal(entry)}
+                                      title="Ubah jurnal"
+                                      className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-[#163A6C] cursor-pointer"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {canEdit && entry.status === 'Draft' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateJournal({
+                                          ...entry,
+                                          status: 'Posted',
+                                          updatedAt: new Date().toISOString(),
+                                        })
+                                      }
+                                      title="Post jurnal"
+                                      className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                    >
+                                      Post
+                                    </button>
+                                  )}
+                                  {canDelete && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteJrnId(entry.id)}
+                                      title="Hapus jurnal"
+                                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </td>
                           </tr>
                           {isExpanded && (
@@ -1459,6 +1586,287 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   {formatRupiah(balanceSheet.totalLiabilitiesAndEquity)}
                 </span>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: TUTUP BUKU & KUNCI PERIODE */}
+      {tab === 'tutup_buku' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-[#163A6C]" />
+              <h3 className="text-sm font-bold text-slate-900">Tutup Buku &amp; Kunci Periode</h3>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Menutup buku akan membuat jurnal penutup otomatis untuk memindahkan saldo{' '}
+              <strong>Pendapatan (4xxx)</strong> dan <strong>Beban (5xxx)</strong> bulan tersebut ke{' '}
+              <strong>Laba Ditahan (3201)</strong>, sekaligus mengunci periode dari perubahan.
+            </p>
+
+            <div className="mt-4 space-y-3 text-xs">
+              <label className="block">
+                <span className="mb-1 block font-semibold text-slate-700">Pilih Periode Bulan</span>
+                <input
+                  type="month"
+                  value={closeMonth}
+                  onChange={(e) => setCloseMonth(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 px-3 font-semibold text-slate-800 focus:border-[#163A6C] focus:outline-none"
+                />
+              </label>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Total Pendapatan ({closeMonth})</span>
+                  <span className="font-mono font-bold tabular-nums text-emerald-700">
+                    {formatRupiah(closePeriodPreview.totalRevenue)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Total Beban ({closeMonth})</span>
+                  <span className="font-mono font-bold tabular-nums text-rose-700">
+                    {formatRupiah(closePeriodPreview.totalExpense)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 font-extrabold">
+                  <span className="text-slate-800">Laba / (Rugi) ke Laba Ditahan</span>
+                  <span
+                    className={`font-mono tabular-nums ${
+                      closePeriodPreview.netIncome >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {formatRupiah(closePeriodPreview.netIncome)}
+                  </span>
+                </div>
+              </div>
+
+              {closePeriodPreview.draftCount > 0 && !closePeriodPreview.isClosed && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Ada <strong>{closePeriodPreview.draftCount} jurnal Draft</strong> pada{' '}
+                    {closeMonth}. Jurnal Draft tidak ikut dihitung ke jurnal penutup—sebaiknya Post
+                    atau hapus terlebih dahulu.
+                  </span>
+                </div>
+              )}
+
+              {closePeriodPreview.isClosed ? (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-800">
+                  <p className="font-bold">Periode {closeMonth} sudah ditutup &amp; dikunci.</p>
+                  <p className="mt-0.5">
+                    Oleh {closePeriodPreview.closedInfo?.closedBy} · Ref:{' '}
+                    <span className="font-mono">
+                      {closePeriodPreview.closedInfo?.closingEntryNumber || '—'}
+                    </span>
+                  </p>
+                  {canApprove && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReopenMonth(closeMonth)}
+                      className="mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-50 cursor-pointer"
+                    >
+                      <LockOpen className="h-3.5 w-3.5" />
+                      Buka Kembali Periode
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-slate-700">
+                      Catatan Penutupan (opsional)
+                    </span>
+                    <input
+                      type="text"
+                      value={closeNote}
+                      onChange={(e) => setCloseNote(e.target.value)}
+                      placeholder="Mis. Sudah rekonsiliasi bank & pajak"
+                      className="h-9 w-full rounded-lg border border-slate-300 px-3 focus:border-[#163A6C] focus:outline-none"
+                    />
+                  </label>
+                  {canApprove ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClosePeriod(closeMonth, closeNote, actorName);
+                        setCloseNote('');
+                      }}
+                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#163A6C] px-4 text-xs font-bold text-white hover:bg-[#0F2A50] cursor-pointer"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      Tutup Buku &amp; Kunci Periode {closeMonth}
+                    </button>
+                  ) : (
+                    <p className="text-[11px] font-medium text-slate-500">
+                      Hanya peran dengan izin <strong>Setujui</strong> pada modul Akuntansi (Admin
+                      atau Finance) yang dapat menutup atau membuka periode.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-7">
+            <div className="border-b border-slate-200 px-5 py-3">
+              <h3 className="text-sm font-bold text-slate-900">Riwayat Periode Terkunci</h3>
+              <p className="text-[11px] text-slate-500">
+                Daftar bulan yang sudah ditutup buku beserta jurnal penutupnya.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Periode</th>
+                    <th className="px-4 py-2.5">Ditutup Oleh</th>
+                    <th className="px-4 py-2.5">No. Jurnal Penutup</th>
+                    <th className="px-4 py-2.5 text-right">Laba / (Rugi)</th>
+                    <th className="px-4 py-2.5 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {closedPeriodList.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-500">
+                        Belum ada periode yang ditutup.
+                      </td>
+                    </tr>
+                  ) : (
+                    closedPeriodList.map((cp) => (
+                      <tr key={cp.monthKey} className="hover:bg-slate-50/70">
+                        <td className="whitespace-nowrap px-4 py-2.5 font-mono font-bold text-[#163A6C]">
+                          {cp.monthKey}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <p className="font-semibold text-slate-800">{cp.closedBy}</p>
+                          <p className="text-[10px] text-slate-500">
+                            {formatDisplayDateID(cp.closedAt.slice(0, 10))}
+                          </p>
+                          {cp.note && (
+                            <p className="mt-0.5 text-[10px] text-slate-600">{cp.note}</p>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-slate-700">
+                          {cp.closingEntryNumber || '—'}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-4 py-2.5 text-right font-mono font-bold tabular-nums ${
+                            cp.netIncome >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatRupiah(cp.netIncome)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                          {canApprove ? (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmReopenMonth(cp.monthKey)}
+                              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                            >
+                              <LockOpen className="h-3 w-3" />
+                              Buka Kembali
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Terkunci</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: REKONSILIASI BANK */}
+      {tab === 'rekonsiliasi' && (
+        <BankReconTab
+          accounts={accounts}
+          entries={entries}
+          statements={state.accountingBankStatements ?? []}
+          closedPeriods={closedPeriods}
+          monthFilter={monthFilter}
+          actorName={actorName}
+          canCreate={canCreate}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          canExport={canExport}
+          onImportStatements={onImportBankStatements}
+          onReplaceStatements={onReplaceBankStatements}
+          onDeleteStatement={onDeleteBankStatement}
+          onAddJournal={onAddJournal}
+        />
+      )}
+
+      {/* TAB: ANGGARAN VS REALISASI */}
+      {tab === 'anggaran' && (
+        <BudgetTab
+          accounts={accounts}
+          entries={entries}
+          budgets={state.accountingBudgets}
+          defaultMonth={monthFilter || today.slice(0, 7)}
+          canEdit={canEdit}
+          canExport={canExport}
+          onSaveMonthBudget={onSaveMonthBudget}
+        />
+      )}
+
+      {/* TAB: REKAP PAJAK (PPN & PPh 21) */}
+      {tab === 'pajak' && (
+        <TaxSummaryTab
+          state={state}
+          accounts={accounts}
+          entries={entries}
+          closedPeriods={closedPeriods}
+          monthFilter={monthFilter}
+          actorName={actorName}
+          canCreate={canCreate}
+          canExport={canExport}
+          onAddJournal={onAddJournal}
+        />
+      )}
+
+      {/* MODAL: KONFIRMASI BUKA KEMBALI PERIODE */}
+      {confirmReopenMonth && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          onClick={() => setConfirmReopenMonth(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-bold text-slate-900">
+              Buka Kembali Periode {confirmReopenMonth}?
+            </h3>
+            <p className="mt-1.5 text-xs text-slate-600">
+              Jurnal penutup otomatis untuk periode <strong>{confirmReopenMonth}</strong> akan
+              dihapus, saldo Laba Ditahan disesuaikan kembali, dan transaksi pada bulan ini bisa
+              diedit atau disinkronkan lagi.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmReopenMonth(null)}
+                className="h-8 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onReopenPeriod(confirmReopenMonth);
+                  setConfirmReopenMonth(null);
+                }}
+                className="h-8 rounded-lg bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer"
+              >
+                Ya, Buka Kembali
+              </button>
             </div>
           </div>
         </div>

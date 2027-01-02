@@ -283,7 +283,7 @@ export const AppGuideModal: React.FC<AppGuideModalProps> = ({
                   <p className="mt-0.5 text-xs text-slate-600">{quickStart.tagline}</p>
                 </div>
                 <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
-                  {(['Admin', 'Supervisor', 'Karyawan'] as UserRole[]).map((r) => (
+                  {(['Admin', 'Supervisor', 'Finance', 'Karyawan'] as UserRole[]).map((r) => (
                     <button
                       key={r}
                       type="button"

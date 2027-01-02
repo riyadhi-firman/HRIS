@@ -305,7 +305,7 @@ export async function registerApi(app: Express) {
           res.status(401).json({ ok: false, error: 'Akun ini sedang dinonaktifkan. Hubungi Administrator.' });
           return;
         }
-        const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(acc.role)) ? String(acc.role) : 'Karyawan';
+        const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(acc.role)) ? String(acc.role) : 'Karyawan';
         const newId = `usr_${crypto.randomUUID()}`;
         await db.prepare(
           `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
@@ -340,7 +340,7 @@ export async function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Data akun tidak valid.' });
       return;
     }
-    const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(b.role)) ? String(b.role) : 'Karyawan';
+    const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(b.role)) ? String(b.role) : 'Karyawan';
     const status = b.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
     let row = await db.prepare('SELECT * FROM users WHERE username = ?').get(u) as
       | { id: string; username: string; display_name: string; role: string; status: string; password_hash: string; password_salt: string }
@@ -549,7 +549,7 @@ export async function registerApi(app: Express) {
       `INSERT INTO users (id, username, display_name, role, employee_id, password_hash, password_salt, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)`,
     ).run(
-      id, u, String(displayName || u), ['Admin', 'Supervisor', 'Karyawan'].includes(String(role)) ? String(role) : 'Karyawan',
+      id, u, String(displayName || u), ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(role)) ? String(role) : 'Karyawan',
       String(employeeId || ''), hashPassword(password, salt), salt, nowIso(),
     );
     res.status(201).json({ ok: true, user: { id, username: u, displayName: String(displayName || u), role: String(role || 'Karyawan') } });
@@ -581,7 +581,7 @@ export async function registerApi(app: Express) {
       res.status(409).json({ ok: false, error: `Username "@${username}" sudah dipakai.` });
       return;
     }
-    const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(b.role)) ? String(b.role) : row.role;
+    const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(b.role)) ? String(b.role) : row.role;
     const status = b.status === 'Nonaktif' ? 'Nonaktif' : b.status === 'Aktif' ? 'Aktif' : row.status;
     let hash = row.password_hash;
     let salt = row.password_salt;
@@ -632,7 +632,7 @@ export async function registerApi(app: Express) {
       const hash = typeof item?.passwordHash === 'string' ? item.passwordHash : '';
       const salt = typeof item?.passwordSalt === 'string' ? item.passwordSalt : '';
       if (!/^[a-z0-9._-]{3,32}$/.test(u) || hash.length !== 64 || salt.length !== 32) continue;
-      const role = ['Admin', 'Supervisor', 'Karyawan'].includes(String(item.role)) ? String(item.role) : 'Karyawan';
+      const role = ['Admin', 'Supervisor', 'Finance', 'Karyawan'].includes(String(item.role)) ? String(item.role) : 'Karyawan';
       const status = item.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
       const existing = await db.prepare('SELECT id, password_hash, role, status, display_name FROM users WHERE username = ?').get(u) as
         | { id: string; password_hash: string; role: string; status: string; display_name: string }
@@ -1027,6 +1027,11 @@ export async function registerApi(app: Express) {
       'lembur', 'reimburse', 'pengajuan_pembelian', 'laporan', 'pelanggan', 'tool', 'preset',
       'dokumen', 'onboarding', 'kpi', 'cuti', 'absensi', 'armada', 'infrastruktur', 'ipam',
       'rma', 'upstream', 'k3',
+    ],
+    Finance: [
+      'ringkasan', 'portal', 'approval', 'jadwal', 'penjualan', 'lembur', 'reimburse',
+      'pengajuan_pembelian', 'laporan', 'payroll', 'pelanggan', 'tool', 'dokumen',
+      'cuti', 'audit', 'armada', 'kas', 'akuntansi', 'upstream',
     ],
     Karyawan: [
       'portal', 'jadwal', 'tiket', 'pm', 'lembur', 'reimburse', 'dokumen', 'cuti',

@@ -6,7 +6,7 @@ import {
   UserRole,
 } from '../types';
 
-export const RBAC_ROLES: UserRole[] = ['Admin', 'Supervisor', 'Karyawan'];
+export const RBAC_ROLES: UserRole[] = ['Admin', 'Supervisor', 'Finance', 'Karyawan'];
 
 export interface RbacPageMeta {
   id: NavPage;
@@ -38,7 +38,7 @@ export const RBAC_PAGES: RbacPageMeta[] = [
   { id: 'ipam', label: 'IPAM & VLAN', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete', 'export'] },
   { id: 'rma', label: 'RMA & Garansi Vendor', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'export'] },
   { id: 'kas', label: 'Kas Operasional', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'export'] },
-  { id: 'akuntansi', label: 'Akuntansi', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'export'] },
+  { id: 'akuntansi', label: 'Akuntansi', group: 'Operasional', actions: ['view', 'create', 'edit', 'delete', 'approve', 'export'] },
   { id: 'upstream', label: 'Vendor Upstream', group: 'Master Data', actions: ['view', 'create', 'edit', 'delete', 'export'] },
   { id: 'k3', label: 'K3 & Izin Kerja', group: 'Operasional', actions: ['view', 'create', 'edit', 'approve', 'delete', 'export'] },
   { id: 'struktur', label: 'Struktur & Divisi', group: 'SDM & Organisasi', actions: ['view', 'create', 'edit', 'delete'] },
@@ -159,6 +159,41 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMatrix = {
     akuntansi: { ...ALL_FALSE },
     upstream: makePerm({ view: true, create: true, edit: true, export: true }),
     k3: makePerm({ view: true, create: true, edit: true, approve: true, export: true }),
+  },
+  Finance: {
+    ringkasan: makePerm({ view: true }),
+    portal: makePerm({ view: true, create: true, edit: true }),
+    approval: makePerm({ view: true, edit: true, approve: true }),
+    jadwal: makePerm({ view: true }),
+    pekerjaan: { ...ALL_FALSE },
+    penjualan: makePerm({ view: true, create: true, edit: true, export: true }),
+    tiket: { ...ALL_FALSE },
+    pm: { ...ALL_FALSE },
+    lembur: makePerm({ view: true, create: true }),
+    reimburse: makePerm({ view: true, create: true, edit: true, approve: true, export: true }),
+    pengajuan_pembelian: makePerm({ view: true, create: true, edit: true, approve: true }),
+    laporan: makePerm({ view: true, export: true }),
+    payroll: makePerm({ view: true, edit: true, export: true }),
+    pelanggan: makePerm({ view: true, export: true }),
+    tool: makePerm({ view: true, export: true }),
+    preset: { ...ALL_FALSE },
+    dokumen: makePerm({ view: true }),
+    struktur: { ...ALL_FALSE },
+    karyawan: { ...ALL_FALSE },
+    onboarding: { ...ALL_FALSE },
+    kpi: { ...ALL_FALSE },
+    cuti: makePerm({ view: true, create: true }),
+    absensi: { ...ALL_FALSE },
+    audit: makePerm({ view: true, export: true }),
+    rbac: { ...ALL_FALSE },
+    armada: makePerm({ view: true, export: true }),
+    infrastruktur: { ...ALL_FALSE },
+    ipam: { ...ALL_FALSE },
+    rma: { ...ALL_FALSE },
+    kas: makePerm({ view: true, create: true, edit: true, delete: true, export: true }),
+    akuntansi: { ...ALL_TRUE },
+    upstream: makePerm({ view: true, export: true }),
+    k3: { ...ALL_FALSE },
   },
   Karyawan: {
     ringkasan: { ...ALL_FALSE },

@@ -152,13 +152,17 @@ function sanitizeLevels(levels: unknown, fallback: ApprovalLevelRule[]): Approva
     .map((item, idx) => {
       const obj = item as Partial<ApprovalLevelRule>;
       const role: UserRole =
-        obj.role === 'Supervisor' || obj.role === 'Admin' ? obj.role : 'Admin';
+        obj.role === 'Supervisor' || obj.role === 'Finance' || obj.role === 'Admin'
+          ? obj.role
+          : 'Admin';
       const label =
         typeof obj.label === 'string' && obj.label.trim()
           ? obj.label.trim().slice(0, 40)
           : role === 'Supervisor'
             ? 'Leader Divisi'
-            : 'Admin / Manajemen';
+            : role === 'Finance'
+              ? 'Finance / Akuntan'
+              : 'Admin / Manajemen';
       const rawEmployeeId =
         typeof obj.approverEmployeeId === 'string' && obj.approverEmployeeId.trim()
           ? obj.approverEmployeeId.trim()
@@ -426,7 +430,7 @@ export function canActorApproveStep(
   if (step.requiredRole === actorRole) {
     return { allowed: true, isOverride: false };
   }
-  if (actorRole === 'Admin' && step.requiredRole === 'Supervisor') {
+  if (actorRole === 'Admin' && (step.requiredRole === 'Supervisor' || step.requiredRole === 'Finance')) {
     return { allowed: true, isOverride: true };
   }
   return {
