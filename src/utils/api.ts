@@ -127,13 +127,21 @@ export function apiSaveStateDebounced(state: AppState): void {
     const keys = changedKeys(lastSnapshot, state);
     if (keys.length === 0) return;
     const patch: Record<string, unknown> = {};
+    // Field yang jumlah itemnya menyusut (ada penghapusan) dianggap otoritatif,
+    // supaya server benar-benar menghapus barisnya, bukan menyisakannya.
+    const authoritative: string[] = [];
     for (const k of keys) {
-      patch[k] = (state as unknown as Record<string, unknown>)[k];
+      const nextVal = (state as unknown as Record<string, unknown>)[k];
+      const prevVal = lastSnapshot ? (lastSnapshot as unknown as Record<string, unknown>)[k] : undefined;
+      patch[k] = nextVal;
+      if (Array.isArray(nextVal) && Array.isArray(prevVal) && nextVal.length < prevVal.length) {
+        authoritative.push(k);
+      }
     }
     lastSavedAt = Date.now();
     void request('/api/state', {
       method: 'PUT',
-      body: JSON.stringify({ patch }),
+      body: JSON.stringify({ patch, authoritative }),
     })
       .then(() => {
         lastSnapshot = state;

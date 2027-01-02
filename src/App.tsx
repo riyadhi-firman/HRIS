@@ -311,7 +311,13 @@ export default function App() {
   const [accessProfile, setAccessProfile] = useState<AccessProfile>(() =>
     loadAccessProfile(),
   );
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('nk_current_user_id');
+    } catch {
+      return null;
+    }
+  });
   const [commandOpen, setCommandOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -429,6 +435,13 @@ export default function App() {
         ...prev,
         ...remote,
       }) as AppState);
+      // Validasi sesi tersimpan terhadap akun hasil hydrate.
+      setCurrentUserId((prevId) => {
+        if (!prevId) return prevId;
+        const accounts = (remote.userAccounts as Array<{ id: string; status?: string }> | undefined) ?? [];
+        const found = accounts.find((a) => a.id === prevId && (a.status ?? 'Aktif') === 'Aktif');
+        return found ? prevId : null;
+      });
     });
     return () => {
       cancelled = true;
@@ -438,6 +451,16 @@ export default function App() {
   useEffect(() => {
     saveAccessProfile(accessProfile);
   }, [accessProfile]);
+
+  // Simpan sesi login agar hard refresh tidak meminta login ulang.
+  useEffect(() => {
+    try {
+      if (currentUserId) window.localStorage.setItem('nk_current_user_id', currentUserId);
+      else window.localStorage.removeItem('nk_current_user_id');
+    } catch {
+      // ignore
+    }
+  }, [currentUserId]);
 
   useEffect(() => {
     try {

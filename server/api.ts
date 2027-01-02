@@ -724,6 +724,11 @@ export async function registerApi(app: Express) {
       res.status(400).json({ ok: false, error: 'Tidak ada field state yang valid.' });
       return;
     }
+    // Field yang daftarnya dianggap otoritatif (hasil hapus di web): baris yang
+    // tidak ada di payload dihapus tanpa membandingkan timestamp.
+    const authoritative = new Set<string>(
+      Array.isArray(req.body?.authoritative) ? req.body.authoritative.map((k: unknown) => String(k)) : [],
+    );
     const ts = nowIso();
     await db.tx(async (client) => {
       for (const key of keys) {
@@ -755,9 +760,10 @@ export async function registerApi(app: Express) {
           const existing = (await client.query('SELECT id, updated_at FROM collections WHERE name = $1', [key])).rows as Array<{
             id: string; updated_at: string;
           }>;
+          const isAuthoritative = authoritative.has(key);
           for (const row of existing) {
             if (keepIds.has(row.id)) continue;
-            if (maxItemTs && row.updated_at > maxItemTs) continue;
+            if (!isAuthoritative && maxItemTs && row.updated_at > maxItemTs) continue;
             await client.query('DELETE FROM collections WHERE name = $1 AND id = $2', [key, row.id]);
           }
         } else if (val && typeof val === 'object') {
