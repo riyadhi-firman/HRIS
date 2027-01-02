@@ -36,11 +36,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   String _faceReason = '';
   int _faceConfidence = 0;
 
-  // Default kantor; ditimpa config server (set_geofence) bila ada.
+  // Default kantor; ditimpa config server (set_geofence / geofenceSettings web) bila ada.
   double _lat = -6.2400;
   double _lng = 106.8600;
   double _radius = 100.0;
   String _label = 'Kantor Pusat';
+
+  /// Semua lokasi kantor yang diizinkan (multi-geofence). Kosong = pakai satu titik di atas.
+  List<Map<String, dynamic>> _locations = [];
 
   @override
   void initState() {
@@ -55,9 +58,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   void _onRepoChanged() {
     if (!mounted) return;
-    final before = '$_lat,$_lng,$_radius,$_label';
+    final before = '$_lat,$_lng,$_radius,$_label,${_locations.length}';
     _applyGeofence();
-    final after = '$_lat,$_lng,$_radius,$_label';
+    final after = '$_lat,$_lng,$_radius,$_label,${_locations.length}';
     if (before != after) {
       setState(() {});
       _locate();
@@ -67,6 +70,29 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   void _applyGeofence() {
     final g = Repo.I.geofence;
     if (g == null) return;
+
+    // Multi-lokasi: locations[] dari web (bisa lebih dari satu kantor/POP).
+    final rawLocs = g['locations'];
+    final locs = <Map<String, dynamic>>[];
+    if (rawLocs is List) {
+      for (final item in rawLocs) {
+        if (item is! Map) continue;
+        final m = item.cast<String, dynamic>();
+        final lat = (m['lat'] as num?)?.toDouble();
+        final lng = (m['lng'] as num?)?.toDouble();
+        if (lat == null || lng == null) continue;
+        locs.add({
+          'id': (m['id'] ?? '').toString(),
+          'label': (m['label'] ?? 'Lokasi').toString(),
+          'lat': lat,
+          'lng': lng,
+          'radiusMeters': (m['radiusMeters'] as num?)?.toDouble() ?? _radius,
+          'allowedEmployeeIds': (m['allowedEmployeeIds'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[],
+        });
+      }
+    }
+    _locations = locs;
+
     final lat = (g['lat'] as num?)?.toDouble();
     final lng = (g['lng'] as num?)?.toDouble();
     final rad = (g['radiusMeters'] as num?)?.toDouble();
@@ -75,7 +101,39 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       _lng = lng;
       _radius = rad ?? _radius;
       _label = (g['label'] ?? _label).toString();
+    } else if (locs.isNotEmpty) {
+      _lat = locs.first['lat'] as double;
+      _lng = locs.first['lng'] as double;
+      _radius = locs.first['radiusMeters'] as double;
+      _label = locs.first['label'] as String;
     }
+  }
+
+  /// Lokasi terdekat yang diizinkan untuk akun ini (dari multi-geofence, fallback titik tunggal).
+  Map<String, dynamic> _nearestLocation(double posLat, double posLng) {
+    final employeeId = (Repo.I.profile?['id'] ?? '').toString();
+    final candidates = _locations.where((l) {
+      final allowed = (l['allowedEmployeeIds'] as List?) ?? const [];
+      return allowed.isEmpty || employeeId.isEmpty || allowed.contains(employeeId);
+    }).toList();
+    if (candidates.isEmpty) {
+      return {
+        'label': _label,
+        'lat': _lat,
+        'lng': _lng,
+        'radiusMeters': _radius,
+      };
+    }
+    Map<String, dynamic> best = candidates.first;
+    double bestDist = double.infinity;
+    for (final l in candidates) {
+      final d = Geolocator.distanceBetween(l['lat'] as double, l['lng'] as double, posLat, posLng);
+      if (d < bestDist) {
+        bestDist = d;
+        best = l;
+      }
+    }
+    return best;
   }
 
   @override
@@ -103,6 +161,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final p = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
       );
+      // Pilih lokasi terdekat dari daftar multi-geofence (fallback: titik tunggal).
+      final nearest = _nearestLocation(p.latitude, p.longitude);
+      _lat = nearest['lat'] as double;
+      _lng = nearest['lng'] as double;
+      _radius = nearest['radiusMeters'] as double;
+      _label = nearest['label'] as String;
       final d = Geolocator.distanceBetween(_lat, _lng, p.latitude, p.longitude);
       if (!mounted) return;
       setState(() {

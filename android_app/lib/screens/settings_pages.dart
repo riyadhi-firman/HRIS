@@ -197,7 +197,10 @@ class _GeofenceSettingsPageState extends State<GeofenceSettingsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Koordinat kantor dipakai untuk validasi radius absensi.', style: TextStyle(fontSize: 12, color: NK.textSecondary)),
+          Text(
+            'Koordinat kantor dipakai untuk validasi radius absensi. Beberapa lokasi (multi-geofence) dikelola dari web; layar ini mengatur lokasi utama.',
+            style: TextStyle(fontSize: 12, color: NK.textSecondary),
+          ),
           const SizedBox(height: 12),
           if (_message != null)
             Container(
