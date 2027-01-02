@@ -29,6 +29,7 @@ export type NavPage =
   | 'ipam'
   | 'rma'
   | 'kas'
+  | 'akuntansi'
   | 'upstream'
   | 'k3';
 
@@ -152,6 +153,7 @@ export type AuditCategory =
   | 'IPAM'
   | 'RMA & Garansi'
   | 'Kas Operasional'
+  | 'Akuntansi'
   | 'Vendor Upstream'
   | 'K3 & HSE'
   | 'Sistem';

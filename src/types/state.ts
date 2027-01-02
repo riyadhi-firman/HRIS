@@ -71,6 +71,7 @@ import type {
   UpstreamOutage,
   UpstreamVendor,
 } from './ispOps';
+import type { ChartOfAccount, JournalEntry } from './accounting';
 
 export interface AppState {
   version: number;
@@ -136,4 +137,7 @@ export interface AppState {
   upstreamOutages?: UpstreamOutage[];
   hsePermits?: HseWorkPermit[];
   hseIncidents?: HseIncident[];
+  // Modul Akuntansi (Double-Entry)
+  accountingAccounts?: ChartOfAccount[];
+  journalEntries?: JournalEntry[];
 }

@@ -18,6 +18,9 @@ const RmaWarrantyView = lazy(() =>
 const CashflowView = lazy(() =>
   import('../../components/CashflowView').then((m) => ({ default: m.CashflowView })),
 );
+const AccountingView = lazy(() =>
+  import('../../components/AccountingView').then((m) => ({ default: m.AccountingView })),
+);
 const UpstreamVendorsView = lazy(() =>
   import('../../components/UpstreamVendorsView').then((m) => ({ default: m.UpstreamVendorsView })),
 );
@@ -116,6 +119,24 @@ export const IspOpsModulePages: React.FC<IspOpsModulePagesProps> = ({
           canCreate={canDo('kas', 'create')}
           canDelete={canDo('kas', 'delete')}
           canExport={canDo('kas', 'export')}
+        />
+      );
+    case 'akuntansi':
+      return (
+        <AccountingView
+          state={state}
+          actorName={actorName}
+          onAddAccount={guardAction('akuntansi', 'create', actions.handleAddAccount, 'menambah akun COA')}
+          onUpdateAccount={guardAction('akuntansi', 'edit', actions.handleUpdateAccount, 'mengubah akun COA')}
+          onDeleteAccount={guardAction('akuntansi', 'delete', actions.handleDeleteAccount, 'menghapus akun COA')}
+          onAddJournal={guardAction('akuntansi', 'create', actions.handleAddJournal, 'menambah jurnal akuntansi')}
+          onUpdateJournal={guardAction('akuntansi', 'edit', actions.handleUpdateJournal, 'mengubah jurnal akuntansi')}
+          onDeleteJournal={guardAction('akuntansi', 'delete', actions.handleDeleteJournal, 'menghapus jurnal akuntansi')}
+          onSyncJournals={guardAction('akuntansi', 'create', actions.handleSyncJournals, 'menyinkronkan jurnal otomatis')}
+          canCreate={canDo('akuntansi', 'create')}
+          canEdit={canDo('akuntansi', 'edit')}
+          canDelete={canDo('akuntansi', 'delete')}
+          canExport={canDo('akuntansi', 'export')}
         />
       );
     case 'upstream':

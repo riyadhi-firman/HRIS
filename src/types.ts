@@ -11,4 +11,5 @@ export * from './types/sales';
 export * from './types/service';
 export * from './types/notifications';
 export * from './types/ispOps';
+export * from './types/accounting';
 export * from './types/state';

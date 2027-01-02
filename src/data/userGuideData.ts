@@ -397,6 +397,21 @@ export const GUIDE_MODULES: GuideModuleItem[] = [
     ],
   },
   {
+    id: 'akuntansi',
+    group: 'Operasional',
+    title: 'Akuntansi & Laporan Keuangan',
+    summary: 'Sistem akuntansi double-entry lengkap: Daftar Akun (COA), Jurnal Umum, Buku Besar, Neraca Saldo, Laporan Laba Rugi, dan Neraca yang tersinkron otomatis.',
+    roles: ['Admin'],
+    steps: [
+      'Klik Sinkron Otomatis untuk membuat jurnal debit-kredit dari Kas Operasional, Invoice Proyek, Reimbursement Dibayar, Arsip Payroll, dan Penyusutan Aset.',
+      'Tambahkan Jurnal Manual untuk transaksi penyesuaian, setoran modal, atau pembelian aset.',
+      'Pantau Buku Besar per akun, Neraca Saldo, serta Laba Rugi & Neraca dengan status keseimbangan otomatis.',
+    ],
+    tips: [
+      'Sinkronisasi bersifat anti-duplikat sehingga aman dijalankan kembali kapan saja setelah ada transaksi baru.',
+    ],
+  },
+  {
     id: 'k3',
     group: 'Operasional',
     title: 'K3 & Izin Kerja (HSE)',

@@ -26,6 +26,7 @@ import {
   RadioTower,
   Receipt,
   Repeat,
+  Scale,
   ShieldCheck,
   ShoppingCart,
   UserCheck,
@@ -202,6 +203,15 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         subtitle:
           'Catat kas masuk/keluar non-proyek (utilitas, upstream, BBM, reimbursement) beserta saldo',
         icon: Wallet,
+        roles: ['Admin'],
+      },
+      {
+        id: 'akuntansi',
+        label: 'Akuntansi',
+        title: 'Akuntansi, Jurnal Umum & Laporan Keuangan',
+        subtitle:
+          'Daftar akun (COA), jurnal debit-kredit, buku besar, neraca saldo, laba rugi, dan neraca terintegrasi',
+        icon: Scale,
         roles: ['Admin'],
       },
       {

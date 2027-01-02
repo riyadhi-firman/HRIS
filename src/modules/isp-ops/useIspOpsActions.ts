@@ -1,5 +1,6 @@
 import {
   CashTransaction,
+  ChartOfAccount,
   FleetFuelLog,
   FleetVehicle,
   HseIncident,
@@ -7,11 +8,13 @@ import {
   HseWorkPermit,
   IpAllocation,
   IpSubnet,
+  JournalEntry,
   NetworkInfraNode,
   RmaClaim,
   UpstreamOutage,
   UpstreamVendor,
 } from '../../types';
+import { resolveAccounts } from '../../utils/accounting';
 import { ModuleActionDeps } from '../shared/types';
 
 export function useIspOpsActions({
@@ -525,6 +528,96 @@ export function useIspOpsActions({
     showToast('Laporan insiden dihapus.');
   };
 
+  // 8. Akuntansi (Double-Entry: COA & Jurnal Umum)
+  const handleAddAccount = (acc: Omit<ChartOfAccount, 'id'>) => {
+    const newAcc: ChartOfAccount = {
+      ...acc,
+      id: `acc-${acc.code}-${Date.now()}`,
+    };
+    setState((prev) => ({
+      ...prev,
+      accountingAccounts: [...resolveAccounts(prev.accountingAccounts), newAcc].sort((a, b) =>
+        a.code.localeCompare(b.code),
+      ),
+      auditLogs: appendAudit(prev, 'Akuntansi', 'Tambah Akun COA', `${newAcc.code} · ${newAcc.name}`),
+    }));
+    showToast(`Akun ${newAcc.code} — ${newAcc.name} ditambahkan.`);
+  };
+
+  const handleUpdateAccount = (acc: ChartOfAccount) => {
+    setState((prev) => ({
+      ...prev,
+      accountingAccounts: resolveAccounts(prev.accountingAccounts)
+        .map((a) => (a.id === acc.id ? acc : a))
+        .sort((a, b) => a.code.localeCompare(b.code)),
+      auditLogs: appendAudit(prev, 'Akuntansi', 'Ubah Akun COA', `${acc.code} · ${acc.name}`),
+    }));
+    showToast(`Akun ${acc.code} diperbarui.`);
+  };
+
+  const handleDeleteAccount = (id: string) => {
+    setState((prev) => {
+      const target = resolveAccounts(prev.accountingAccounts).find((a) => a.id === id);
+      if (!target || target.isSystem) return prev;
+      return {
+        ...prev,
+        accountingAccounts: resolveAccounts(prev.accountingAccounts).filter((a) => a.id !== id),
+        auditLogs: appendAudit(prev, 'Akuntansi', 'Hapus Akun COA', `${target.code} · ${target.name}`),
+      };
+    });
+    showToast('Akun kustom dihapus.');
+  };
+
+  const handleAddJournal = (entry: Omit<JournalEntry, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const newEntry: JournalEntry = {
+      ...entry,
+      id: `jrn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      journalEntries: [newEntry, ...(prev.journalEntries ?? [])],
+      auditLogs: appendAudit(prev, 'Akuntansi', 'Tambah Jurnal', `${newEntry.entryNumber} · ${newEntry.description}`),
+    }));
+    showToast(`Jurnal ${newEntry.entryNumber} disimpan.`);
+  };
+
+  const handleUpdateJournal = (entry: JournalEntry) => {
+    setState((prev) => ({
+      ...prev,
+      journalEntries: (prev.journalEntries ?? []).map((j) => (j.id === entry.id ? entry : j)),
+      auditLogs: appendAudit(prev, 'Akuntansi', 'Ubah Jurnal', `${entry.entryNumber} · ${entry.status}`),
+    }));
+    showToast(`Jurnal ${entry.entryNumber} diperbarui.`);
+  };
+
+  const handleDeleteJournal = (id: string) => {
+    setState((prev) => {
+      const target = (prev.journalEntries ?? []).find((j) => j.id === id);
+      return {
+        ...prev,
+        journalEntries: (prev.journalEntries ?? []).filter((j) => j.id !== id),
+        auditLogs: appendAudit(prev, 'Akuntansi', 'Hapus Jurnal', target?.entryNumber ?? id),
+      };
+    });
+    showToast('Jurnal dihapus.');
+  };
+
+  const handleSyncJournals = (newEntries: JournalEntry[], summaryText: string) => {
+    if (newEntries.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      journalEntries: [...newEntries, ...(prev.journalEntries ?? [])],
+      auditLogs: appendAudit(
+        prev,
+        'Akuntansi',
+        'Sinkron Jurnal Otomatis',
+        `${newEntries.length} jurnal baru (${summaryText})`,
+      ),
+    }));
+    showToast(`${newEntries.length} jurnal berhasil disinkronkan.`);
+  };
+
   return {
     handleAddVehicle,
     handleUpdateVehicle,
@@ -556,6 +649,13 @@ export function useIspOpsActions({
     handleAddHseIncident,
     handleUpdateHseIncidentStatus,
     handleDeleteHseIncident,
+    handleAddAccount,
+    handleUpdateAccount,
+    handleDeleteAccount,
+    handleAddJournal,
+    handleUpdateJournal,
+    handleDeleteJournal,
+    handleSyncJournals,
   };
 }
 
