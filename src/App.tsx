@@ -1250,28 +1250,6 @@ export default function App() {
     showToast(`Peran RBAC karyawan diubah ke ${role}.`);
   };
 
-  const handleSimulateEmployee = (employee: Employee) => {
-    const targetRole: UserRole = employee.appRole ?? 'Karyawan';
-    setAccessProfile({ role: targetRole, employeeId: employee.id });
-    setState((prev) => ({
-      ...prev,
-      auditLogs: appendAudit(
-        prev,
-        'Sistem',
-        'Uji Akses Karyawan',
-        `Simulasi sebagai ${employee.name} (${targetRole})`,
-        targetRole,
-      ),
-    }));
-    if (
-      targetRole === 'Karyawan' &&
-      hasPermission(state.rolePermissions, targetRole, 'portal', 'view')
-    ) {
-      setActivePage('portal');
-    }
-    showToast(`Uji akses aktif sebagai ${employee.name} (${targetRole}).`);
-  };
-
   const todayISO = useMemo(() => {
     const now = new Date();
     return formatDateISO(now.getFullYear(), now.getMonth(), now.getDate());
@@ -7601,13 +7579,10 @@ export default function App() {
                 employees={state.employees}
                 userAccounts={state.userAccounts}
                 currentUserId={currentUserId}
-                activeRole={accessProfile.role}
-                activeEmployeeId={accessProfile.employeeId}
                 onTogglePermission={handleTogglePermission}
                 onSetRowPermissions={handleSetRowPermissions}
                 onRestoreDefaults={handleRestoreRbacDefaults}
                 onChangeEmployeeRole={handleChangeEmployeeRole}
-                onSimulateEmployee={handleSimulateEmployee}
                 onCreateAccount={handleCreateAccount}
                 onUpdateAccount={handleUpdateAccount}
                 onDeleteAccount={handleDeleteAccount}

@@ -10,7 +10,6 @@ import {
   Search,
   ShieldCheck,
   Trash2,
-  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -43,8 +42,6 @@ interface RbacViewProps {
   employees: Employee[];
   userAccounts: UserAccount[];
   currentUserId: string | null;
-  activeRole: UserRole;
-  activeEmployeeId: string;
   onTogglePermission: (
     role: UserRole,
     page: NavPage,
@@ -54,7 +51,6 @@ interface RbacViewProps {
   onSetRowPermissions: (role: UserRole, page: NavPage, enabled: boolean) => void;
   onRestoreDefaults: () => void;
   onChangeEmployeeRole: (employeeId: string, role: UserRole) => void;
-  onSimulateEmployee: (employee: Employee) => void;
   onCreateAccount: (payload: {
     username: string;
     displayName: string;
@@ -102,13 +98,10 @@ export const RbacView: React.FC<RbacViewProps> = ({
   employees,
   userAccounts,
   currentUserId,
-  activeRole,
-  activeEmployeeId,
   onTogglePermission,
   onSetRowPermissions,
   onRestoreDefaults,
   onChangeEmployeeRole,
-  onSimulateEmployee,
   onCreateAccount,
   onUpdateAccount,
   onDeleteAccount,
@@ -918,7 +911,7 @@ export const RbacView: React.FC<RbacViewProps> = ({
                     <th className="w-24 border-b border-slate-200 px-3 py-2.5 text-center">Status</th>
                     <th className="w-40 border-b border-slate-200 px-3 py-2.5">Peran RBAC</th>
                     <th className="w-52 border-b border-slate-200 px-3 py-2.5 text-center">
-                      Akun & Simulasi
+                      Akun
                     </th>
                   </tr>
                 </thead>
@@ -933,8 +926,6 @@ export const RbacView: React.FC<RbacViewProps> = ({
                     filteredEmployees.map((emp, idx) => {
                       const assignedRole: UserRole = emp.appRole ?? 'Karyawan';
                       const linkedAcc = accountByEmployeeMap.get(emp.id);
-                      const isCurrentSim =
-                        activeEmployeeId === emp.id && activeRole === assignedRole;
                       return (
                         <tr key={emp.id} className="hover:bg-slate-50/70">
                           <td className="px-3 py-2.5 text-center font-mono text-slate-500">
@@ -1000,18 +991,6 @@ export const RbacView: React.FC<RbacViewProps> = ({
                                   Akun
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => onSimulateEmployee(emp)}
-                                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                                  isCurrentSim
-                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                    : 'border-[#163A6C]/25 bg-white text-[#163A6C] hover:bg-[#163A6C] hover:text-white'
-                                }`}
-                              >
-                                <UserCheck className="h-3.5 w-3.5" />
-                                {isCurrentSim ? 'Aktif' : 'Uji'}
-                              </button>
                             </div>
                           </td>
                         </tr>
