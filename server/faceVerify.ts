@@ -119,9 +119,23 @@ async function verifyViaRouter(
       }),
       signal: controller.signal,
     });
-    const data = (await res.json().catch(() => null)) as
-      | { choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>; error?: { message?: string } }
-      | null;
+    // 9Router bisa mengembalikan JSON murni atau JSON + terminator SSE (`data: [DONE]`).
+    const rawBody = await res.text();
+    const jsonText = rawBody.replace(/\s*data:\s*\[DONE\]\s*$/i, '').trim();
+    let data: { choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>; error?: { message?: string } } | null = null;
+    try {
+      data = JSON.parse(jsonText);
+    } catch {
+      const start = jsonText.indexOf('{');
+      const end = jsonText.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        try {
+          data = JSON.parse(jsonText.slice(start, end + 1));
+        } catch {
+          data = null;
+        }
+      }
+    }
     if (!res.ok) {
       const msg = data?.error?.message || `HTTP ${res.status}`;
       throw new Error(msg);
