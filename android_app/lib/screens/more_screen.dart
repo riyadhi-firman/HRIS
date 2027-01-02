@@ -5,11 +5,13 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:fl_chart/fl_chart.dart';
+import '../core/api.dart';
 import '../core/id_fmt.dart';
 import '../core/modules.dart';
 import '../core/repo.dart';
 import '../core/sync.dart';
 import '../core/theme.dart';
+import 'accounting_screen.dart';
 import 'module_screen.dart';
 import 'settings_pages.dart';
 
@@ -98,6 +100,17 @@ class MoreScreen extends StatelessWidget {
                   NK.success,
                   NK.successBg,
                   Icons.bar_chart_rounded,
+                  context,
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (menuAllowed('Akuntansi', allowed)) ...[
+                _cardMenu(
+                  'Akuntansi',
+                  'COA, Jurnal Umum, Laba Rugi, Neraca & PDF',
+                  NK.navy,
+                  NK.navyContainer,
+                  Icons.account_balance_outlined,
                   context,
                 ),
                 const SizedBox(height: 18),
@@ -215,14 +228,14 @@ class MoreScreen extends StatelessWidget {
                           context: context,
                           builder: (ctx) => AlertDialog(
                             title: const Text('Versi baru tersedia'),
-                            content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: https://office.mmd.net.id${v['apkUrl'] ?? ''}'),
+                            content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: ${Api.baseUrl}${v['apkUrl'] ?? ''}'),
                             actions: [
                               TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Tutup')),
                               FilledButton(
                                 onPressed: () {
                                   Navigator.of(ctx).pop();
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Buka di browser: https://office.mmd.net.id${v['apkUrl'] ?? ''}')),
+                                    SnackBar(content: Text('Buka di browser: ${Api.baseUrl}${v['apkUrl'] ?? ''}')),
                                   );
                                 },
                                 child: const Text('Unduh'),
@@ -281,6 +294,10 @@ class MoreScreen extends StatelessWidget {
   void _openMenu(BuildContext context, String title) {
     if (title == 'Laporan & Analitik') {
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReportsPage()));
+      return;
+    }
+    if (title == 'Akuntansi') {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AccountingScreen()));
       return;
     }
     final def = moduleDefs[title];
@@ -941,7 +958,7 @@ class _ReportsPageState extends State<ReportsPage> {
             build: (ctx) => pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Text('Laporan & Analitik NetKerja', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+                pw.Text('Laporan & Analitik KelolaKerja', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
                 pw.SizedBox(height: 4),
                 pw.Text('Periode: $_period · Dibuat: ${IdFmt.fullDate(now)}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
                 pw.SizedBox(height: 16),
@@ -964,7 +981,7 @@ class _ReportsPageState extends State<ReportsPage> {
         final dir = await getApplicationSupportDirectory();
         final file = File('${dir.path}/laporan-netkerja-$stamp.pdf');
         await file.writeAsBytes(await doc.save());
-        await Share.shareXFiles([XFile(file.path)], text: 'Laporan NetKerja $stamp');
+        await Share.shareXFiles([XFile(file.path)], text: 'Laporan KelolaKerja $stamp');
       } else {
         final rows = <List<String>>[
           ['Metrik', 'Nilai'],
@@ -982,7 +999,7 @@ class _ReportsPageState extends State<ReportsPage> {
         final dir = await getApplicationSupportDirectory();
         final file = File('${dir.path}/laporan-netkerja-$stamp.csv');
         await file.writeAsString(csv);
-        await Share.shareXFiles([XFile(file.path)], text: 'Laporan NetKerja $stamp');
+        await Share.shareXFiles([XFile(file.path)], text: 'Laporan KelolaKerja $stamp');
       }
     } catch (e) {
       if (!context.mounted) return;

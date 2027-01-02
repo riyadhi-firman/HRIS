@@ -20,13 +20,21 @@ void main() {
     expect(menuAllowed('Menu Tak Dikenal', ['cuti']), isTrue);
   });
 
+  test('menuAllowed: Finance melihat Akuntansi dan Kas', () {
+    const finance = ['portal', 'akuntansi', 'kas', 'payroll', 'reimburse', 'laporan'];
+    expect(menuAllowed('Akuntansi', finance), isTrue);
+    expect(menuAllowed('Kas Operasional', finance), isTrue);
+    expect(menuAllowed('Payroll', finance), isTrue);
+    expect(menuAllowed('IPAM & VLAN', finance), isFalse);
+  });
+
   test('semua quickMenus punya mapping RBAC', () {
     const titles = [
       'Pusat Persetujuan', 'Jadwal Shift', 'Cuti', 'Lembur & Tukar Shift', 'KPI & Kontrak',
       'Reimbursement', 'Payroll', 'Pengajuan NOC', 'Sales & Proyek', 'Purchase Request',
       'Inventory & Aset', 'Pelanggan / CMDB', 'Dokumen & SOP', 'Laporan & Analitik',
       'Armada & BBM', 'Aset POP / ODP', 'IPAM & VLAN', 'RMA & Garansi', 'Kas Operasional',
-      'Vendor Upstream', 'K3 & Izin Kerja',
+      'Akuntansi', 'Vendor Upstream', 'K3 & Izin Kerja',
     ];
     for (final t in titles) {
       expect(menuRbacPage.containsKey(t), isTrue, reason: 'menu "$t" belum dipetakan');

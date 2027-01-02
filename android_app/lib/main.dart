@@ -89,7 +89,7 @@ class _NetKerjaAppState extends State<NetKerjaApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NetKerja',
+      title: 'KelolaKerja',
       debugShowCheckedModeBanner: false,
       theme: lightTheme(),
       darkTheme: darkTheme(),
@@ -177,7 +177,7 @@ class _MainShellState extends State<MainShell> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Versi baru tersedia'),
-        content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: https://office.mmd.net.id${v['apkUrl'] ?? ''}'),
+        content: Text('Versi ${v['versionName'] ?? ''} tersedia di server.\n${v['notes'] ?? ''}\n\nUnduh: ${Api.baseUrl}${v['apkUrl'] ?? ''}'),
         actions: [
           TextButton(
             onPressed: () async {
@@ -191,7 +191,7 @@ class _MainShellState extends State<MainShell> {
             onPressed: () {
               Navigator.of(ctx).pop();
               ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Buka di browser: https://office.mmd.net.id${v['apkUrl'] ?? ''}')),
+                SnackBar(content: Text('Buka di browser: ${Api.baseUrl}${v['apkUrl'] ?? ''}')),
               );
             },
             child: const Text('Unduh'),

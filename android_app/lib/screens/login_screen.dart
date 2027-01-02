@@ -65,7 +65,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _error = null);
     try {
       final ok = await _localAuth.authenticate(
-        localizedReason: 'Masuk ke NetKerja dengan sidik jari / wajah',
+        localizedReason: 'Masuk ke KelolaKerja dengan sidik jari / wajah',
         options: const AuthenticationOptions(biometricOnly: true),
       );
       if (!ok) return;
@@ -158,7 +158,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 16),
                 Center(
                   child: Text(
-                    'NetKerja',
+                    'KelolaKerja',
                     style: TextStyle(
                       fontSize: 26,
                       fontWeight: FontWeight.w800,

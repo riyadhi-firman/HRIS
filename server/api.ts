@@ -219,6 +219,9 @@ const COLLECTION_ALIAS: Record<string, string> = {
   shift_schedules: 'schedules',
   // ponytail: web memecah penjualan jadi 4 koleksi; Android pakai satu. Map ke BoQ.
   sales_projects: 'boqRecords',
+  accounting_accounts: 'accountingAccounts',
+  journal_entries: 'journalEntries',
+  accounting_closed_periods: 'accountingClosedPeriods',
 };
 
 function resolveCollection(name: string): string {
@@ -495,6 +498,24 @@ export async function registerApi(app: Express) {
       items.sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.clock).localeCompare(String(a.clock)));
       res.json({ ok: true, items });
       return;
+    }
+    if (rawName === 'accounting_closed_periods') {
+      const mainRow = await db.prepare('SELECT doc, updated_at FROM collections WHERE name = ? AND id = ?').get(name, 'main') as
+        | { doc: string; updated_at: string }
+        | undefined;
+      if (mainRow) {
+        try {
+          const map = JSON.parse(mainRow.doc) as Record<string, Record<string, unknown>>;
+          const items = Object.entries(map)
+            .filter(([, v]) => v && typeof v === 'object')
+            .map(([monthKey, v]) => ({ id: monthKey, monthKey, ...v, updatedAt: mainRow.updated_at }))
+            .sort((a, b) => String(b.monthKey).localeCompare(String(a.monthKey)));
+          res.json({ ok: true, items });
+          return;
+        } catch {
+          // fall through to generic rows query if malformed
+        }
+      }
     }
     const since = typeof req.query.since === 'string' ? req.query.since : '';
     const rows = since

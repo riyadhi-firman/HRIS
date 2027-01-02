@@ -212,7 +212,7 @@ NODE_ENV=production npx tsx server.ts
 │   │   └── system/      # Pengumuman, pengaturan & fallback loading modul
 │   ├── components/      # Komponen tampilan & modal (termasuk AccountingView + components/accounting/*, AppGuideModal, LiveCameraCaptureModal)
 │   └── utils/           # Utilitas accounting.ts, faceVerify.ts, rbac.ts, Excel, PDF, analitik, QR, dll.
-├── android_app/         # Aplikasi pendamping Android (Flutter) dengan sinkronisasi RBAC multi-peran & verifikasi wajah
+├── android_app/         # Aplikasi Android KelolaKerja (Flutter: Akuntansi, multi-peran RBAC, verifikasi wajah, panduan build APK)
 ├── PRD.md               # Product Requirements Document (Web)
 ├── PRD_FLUTTER_ANDROID.md # PRD & konsep desain Material 3 aplikasi Android (Flutter)
 ├── ARCHITECTURE.md      # Peta arsitektur modular aplikasi

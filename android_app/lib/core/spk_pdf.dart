@@ -116,7 +116,7 @@ class SpkPdf {
             pw.Spacer(),
             pw.Divider(color: PdfColors.grey400),
             pw.Text(
-              'Dibuat oleh NetKerja — HRIS & Operasional ISP · ${DateTime.now().toIso8601String().substring(0, 16).replaceAll('T', ' ')}',
+              'Dibuat oleh KelolaKerja — HRIS & Operasional ISP · ${DateTime.now().toIso8601String().substring(0, 16).replaceAll('T', ' ')}',
               style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
             ),
           ],

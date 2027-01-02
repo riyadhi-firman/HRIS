@@ -258,6 +258,18 @@ const moduleDefs = <String, ModuleDef>{
       ModuleField('note', 'Keterangan', 'multiline'),
     ],
   ),
+  'Akuntansi': ModuleDef(
+    collection: 'journal_entries',
+    title: 'Akuntansi',
+    subtitle: 'Jurnal umum, COA, Laba Rugi & Neraca',
+    fields: [
+      ModuleField('entryNumber', 'Nomor Jurnal', 'text'),
+      ModuleField('date', 'Tanggal', 'date'),
+      ModuleField('description', 'Deskripsi', 'multiline'),
+      ModuleField('source', 'Sumber', 'text'),
+      ModuleField('status', 'Status', 'select', ['Draft', 'Posted']),
+    ],
+  ),
   'Vendor Upstream': ModuleDef(
     collection: 'upstream_vendors',
     title: 'Vendor Upstream',
@@ -310,6 +322,7 @@ const menuRbacPage = <String, String>{
   'IPAM & VLAN': 'ipam',
   'RMA & Garansi': 'rma',
   'Kas Operasional': 'kas',
+  'Akuntansi': 'akuntansi',
   'Vendor Upstream': 'upstream',
   'K3 & Izin Kerja': 'k3',
 };

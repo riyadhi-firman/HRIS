@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   web:
@@ -21,7 +22,7 @@ jobs:
       - run: npm run build
 
   android:
-    name: Android (analyze + test)
+    name: Android (analyze + test + APK)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,3 +41,12 @@ jobs:
         run: flutter analyze
       - working-directory: android_app
         run: flutter test
+      - working-directory: android_app
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL || 'https://office.mmd.net.id' }}
+        run: flutter build apk --release --dart-define=API_BASE_URL="$API_BASE_URL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kelolakerja-android-apk
+          path: android_app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14

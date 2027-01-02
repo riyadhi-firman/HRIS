@@ -150,4 +150,4 @@ Perusahaan ISP dan kontraktor jaringan umumnya mengelola operasional melalui spr
 **Rencana pengembangan berikutnya:**
 1. **Notifikasi Multi-Kanal Otomatis:** Integrasi webhook WhatsApp Business API dan SMTP email untuk penagihan invoice & pembaruan tiket pelanggan.
 2. **Laporan Konsolidasi Multi-Cabang:** Pemisahan pusat biaya (cost center) dan laba rugi per cabang/regional.
-3. **Aplikasi Mobile Teknisi (Android / Flutter):** Spesifikasi dan implementasi tersedia di `android_app/` serta [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md) (sudah mendukung sinkronisasi **multi-peran** RBAC via `/api/rbac` & label peran gabungan di header, serta verifikasi wajah selfie `POST /api/face/verify`).
+3. **Aplikasi Mobile Teknisi (Android / Flutter):** Spesifikasi dan kode sumber lengkap tersedia di `android_app/` serta [`PRD_FLUTTER_ANDROID.md`](./PRD_FLUTTER_ANDROID.md) (mencakup layar **Akuntansi**, sinkronisasi **multi-peran** RBAC & label peran gabungan, verifikasi wajah selfie `POST /api/face/verify`, branding **KelolaKerja**, panduan signing `key.properties.example`, serta build artifact `.apk` otomatis di GitHub Actions).

@@ -1,10 +1,11 @@
 # PRD & Desain Aplikasi Android (Flutter) — NetKerja / KelolaKerja
 
-> **Versi Dokumen:** 1.1  
+> **Versi Dokumen:** 1.2  
 > **Tanggal:** 2 Januari 2027  
-> **Platform Target:** Android (Flutter 3.24+ / Dart 3.5+ · Material 3)  
+> **Platform Target:** Android (Flutter 3.27+ / Dart 3.6+ · Material 3 · Brand: **KelolaKerja**)  
 > **Min SDK / Target SDK:** Android 8.0 (API 26) / Android 15 (API 35)  
-> **Referensi Produk:** Aplikasi web **KelolaKerja — HRIS & Operasional ISP** (`PRD.md` v1.5)
+> **Referensi Produk:** Aplikasi web **KelolaKerja — HRIS & Operasional ISP** (`PRD.md` v1.5)  
+> **Status Implementasi:** Termasuk layar khusus **Akuntansi** (COA, Jurnal Manual seimbang, Laba Rugi & Neraca, PDF), multi-peran RBAC, verifikasi wajah kamera depan, template signing `android/key.properties.example`, panduan build di `android_app/README.md`, dan workflow CI `.github/workflows/ci.yml` penghasil artifact `.apk`.
 
 ---
 
