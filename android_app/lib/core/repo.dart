@@ -1,8 +1,8 @@
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
+import 'local_db.dart';
 import 'sync.dart';
+import 'widget_bridge.dart';
 
 /// Cache-first repository + outbox. Semua layar baca lewat sini.
 class Repo extends ChangeNotifier {
@@ -40,19 +40,35 @@ class Repo extends ChangeNotifier {
   static const _k = ['nk_tasks', 'nk_tickets', 'nk_att', 'nk_geo', 'nk_ann', 'nk_ver', 'nk_rbac', 'nk_pm', 'nk_wh', 'nk_inv', 'nk_prof', 'nk_shift'];
 
   Future<void> _cache(String key, Object value) async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString(key, jsonEncode(value));
+    await LocalDb.setCache(key, value);
   }
 
   Future<dynamic> _fromCache(String key) async {
-    final p = await SharedPreferences.getInstance();
-    final s = p.getString(key);
-    if (s == null) return null;
-    try {
-      return jsonDecode(s);
-    } catch (_) {
-      return null;
-    }
+    return LocalDb.getCache(key);
+  }
+
+  Future<void> _syncWidget() async {
+    final now = DateTime.now();
+    final todayIso =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final hasIn = _attendance.any((a) => (a['date'] ?? '').toString() == todayIso && (a['kind'] ?? 'in') == 'in');
+    final hasOut = _attendance.any((a) => (a['date'] ?? '').toString() == todayIso && (a['kind'] ?? '') == 'out');
+    final shiftLabel = (_myShift?['label'] ?? 'Shift Reguler (08:00–17:00)').toString();
+    final badge = hasOut ? 'Pulang' : hasIn ? 'Masuk' : 'Siap';
+    final status = hasOut
+        ? 'Absensi hari ini selesai'
+        : hasIn
+            ? 'Sudah absen masuk · siap check-out'
+            : 'Ketuk untuk Absen GPS & Selfie';
+    final activeTasks = _tasks.where((t) => (t['status'] ?? '') != 'Selesai').length;
+    final openTickets = _tickets.where((t) => (t['status'] ?? '') != 'Selesai').length;
+    await WidgetBridge.update(
+      shift: shiftLabel,
+      status: status,
+      badge: badge,
+      tasksCount: activeTasks,
+      ticketsCount: openTickets,
+    );
   }
 
   /// Baca cache segera (offline-first), lalu refresh dari server di belakang.
@@ -72,6 +88,7 @@ class Repo extends ChangeNotifier {
     _profile = (await _fromCache(_k[10]) as Map?)?.cast<String, dynamic>();
     _myShift = (await _fromCache(_k[11]) as Map?)?.cast<String, dynamic>();
     notifyListeners();
+    _syncWidget();
 
     if (Api.isLoggedIn) {
       // tidak di-await: UI langsung tampil dari cache
@@ -143,6 +160,7 @@ class Repo extends ChangeNotifier {
       _error = e.toString();
     }
     notifyListeners();
+    _syncWidget();
   }
 
   Future<void> saveTask(Map<String, dynamic> task) async {
@@ -170,6 +188,7 @@ class Repo extends ChangeNotifier {
     notifyListeners();
     await _cache(_k[2], _attendance);
     await SyncQueue.enqueue('attendance', payload);
+    _syncWidget();
   }
 
   // ---- Cache per-koleksi untuk modul generik ----

@@ -8,6 +8,7 @@ import '../core/repo.dart';
 import '../core/spk_pdf.dart';
 import '../core/sync.dart';
 import '../core/theme.dart';
+import 'ops_map_screen.dart';
 import 'signature_page.dart';
 
 class TasksScreen extends StatefulWidget {
@@ -62,7 +63,11 @@ class _TasksScreenState extends State<TasksScreen> {
               IconButton(
                 icon: const Icon(Icons.map_outlined),
                 tooltip: 'Peta Operasional',
-                onPressed: () => _showOpsMap(context, all),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => OpsMapScreen(initialTasks: all)),
+                  );
+                },
               ),
             ],
           ),
@@ -159,66 +164,6 @@ class _TasksScreenState extends State<TasksScreen> {
           ),
         );
       },
-    );
-  }
-
-  void _showOpsMap(BuildContext context, List<Map<String, dynamic>> tasks) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: NK.surfaceContainer,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.65,
-        maxChildSize: 0.9,
-        expand: false,
-        builder: (_, ctrl) => Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(width: 36, height: 4, decoration: BoxDecoration(color: NK.outline, borderRadius: BorderRadius.circular(2))),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-              child: Row(
-                children: [
-                  const Expanded(child: Text('Peta Lokasi Tugas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
-                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
-                ],
-              ),
-            ),
-            const Divider(),
-            Expanded(
-              child: tasks.isEmpty
-                  ? Center(child: Text('Belum ada titik tugas aktif.', style: TextStyle(fontSize: 13, color: NK.textSecondary)))
-                  : ListView.separated(
-                      controller: ctrl,
-                      padding: const EdgeInsets.all(16),
-                      itemCount: tasks.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) {
-                        final t = tasks[i];
-                        final loc = (t['location'] ?? t['address'] ?? t['customerName'] ?? 'Lokasi belum diatur').toString();
-                        final st = (t['status'] ?? 'Berjalan').toString();
-                        return Card(
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: NK.navyContainer,
-                              child: Icon(Icons.place_rounded, color: NK.navy, size: 20),
-                            ),
-                            title: Text((t['title'] ?? '-').toString(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                            subtitle: Text(loc, style: TextStyle(fontSize: 12, color: NK.textSecondary)),
-                            trailing: StatusBadge(label: st, fg: NK.info, bg: NK.infoBg, pill: true),
-                            onTap: () {
-                              Navigator.of(ctx).pop();
-                              _openTaskSheet(context, t);
-                            },
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 

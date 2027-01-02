@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import '../core/api.dart';
 import '../core/id_fmt.dart';
 import '../core/repo.dart';
@@ -18,6 +20,7 @@ class AttendanceScreen extends StatefulWidget {
 }
 
 class _AttendanceScreenState extends State<AttendanceScreen> {
+  final _mapCtrl = MapController();
   Timer? _ticker;
   DateTime _now = DateTime.now();
   Position? _pos;
@@ -79,6 +82,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   void dispose() {
     Repo.I.removeListener(_onRepoChanged);
     _ticker?.cancel();
+    _mapCtrl.dispose();
     super.dispose();
   }
 
@@ -647,32 +651,101 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                         children: [
                           AspectRatio(
                             aspectRatio: 1.78,
-                            child: CustomPaint(
-                              painter: _GeofencePainter(
-                                inside: inside,
-                                hasFix: _pos != null,
-                                label: _label,
-                                isDark: NK.dark,
-                              ),
-                              child: _loading
-                                  ? const Center(child: CircularProgressIndicator())
-                                  : _error != null
-                                      ? Center(
-                                          child: Container(
-                                            margin: const EdgeInsets.all(16),
-                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                            decoration: BoxDecoration(
-                                              color: NK.dangerBg.withValues(alpha: 0.92),
-                                              borderRadius: BorderRadius.circular(10),
-                                            ),
-                                            child: Text(
-                                              'Lokasi tidak tersedia: $_error',
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600),
+                            child: Stack(
+                              children: [
+                                FlutterMap(
+                                  mapController: _mapCtrl,
+                                  options: MapOptions(
+                                    initialCenter: LatLng(_lat, _lng),
+                                    initialZoom: 16,
+                                  ),
+                                  children: [
+                                    TileLayer(
+                                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                      userAgentPackageName: 'id.net.mmd.netkerja',
+                                    ),
+                                    CircleLayer(
+                                      circles: [
+                                        CircleMarker(
+                                          point: LatLng(_lat, _lng),
+                                          radius: _radius,
+                                          useRadiusInMeter: true,
+                                          color: const Color(0xFF2563EB).withValues(alpha: 0.16),
+                                          borderColor: const Color(0xFF2563EB),
+                                          borderStrokeWidth: 2,
+                                        ),
+                                      ],
+                                    ),
+                                    MarkerLayer(
+                                      markers: [
+                                        Marker(
+                                          point: LatLng(_lat, _lng),
+                                          width: 38,
+                                          height: 38,
+                                          child: const Icon(Icons.location_pin, color: Color(0xFFE11D48), size: 36),
+                                        ),
+                                        if (_pos != null)
+                                          Marker(
+                                            point: LatLng(_pos!.latitude, _pos!.longitude),
+                                            width: 24,
+                                            height: 24,
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: inside ? const Color(0xFF2563EB) : const Color(0xFFE11D48),
+                                                shape: BoxShape.circle,
+                                                border: Border.all(color: Colors.white, width: 3),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black.withValues(alpha: 0.25),
+                                                    blurRadius: 6,
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                           ),
-                                        )
-                                      : const SizedBox.shrink(),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                                Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: Material(
+                                    color: NK.surfaceContainer.withValues(alpha: 0.92),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: IconButton(
+                                      iconSize: 18,
+                                      visualDensity: VisualDensity.compact,
+                                      icon: Icon(Icons.my_location_rounded, color: NK.navy),
+                                      onPressed: () {
+                                        if (_pos != null) {
+                                          _mapCtrl.move(LatLng(_pos!.latitude, _pos!.longitude), 16.5);
+                                        } else {
+                                          _mapCtrl.move(LatLng(_lat, _lng), 16);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                if (_loading)
+                                  const Center(child: CircularProgressIndicator())
+                                else if (_error != null)
+                                  Center(
+                                    child: Container(
+                                      margin: const EdgeInsets.all(16),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: NK.dangerBg.withValues(alpha: 0.94),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        'Lokasi tidak tersedia: $_error',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(fontSize: 12, color: NK.danger, fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                           if (_distance != null)
@@ -1043,104 +1116,4 @@ class _DaySummary {
   String? checkOut;
   String status = '';
   _DaySummary(this.date);
-}
-
-class _GeofencePainter extends CustomPainter {
-  final bool inside;
-  final bool hasFix;
-  final String label;
-  final bool isDark;
-
-  _GeofencePainter({
-    required this.inside,
-    required this.hasFix,
-    required this.label,
-    required this.isDark,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bg = isDark ? const Color(0xFF132035) : const Color(0xFFEAF0F6);
-    final road = isDark ? const Color(0xFF213452) : const Color(0xFFFFFFFF);
-    final park = isDark ? const Color(0xFF182A44) : const Color(0xFFDEE7F2);
-    canvas.drawRect(Offset.zero & size, Paint()..color = bg);
-
-    // Subtle city-block shapes
-    final blockPaint = Paint()..color = park;
-    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.04, size.height * 0.08, size.width * 0.2, size.height * 0.3), const Radius.circular(6)), blockPaint);
-    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.72, size.height * 0.1, size.width * 0.24, size.height * 0.28), const Radius.circular(6)), blockPaint);
-    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.06, size.height * 0.56, size.width * 0.26, size.height * 0.32), const Radius.circular(6)), blockPaint);
-    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(size.width * 0.68, size.height * 0.54, size.width * 0.26, size.height * 0.34), const Radius.circular(6)), blockPaint);
-
-    // Clean street lines
-    final roadPaint = Paint()
-      ..color = road
-      ..strokeWidth = 8
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(Offset(0, size.height * 0.44), Offset(size.width, size.height * 0.48), roadPaint);
-    canvas.drawLine(Offset(size.width * 0.34, 0), Offset(size.width * 0.26, size.height), roadPaint);
-    canvas.drawLine(Offset(size.width * 0.66, 0), Offset(size.width * 0.62, size.height), roadPaint);
-    final minorRoad = Paint()
-      ..color = road.withValues(alpha: 0.75)
-      ..strokeWidth = 4;
-    canvas.drawLine(Offset(0, size.height * 0.18), Offset(size.width, size.height * 0.26), minorRoad);
-    canvas.drawLine(Offset(size.width * 0.48, 0), Offset(size.width * 0.52, size.height), minorRoad);
-
-    // Geofence circle
-    final center = Offset(size.width * 0.5, size.height * 0.46);
-    final r = size.height * 0.34;
-    canvas.drawCircle(center, r, Paint()..color = const Color(0xFF2563EB).withValues(alpha: 0.14));
-    canvas.drawCircle(
-      center,
-      r,
-      Paint()
-        ..color = const Color(0xFF2563EB).withValues(alpha: 0.6)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6,
-    );
-
-    // Red office pin
-    final pinCenter = center + const Offset(0, -18);
-    final pinPath = Path()
-      ..moveTo(center.dx, center.dy - 4)
-      ..quadraticBezierTo(pinCenter.dx - 11, pinCenter.dy + 4, pinCenter.dx - 9, pinCenter.dy)
-      ..arcToPoint(Offset(pinCenter.dx + 9, pinCenter.dy), radius: const Radius.circular(9))
-      ..quadraticBezierTo(pinCenter.dx + 11, pinCenter.dy + 4, center.dx, center.dy - 4)
-      ..close();
-    canvas.drawPath(pinPath, Paint()..color = const Color(0xFFE11D48));
-    canvas.drawCircle(pinCenter, 3.5, Paint()..color = Colors.white);
-
-    // Office label beside pin
-    final tp = TextPainter(
-      text: TextSpan(
-        text: label,
-        style: TextStyle(
-          color: isDark ? Colors.white : const Color(0xFF0F172A),
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: size.width * 0.4);
-    tp.paint(canvas, Offset(center.dx + 12, pinCenter.dy - 6));
-
-    // User location blue dot
-    if (hasFix) {
-      final me = inside ? center + const Offset(0, 10) : center + Offset(r * 1.15, 6);
-      canvas.drawCircle(me, 10, Paint()..color = (inside ? const Color(0xFF2563EB) : const Color(0xFFE11D48)).withValues(alpha: 0.2));
-      canvas.drawCircle(me, 6, Paint()..color = inside ? const Color(0xFF2563EB) : const Color(0xFFE11D48));
-      canvas.drawCircle(
-        me,
-        6,
-        Paint()
-          ..color = Colors.white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_GeofencePainter old) =>
-      old.inside != inside || old.hasFix != hasFix || old.label != label || old.isDark != isDark;
 }

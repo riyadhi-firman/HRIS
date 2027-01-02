@@ -51,6 +51,25 @@ class Notifier {
       );
     }
   }
+
+  /// Menampilkan notifikasi lokal umum (mis. dari pesan FCM).
+  static Future<void> showAlert({required String title, required String body, int? id}) async {
+    if (!_ready) return;
+    await _notifications.show(
+      id ?? DateTime.now().millisecondsSinceEpoch.remainder(1000000),
+      title,
+      body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'netkerja_general',
+          'Notifikasi KelolaKerja',
+          channelDescription: 'Notifikasi tiket, approval & pengumuman',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+      ),
+    );
+  }
 }
 
 /// Callback WorkManager: flush outbox + cek tiket P1/P2 di background.

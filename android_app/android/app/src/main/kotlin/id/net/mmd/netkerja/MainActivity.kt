@@ -14,10 +14,34 @@ import java.io.File
 class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "id.net.mmd.netkerja/updater"
+        private const val WIDGET_CHANNEL = "id.net.mmd.netkerja/widget"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WIDGET_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "updateWidget" -> {
+                        try {
+                            val prefs = getSharedPreferences(NetKerjaWidgetProvider.PREFS_NAME, MODE_PRIVATE)
+                            prefs.edit()
+                                .putString(NetKerjaWidgetProvider.KEY_SHIFT, call.argument<String>("shift") ?: "Shift Reguler")
+                                .putString(NetKerjaWidgetProvider.KEY_STATUS, call.argument<String>("status") ?: "Ketuk untuk Absen GPS & Selfie")
+                                .putString(NetKerjaWidgetProvider.KEY_BADGE, call.argument<String>("badge") ?: "Siap")
+                                .putInt(NetKerjaWidgetProvider.KEY_TASKS, call.argument<Int>("tasks") ?: 0)
+                                .putInt(NetKerjaWidgetProvider.KEY_TICKETS, call.argument<Int>("tickets") ?: 0)
+                                .apply()
+                            NetKerjaWidgetProvider.refreshAll(this)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("WIDGET_ERROR", e.message, null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

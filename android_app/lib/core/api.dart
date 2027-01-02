@@ -161,9 +161,13 @@ class Api {
     return user;
   }
 
-  static Future<void> registerDevice() async {
+  static Future<void> registerDevice({String? fcmToken}) async {
     try {
-      await _post('/api/devices', {'platform': Platform.isAndroid ? 'android' : Platform.operatingSystem, 'version': '1.0.0+1'});
+      await _post('/api/devices', {
+        'platform': Platform.isAndroid ? 'android' : Platform.operatingSystem,
+        'version': '1.9.0+18',
+        if (fcmToken != null && fcmToken.isNotEmpty) 'fcmToken': fcmToken,
+      });
     } catch (_) {}
   }
 

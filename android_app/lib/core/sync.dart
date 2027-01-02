@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'api.dart';
+import 'local_db.dart';
 
 /// Outbox offline-first: aksi tulis disimpan dulu, dikirim saat online.
 /// ponytail: file JSON tunggal, bukan Drift/SQLite. Ganti kalau data > beberapa ribu item.
@@ -28,12 +29,20 @@ class SyncQueue {
     if (_inited && !fromBackground) return;
     _inited = true;
     try {
-      final f = await _file();
-      if (await f.exists()) {
-        final raw = jsonDecode(await f.readAsString()) as List;
+      final dbItems = await LocalDb.loadOutbox();
+      if (dbItems.isNotEmpty) {
         _items
           ..clear()
-          ..addAll(raw.cast<Map<String, dynamic>>());
+          ..addAll(dbItems);
+      } else {
+        final f = await _file();
+        if (await f.exists()) {
+          final raw = jsonDecode(await f.readAsString()) as List;
+          _items
+            ..clear()
+            ..addAll(raw.cast<Map<String, dynamic>>());
+          await LocalDb.replaceOutbox(_items);
+        }
       }
     } catch (_) {}
     _emit();
@@ -55,6 +64,9 @@ class SyncQueue {
   }
 
   static Future<void> _persist() async {
+    try {
+      await LocalDb.replaceOutbox(_items);
+    } catch (_) {}
     try {
       final f = await _file();
       await f.writeAsString(jsonEncode(_items));

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'core/api.dart';
 import 'core/app_updater.dart';
 import 'core/background.dart';
+import 'core/fcm_service.dart';
 import 'core/modules.dart';
 import 'core/profile.dart';
 import 'core/repo.dart';
@@ -30,6 +31,7 @@ void main() async {
   if (Api.isLoggedIn) {
     await SyncQueue.init();
     await BackgroundScheduler.start();
+    await FcmService.init();
   }
   runApp(const NetKerjaApp());
 }
@@ -113,6 +115,7 @@ class _NetKerjaAppState extends State<NetKerjaApp> with WidgetsBindingObserver {
     await Repo.I.boot();
     await SyncQueue.init();
     await BackgroundScheduler.start();
+    await FcmService.init();
     await Repo.I.refresh();
     await _loadProfile();
     if (mounted) setState(() => _loggedIn = true);

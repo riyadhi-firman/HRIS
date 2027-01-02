@@ -6,13 +6,22 @@ Aplikasi pendamping mobile resmi untuk **KelolaKerja — HRIS & Operasional ISP*
 
 - **Autentikasi & Multi-Peran RBAC:** Login token aman (`flutter_secure_storage`), biometrik (`local_auth`), sinkronisasi multi-peran dari `/api/rbac` (`Admin`, `Supervisor`, `Finance`, `Karyawan`), serta label peran gabungan di header (mis. `Supervisor + Finance`).
 - **Lengkapi Data Profil:** Verifikasi kelengkapan foto selfie & data wajib karyawan sebelum masuk ke aplikasi.
-- **Absensi Anti-Curang:** GPS geofence, deteksi fake GPS, kamera depan otomatis, dan verifikasi pencocokan wajah ke server (`POST /api/face/verify`).
+- **Absensi Anti-Curang & Peta OpenStreetMap:** Peta geofence interaktif (`flutter_map`), deteksi fake GPS, kamera depan otomatis, dan verifikasi pencocokan wajah ke server (`POST /api/face/verify`).
+- **Peta Operasional:** Tampilan peta OpenStreetMap dengan filter pin tugas lapangan, node jaringan POP/ODP, dan radius geofence kantor.
 - **Tugas Lapangan & SPK:** Checklist, foto bukti, tanda tangan digital, scan QR/Barcode serial number, dan cetak/share PDF SPK.
 - **Tiket SLA & PM/BAST:** Daftar insiden dengan severity badge & checklist pemeliharaan.
 - **Akuntansi (Double-Entry):** Layar khusus 4 tab (**Ringkasan**, **Jurnal Umum + Jurnal Manual seimbang**, **Daftar Akun COA 27 akun ISP**, serta **Laba Rugi & Neraca** + ekspor PDF), menghormati penguncian periode Tutup Buku.
-- **Laporan & Analitik:** Grafik tren absensi/disiplin, komparasi SLA & PM, serta ekspor PDF/CSV.
+- **Layar Khusus Modul Utama:**
+  - **Payroll & Slip Gaji PDF** (`payroll_screen.dart`)
+  - **Reimbursement + Foto Struk Kamera** (`reimbursement_screen.dart`)
+  - **Inventory & Aset 4 Tab** — Katalog & SN, GRN Masuk, Transfer Gudang, Stock Opname + Scanner QR (`inventory_screen.dart`)
+  - **Sales & Proyek 4 Tab** — BoQ, Penawaran, PO, Invoice & AR Aging (`sales_screen.dart`)
+  - **K3 & Izin Kerja** — Checklist APD interaktif, foto bukti, & TTD digital (`hse_permit_screen.dart`)
+  - **Armada & BBM** — Log odometer, liter/nominal BBM, & foto struk (`fleet_screen.dart`)
+- **Laporan & Analitik:** Grafik tren absensi/disiplin, komparasi SLA & PM, serta ekspor **PDF**, **Excel (`.xlsx`) native**, dan **CSV**.
+- **Offline-First SQLite (`sqflite`) & FCM Ready:** Cache lokal & antrean sinkronisasi (`SyncQueue`) berbasis SQLite (dengan fallback `SharedPreferences`), wrapper **Firebase Cloud Messaging (FCM)** opsional yang aman berjalan tanpa `google-services.json`.
+- **Home Screen Widget Android:** Widget native (`NetKerjaWidgetProvider`) menampilkan shift aktif, status absensi, serta jumlah tugas & tiket aktif.
 - **Navigasi Adaptif & Tab Lainnya:** Bottom Navigation 5 tab otomatis menyesuaikan peran (mis. akun **Finance** melihat **Akuntansi** & **Approval** di tab utama), sementara tab **Lainnya** dilengkapi pencarian cepat serta 5 grup menu yang sejajar dengan web.
-- **21+ Modul Lainnya (Offline-First):** Operasional Lapangan, Keuangan & Proyek, Infrastruktur & ISP, Master & Gudang, dan SDM dengan cache lokal & antrean sinkronisasi (`SyncQueue`).
 
 ## Prasyarat Build
 

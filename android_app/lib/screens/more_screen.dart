@@ -6,13 +6,21 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../core/app_updater.dart';
+import '../core/export_excel.dart';
 import '../core/id_fmt.dart';
 import '../core/modules.dart';
 import '../core/repo.dart';
 import '../core/sync.dart';
 import '../core/theme.dart';
 import 'accounting_screen.dart';
+import 'fleet_screen.dart';
+import 'hse_permit_screen.dart';
+import 'inventory_screen.dart';
 import 'module_screen.dart';
+import 'ops_map_screen.dart';
+import 'payroll_screen.dart';
+import 'reimbursement_screen.dart';
+import 'sales_screen.dart';
 import 'settings_pages.dart';
 
 class MoreScreen extends StatefulWidget {
@@ -140,6 +148,17 @@ class _MoreScreenState extends State<MoreScreen> {
                   NK.success,
                   NK.successBg,
                   Icons.bar_chart_rounded,
+                  context,
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (_matches('Peta Operasional', 'OpenStreetMap POP ODP geofence tugas')) ...[
+                _cardMenu(
+                  'Peta Operasional',
+                  'Lokasi tugas, POP/ODP & geofence kantor',
+                  NK.info,
+                  NK.infoBg,
+                  Icons.map_outlined,
                   context,
                 ),
                 const SizedBox(height: 18),
@@ -295,12 +314,20 @@ class _MoreScreenState extends State<MoreScreen> {
   }
 
   void _openMenu(BuildContext context, String title) {
-    if (title == 'Laporan & Analitik') {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReportsPage()));
-      return;
-    }
-    if (title == 'Akuntansi') {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AccountingScreen()));
+    final screen = switch (title) {
+      'Laporan & Analitik' => const ReportsPage(),
+      'Peta Operasional' => const OpsMapScreen(),
+      'Akuntansi' => const AccountingScreen(),
+      'Payroll' => const PayrollScreen(),
+      'Reimbursement' => const ReimbursementScreen(),
+      'Inventory & Aset' => const InventoryScreen(),
+      'Sales & Proyek' => const SalesScreen(),
+      'K3 & Izin Kerja' => const HsePermitScreen(),
+      'Armada & BBM' => const FleetScreen(),
+      _ => null,
+    };
+    if (screen != null) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
       return;
     }
     final def = moduleDefs[title];
@@ -772,7 +799,7 @@ class _ReportsPageState extends State<ReportsPage> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => _exportReport(context, 'csv', attendancePct.round(), slaPct, rankedDivs),
+                        onPressed: () => _exportReport(context, 'xlsx', attendancePct.round(), slaPct, rankedDivs),
                         icon: const Icon(Icons.table_chart_outlined, size: 18),
                         label: const Text('Export Excel'),
                         style: OutlinedButton.styleFrom(
@@ -985,6 +1012,25 @@ class _ReportsPageState extends State<ReportsPage> {
         final file = File('${dir.path}/laporan-netkerja-$stamp.pdf');
         await file.writeAsBytes(await doc.save());
         await Share.shareXFiles([XFile(file.path)], text: 'Laporan KelolaKerja $stamp');
+      } else if (kind == 'xlsx') {
+        final rows = <List<dynamic>>[
+          ['Metrik', 'Nilai'],
+          ['Periode', _period],
+          ['Kehadiran (%)', attendancePct],
+          ['Kepatuhan SLA (%)', slaPct],
+          ['Total absensi', r.attendance.length],
+          ['Total tiket', r.tickets.length],
+          ['Total tugas', r.tasks.length],
+          ['', ''],
+          ['Divisi', 'Skor', 'Tugas Selesai (%)', 'SLA Tercapai (%)'],
+          for (final d in divs) [d.name, d.score, d.taskRate, d.slaRate],
+        ];
+        final file = await ExportExcel.buildReport(
+          fileName: 'laporan-kelolakerja-$stamp.xlsx',
+          sheetName: 'Laporan',
+          rows: rows,
+        );
+        await ExportExcel.shareFile(file, 'Laporan KelolaKerja $stamp (.xlsx)');
       } else {
         final rows = <List<String>>[
           ['Metrik', 'Nilai'],
